@@ -1,0 +1,64 @@
+import * as Native from '../bindings/github.com/Shawshank01/VidButler-GO/internal/desktop/desktop';
+import { Events } from '@wailsio/runtime';
+import type { ClassicRequest } from '../bindings/github.com/Shawshank01/VidButler-GO/internal/desktop/models';
+import type { DesktopAPI } from './types/desktop';
+import type { AiSettingsSnapshot } from './llm/types';
+
+const version = '5.4.1';
+const platform = /Mac/.test(navigator.platform) ? 'darwin' : /Win/.test(navigator.platform) ? 'win32' : 'linux';
+let pendingSettings: Promise<unknown> = Promise.resolve();
+async function result<T>(call: Promise<unknown>): Promise<T> {
+    return await call as T;
+}
+async function classic<T>(request: Partial<ClassicRequest> & Pick<ClassicRequest,'action'>): Promise<T> {
+    await pendingSettings;
+    return result(Native.Classic({ url:'', file:'', format:'', lang:'', codec:'', position:'', ...request }));
+}
+async function settingsResult(call: Promise<unknown>) {
+    try { return { ok:true as const, settings:await result<AiSettingsSnapshot>(call) }; }
+    catch (error) { return { ok:false as const, error:String(error) }; }
+}
+const bridge: DesktopAPI = {
+    platform,
+    getCurrentVersion: async () => version,
+    getAppInfo: async () => ({ name:'VidButler', version, developer:'Michifumi', platform, isPackaged:false, isStoreBuild:false, bundledTools:{} }),
+    deleteLocalData: () => result(Native.DeleteData()),
+    checkDependencies: () => result(Native.Dependencies()),
+    chooseFolder: Native.ChooseFolder,
+    runCommand: (action,url,format) => classic({action,url,format}),
+    reEncodeToMp4: (_folder,file) => classic({action:'reencode',file}),
+    listSubtitles: (url) => classic({action:'subtitles',url}),
+    downloadWithHardsub: o => classic({action:'hardsub',url:o.url,lang:o.subtitleLang,codec:o.codec,position:o.subtitlePosition}),
+    downloadSubtitle: (url,lang) => classic({action:'subtitle',url,lang}),
+    deleteTemporaryFiles: Native.Cleanup,
+    openExternal: Native.OpenExternal,
+    openFilesAndFoldersSettings: () => Native.OpenExternal('x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders'),
+    getSettings: () => result(Native.ClassicSettings()),
+    setSettings: (updates) => {
+        const save = pendingSettings.catch(() => {}).then(() => Native.SaveClassic(updates));
+        pendingSettings = save;
+        return result(save);
+    },
+    cancelCommand: Native.Cancel,
+    onProgress: cb => Events.On('download-progress', event => cb(String(event.data))),
+    ai: {
+        getSettings: () => settingsResult(Native.AISettings()),
+        setSettings: update => settingsResult(Native.SaveAI({ mode:'',provider:'',confirmMode:'',providerConfig:null,...update })),
+        setApiKey: async (id,key) => {
+            try { const persisted = await Native.SaveKey(id,key); return {...await settingsResult(Native.AISettings()), persisted}; }
+            catch (error) { return {ok:false,error:String(error)}; }
+        },
+        removeApiKey: async id => { try { await Native.RemoveKey(id); return settingsResult(Native.AISettings()); } catch(error) { return {ok:false,error:String(error)}; } },
+        testConnection: async options => {
+            try { await Native.TestConnection({type:'',apiKey:'',...options}); return {ok:true,message:'Connected.'}; }
+            catch(error) { return {ok:false,message:String(error)}; }
+        },
+        send: async text => { await pendingSettings; return result(Native.Chat(text)); },
+        reset: Native.Reset,
+        cancel: Native.Cancel,
+        confirm: Native.Confirm,
+        onEvent: cb => Events.On('ai-event', event => cb(event.data as Parameters<typeof cb>[0])),
+    },
+};
+// A standalone file preview has no native owner for a command or confirmation.
+if (location.protocol !== 'file:') window.vidButler = bridge;

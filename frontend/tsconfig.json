@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2023",
+    "module": "preserve",
+    "moduleDetection": "legacy",
+    "allowImportingTsExtensions": true,
+    "types": [],
+    "noEmit": true
+  },
+  "include": [
+    "src"
+  ]
+}

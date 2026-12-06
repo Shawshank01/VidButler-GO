@@ -1,0 +1,17 @@
+{
+	"fixed": {
+		"file_version": "5.4.1",
+		"product_version": "5.4.1"
+	},
+	"info": {
+		"0409": {
+			"FileVersion": "5.4.1",
+			"ProductVersion": "5.4.1",
+			"CompanyName": "Michifumi",
+			"FileDescription": "A VidButler application",
+			"LegalCopyright": "© 2026, Michifumi",
+			"ProductName": "VidButler",
+			"Comments": "This is a comment"
+		}
+	}
+}

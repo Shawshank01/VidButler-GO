@@ -1,0 +1,158 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/Shawshank01/VidButler-GO/internal/backend"
+	"github.com/Shawshank01/VidButler-GO/internal/desktop"
+	"github.com/Shawshank01/VidButler-GO/internal/settings"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/zalando/go-keyring"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv("VIDBUTLER_NATIVE_SMOKE") != "1" {
+		os.Exit(m.Run())
+	}
+	if e := nativeSmoke(); e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		os.Exit(1)
+	}
+	fmt.Println("native Classic and AI smoke passed")
+	os.Exit(0)
+}
+func nativeSmoke() error {
+	profile, e := os.MkdirTemp("", "vidbutler-window-")
+	if e != nil {
+		return e
+	}
+	defer os.RemoveAll(profile)
+	keyring.MockInit()
+	folder := filepath.Join(profile, "downloads")
+	if e = os.Mkdir(folder, 0700); e != nil {
+		return e
+	}
+	fixture := filepath.Join(profile, "fixture.wav")
+	if b, e := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=0.25", fixture).CombinedOutput(); e != nil {
+		return fmt.Errorf("fixture: %s: %w", b, e)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/fixture.wav":
+			http.ServeFile(w, r, fixture)
+		case "/api/chat":
+			var q struct {
+				Messages []struct{ Role, Content string }
+			}
+			if json.NewDecoder(r.Body).Decode(&q) != nil || len(q.Messages) == 0 {
+				http.Error(w, "invalid", 400)
+				return
+			}
+			last := q.Messages[len(q.Messages)-1]
+			if last.Role == "user" && last.Content == "Wait for cancellation" {
+				<-r.Context().Done()
+				return
+			}
+			if last.Role == "user" {
+				fmt.Fprintln(w, `{"message":{"tool_calls":[{"function":{"name":"list_downloads","arguments":{}}}]},"done":true}`)
+			} else if last.Role == "tool" && strings.Contains(last.Content, "denied") {
+				fmt.Fprintln(w, `{"message":{"content":"Action denied"},"done":true}`)
+			} else if last.Role == "tool" && strings.Contains(last.Content, "fixture") {
+				fmt.Fprintln(w, `{"message":{"content":"Local media verified"},"done":true}`)
+			} else {
+				http.Error(w, "unexpected result", 400)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	core := backend.New(profile, "")
+	if e = core.Preferences.Update(func(p *settings.Preferences) error {
+		p.Folder = folder
+		p.Provider = "ollama"
+		p.Configs["ollama"] = settings.Config{BaseURL: srv.URL}
+		p.Confirm = "always"
+		return nil
+	}); e != nil {
+		return e
+	}
+	result := make(chan string, 1)
+	mux := http.NewServeMux()
+	mux.Handle("/", application.AssetFileServerFS(assets))
+	mux.HandleFunc("/smoke-result", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 2048))
+		select {
+		case result <- string(b):
+		default:
+		}
+		w.WriteHeader(204)
+	})
+	app, win := desktop.NewApp(core, profile, mux)
+	var once sync.Once
+	win.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
+		once.Do(func() {
+			win.ExecJS(`(async()=>{
+ const $=id=>document.getElementById(id);
+ const wait=async(fn,label)=>{for(let i=0;i<300;i++){if(fn())return;await new Promise(r=>setTimeout(r,50))}throw Error(label+' '+($('output')?.innerText||'')+' '+($('aiMessages')?.innerText||''))};
+ try{
+ await wait(()=>!!window.vidButler,'native adapter');const settings=await window.vidButler.ai.getSettings();if(!settings.ok)throw Error('settings: '+settings.error+' '+location.origin);await wait(()=>document.body?.dataset.mode==='ai','initial mode');
+ $('aiSettingsBtn').click();await wait(()=>$('aiSettingsModal').style.display==='flex','settings');$('aiSettingsCancelBtn').click();
+ $('modeClassicBtn').click();await wait(()=>document.body.dataset.mode==='classic','classic mode');
+ $('url').value=` + fmt.Sprintf("%q", srv.URL+"/fixture.wav") + `; $('runCommandBtn').click();
+ await wait(()=>$('output').innerText.includes('fixture')&&$('output').innerText.includes('.wav'),'classic download');
+ $('modeAiBtn').click();await wait(()=>document.body.dataset.mode==='ai','AI mode');
+ $('aiInput').value='List the downloads';$('aiSendBtn').click();await wait(()=>$('aiConfirmModal').style.display==='flex','confirmation');
+ $('aiConfirmAllowBtn').click();await wait(()=>$('aiMessages').innerText.includes('Local media verified'),'final reply');
+ await wait(()=>!$('aiSendBtn').disabled,'turn completed');
+ $('aiInput').value='Ask again';$('aiSendBtn').click();await wait(()=>$('aiConfirmModal').style.display==='flex','deny dialog');$('aiConfirmDenyBtn').click();await wait(()=>$('aiMessages').innerText.includes('Action denied'),'denial');
+ await wait(()=>!$('aiSendBtn').disabled,'denial completed');$('aiInput').value='Wait for cancellation';$('aiSendBtn').click();
+ await wait(()=>$('aiStopBtn').style.display!=='none','stop available');$('aiStopBtn').click();await wait(()=>!$('aiSendBtn').disabled,'turn cancelled');
+ const key='native-smoke-credential';const saved=await window.vidButler.ai.setApiKey('cohere',key);
+ if(!saved.ok||!saved.settings.providers.cohere.hasApiKey||JSON.stringify(saved).includes(key))throw Error('key status');
+ const removed=await window.vidButler.ai.removeApiKey('cohere');if(!removed.ok||removed.settings.providers.cohere.hasApiKey)throw Error('key removal');
+ await fetch('/smoke-result',{method:'POST',body:'ok'});
+ }catch(e){await fetch('/smoke-result',{method:'POST',body:String(e)})}
+ })()`)
+		})
+	})
+	var outcome string
+	quit := make(chan struct{})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
+		defer cancel()
+		select {
+		case outcome = <-result:
+		case <-ctx.Done():
+			outcome = "window smoke timed out"
+		}
+		fmt.Println("Native renderer outcome:", outcome)
+		srv.Close()
+		os.RemoveAll(profile)
+		if outcome != "ok" {
+			os.Exit(1)
+		}
+		app.Quit()
+		close(quit)
+	}()
+	if e = app.Run(); e != nil {
+		return e
+	}
+	<-quit
+	if outcome != "ok" {
+		return fmt.Errorf("native smoke: %s", outcome)
+	}
+	return nil
+}

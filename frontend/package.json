@@ -1,0 +1,17 @@
+{
+  "name": "vidbutler-frontend",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.24.0",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node build.mjs",
+    "dev": "vite preview --host 127.0.0.1"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3",
+    "vite": "8.2.4"
+  },
+  "dependencies": {
+    "@wailsio/runtime": "3.1.0"
+  }
+}
