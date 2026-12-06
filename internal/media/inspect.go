@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 )
 
 type Format struct {
@@ -41,6 +42,28 @@ func (r *Runner) Formats(ctx context.Context, c Context, link string) ([]Format,
 	m, e := r.metadata(ctx, c, link)
 	return m.Formats, e
 }
+
+func (r *Runner) FormatTable(ctx context.Context, c Context, link string) (string, error) {
+	if !validURL(link) {
+		return "", errors.New("invalid media URL")
+	}
+	args, err := c.options()
+	if err != nil {
+		return "", err
+	}
+	data, err := r.run(ctx, "yt-dlp", "", append(args, "--playlist-items", "1", "--skip-download", "--list-formats", "--color", "never", "--", link))
+	if err != nil {
+		return "", err
+	}
+	// yt-dlp writes extractor messages before the table on stdout.
+	output := "\n" + string(data)
+	start := strings.Index(output, "\n[info] Available formats for ")
+	if start < 0 {
+		return "", errors.New("yt-dlp did not return a format table")
+	}
+	return strings.TrimRight(output[start+1:], "\r\n"), nil
+}
+
 func openInput(folder, name string) (*os.File, error) {
 	if !validName(name) {
 		return nil, errors.New("invalid file name")

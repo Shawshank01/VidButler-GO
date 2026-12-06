@@ -440,7 +440,8 @@ window.runCommand = async function () {
         progressHandler();
     }
 
-    const operation = action === 'List Formats' ? 'formats' : action === 'Download Thumbnail' ? 'thumbnail' : action === 'Download & Re-encode as high quality MP4 (H.264/AAC)' ? 'download-to-reencode' : 'download';
+    const isFormatList = action === 'List Formats';
+    const operation = isFormatList ? 'formats' : action === 'Download Thumbnail' ? 'thumbnail' : action === 'Download & Re-encode as high quality MP4 (H.264/AAC)' ? 'download-to-reencode' : 'download';
     const commandLine = action;
     const outputElement = classicElement('output');
 
@@ -469,13 +470,19 @@ window.runCommand = async function () {
             };
 
         const resultOutput = res.output || '';
-        const cleanResult = action === 'List Formats' ? resultOutput.trim() : cleanYtDlpResult(resultOutput);
-        outputElement.textContent = commandLine + '\n' + cleanResult;
-
         const isCancelled = res.cancelled;
         const isError = !res.success && !isCancelled;
+        const cleanResult = isFormatList ? resultOutput : cleanYtDlpResult(resultOutput);
+        if (isFormatList && res.success && !isCancelled) {
+            const table = document.createElement('pre');
+            table.className = 'format-table';
+            table.textContent = cleanResult;
+            outputElement.replaceChildren(table);
+        } else {
+            outputElement.textContent = commandLine + '\n' + cleanResult;
+        }
 
-        if (action === 'List Formats') {
+        if (isFormatList) {
             handleFormatListSelection(resultOutput, isCancelled, isError);
         } else if (
             action === 'Download & Re-encode as high quality MP4 (H.264/AAC)' &&
@@ -489,7 +496,7 @@ window.runCommand = async function () {
         if (isError && isCookiePermissionError(res.error, res.output)) {
             renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
             await handleCookiePermissionError(browser);
-        } else if (action !== 'List Formats') {
+        } else if (!isFormatList) {
             if (isCancelled) {
                 renderStatusBanner('cancelled', '❌ ' + classicText('downloadCancelled'));
                 resetDownloadProgress();
@@ -512,7 +519,7 @@ window.runCommand = async function () {
         if (isCookiePermissionError(classicErrorMessage(e), '')) {
             renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
             await handleCookiePermissionError(browser);
-        } else if (action !== 'List Formats') {
+        } else if (!isFormatList) {
             renderStatusBanner('error', '❌ ' + classicText('downloadFailed'));
         }
     } finally {

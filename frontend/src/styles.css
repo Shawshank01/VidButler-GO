@@ -578,6 +578,13 @@ button.run-button:active {
     -webkit-overflow-scrolling: touch;
 }
 
+.format-table {
+    margin: 0;
+    font: inherit;
+    white-space: pre;
+    word-break: normal;
+}
+
 .completion-hint {
     margin-top: 10px;
     padding: 10px;

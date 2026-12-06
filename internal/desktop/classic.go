@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/Shawshank01/VidButler-GO/internal/media"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"os"
@@ -46,26 +45,16 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 	var text string
 	var files, tmp []string
 	switch q.Action {
-	case "formats", "format-info":
+	case "formats":
+		text, e = r.FormatTable(ctx, c, q.URL)
+	case "format-info":
 		var formats []media.Format
 		formats, e = r.Formats(ctx, c, q.URL)
-		var lines []string
 		for _, f := range formats {
-			if q.Action == "format-info" {
-				if f.Code == q.Format {
-					text = strings.Join([]string{f.Extension, f.Audio, f.Video}, "\t")
-					break
-				}
-				continue
+			if f.Code == q.Format {
+				text = strings.Join([]string{f.Extension, f.Audio, f.Video}, "\t")
+				break
 			}
-			res := "audio only"
-			if f.Height != nil {
-				res = fmt.Sprintf("%dp", *f.Height)
-			}
-			lines = append(lines, fmt.Sprintf("%s  %s  %s  %s  %s", f.Code, f.Extension, res, f.Video, f.Audio))
-		}
-		if q.Action == "formats" {
-			text = strings.Join(lines, "\n")
 		}
 	case "subtitles":
 		tracks, e := r.Tracks(ctx, c, q.URL)

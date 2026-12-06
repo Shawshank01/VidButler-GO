@@ -111,7 +111,12 @@ func nativeSmoke() error {
  await wait(()=>!!window.vidButler,'native adapter');const settings=await window.vidButler.ai.getSettings();if(!settings.ok)throw Error('settings: '+settings.error+' '+location.origin);await wait(()=>document.body?.dataset.mode==='ai','initial mode');
  $('aiSettingsBtn').click();await wait(()=>$('aiSettingsModal').style.display==='flex','settings');$('aiSettingsCancelBtn').click();
  $('modeClassicBtn').click();await wait(()=>document.body.dataset.mode==='classic','classic mode');
- $('url').value=` + fmt.Sprintf("%q", srv.URL+"/fixture.wav") + `; $('runCommandBtn').click();
+ $('url').value=` + fmt.Sprintf("%q", srv.URL+"/fixture.wav") + `;
+ $('action').value='List Formats';$('runCommandBtn').click();
+ await wait(()=>$('action').value==='Download (Custom Format)','format listing');
+ const table=$('output').querySelector('pre');
+ if(!table?.textContent.startsWith('[info] Available formats for fixture:\n')||!table.textContent.includes('RESOLUTION')||!table.textContent.includes('wav')||getComputedStyle(table).whiteSpace!=='pre')throw Error('format table: '+$('output').textContent);
+ $('action').value='Download Video (Best Quality)';$('action').dispatchEvent(new Event('change'));$('runCommandBtn').click();
  await wait(()=>$('output').innerText.includes('fixture')&&$('output').innerText.includes('.wav'),'classic download');
  $('modeAiBtn').click();await wait(()=>document.body.dataset.mode==='ai','AI mode');
  $('aiInput').value='List the downloads';$('aiSendBtn').click();await wait(()=>$('aiConfirmModal').style.display==='flex','confirmation');
