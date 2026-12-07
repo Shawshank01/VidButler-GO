@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Shawshank01/VidButler-GO/internal/media"
 )
 
 type Call struct {
@@ -150,10 +152,19 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 						case []string:
 							payload["files"] = v
 						}
-						event(ctx, map[string]any{"type": "tool_result", "id": call.ID, "name": call.Name, "ok": e == nil, "cancelled": ctx.Err() != nil, "result": payload})
 						if e != nil {
-							result = map[string]string{"error": "media operation failed"}
+							switch {
+							case errors.Is(e, media.ErrSubtitleUnavailable):
+								payload = map[string]any{"error": media.ErrSubtitleUnavailable.Error(), "errorKind": "subtitle_unavailable"}
+								result = payload
+							case errors.Is(e, media.ErrSubtitleNotSaved):
+								payload = map[string]any{"error": media.ErrSubtitleNotSaved.Error()}
+								result = payload
+							default:
+								result = map[string]string{"error": "media operation failed"}
+							}
 						}
+						event(ctx, map[string]any{"type": "tool_result", "id": call.ID, "name": call.Name, "ok": e == nil, "cancelled": ctx.Err() != nil, "result": payload})
 					} else {
 						event(ctx, map[string]any{"type": "tool_denied", "id": call.ID, "name": call.Name, "description": call.Name})
 						result = map[string]string{"error": "permission denied"}

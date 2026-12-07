@@ -15,6 +15,7 @@ type ClassicTrack struct{ Code, Name, Type string }
 var originalCaptionLabel = regexp.MustCompile(`(?i)\(original\)`)
 
 var ErrSubtitleUnavailable = errors.New("no subtitles available for the selected language")
+var ErrSubtitleNotSaved = errors.New("subtitle file was not saved")
 
 func subtitleUnavailable(output toolOutput) bool {
 	const message = "There are no subtitles for the requested languages"
@@ -106,10 +107,18 @@ func (r *Runner) ClassicSubtitle(ctx context.Context, c Context, link, lang, kin
 	if e != nil {
 		return nil, e
 	}
+	return r.saveSubtitle(ctx, c, lang, append(a, "--skip-download", "--", link), true)
+}
+
+func (r *Runner) saveSubtitle(ctx context.Context, c Context, lang string, args []string, allowRefresh bool) ([]string, error) {
 	suffix := "." + strings.ToLower(lang) + ".vtt"
 	isSubtitle := func(name string) bool { return strings.HasSuffix(strings.ToLower(name), suffix) }
+	var refresh func(string) bool
+	if allowRefresh {
+		refresh = isSubtitle
+	}
 	return r.stageOutputs(ctx, c, func(dir string) error {
-		output, runErr := r.runTool(ctx, "yt-dlp", dir, append(a, "--skip-download", "--", link))
+		output, runErr := r.runTool(ctx, "yt-dlp", dir, args)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -140,11 +149,11 @@ func (r *Runner) ClassicSubtitle(ctx context.Context, c Context, link, lang, kin
 			return runErr
 		}
 		if !hasSubtitle {
-			return errors.New("subtitle file was not saved")
+			return ErrSubtitleNotSaved
 		}
 		if unexpectedOutput {
 			return errors.New("unexpected subtitle download output")
 		}
 		return nil
-	}, nil, isSubtitle)
+	}, nil, refresh)
 }

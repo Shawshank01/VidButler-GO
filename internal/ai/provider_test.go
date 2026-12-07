@@ -108,3 +108,32 @@ func TestProvenance(t *testing.T) {
 		t.Fatal("cancellation failed")
 	}
 }
+
+func TestSubtitleErrorsReachModelAndRenderer(t *testing.T) {
+	for _, e := range []error{media.ErrSubtitleUnavailable, media.ErrSubtitleNotSaved} {
+		t.Run(e.Error(), func(t *testing.T) {
+			tool := Tool{Declaration: Declaration{Name: "read"}, Prepare: func(json.RawMessage) (Action, error) {
+				return Action{Run: func(context.Context) (any, error) { return nil, e }}, nil
+			}}
+			var toolResult map[string]any
+			ctx := WithEvents(t.Context(), func(event map[string]any) {
+				if event["type"] == "tool_result" {
+					toolResult = event
+				}
+			})
+			var a Agent
+			reply, err := a.Turn(ctx, &scripted{}, []Tool{tool}, "read subtitles", "risky", nil, nil)
+			var modelResult map[string]any
+			if err != nil || json.Unmarshal([]byte(reply), &modelResult) != nil || modelResult["error"] != e.Error() {
+				t.Fatal(reply, err)
+			}
+			rendererResult, _ := toolResult["result"].(map[string]any)
+			if toolResult["ok"] != false || rendererResult["error"] != e.Error() || rendererResult["errorKind"] != modelResult["errorKind"] {
+				t.Fatal(toolResult)
+			}
+			if e == media.ErrSubtitleUnavailable && modelResult["errorKind"] != "subtitle_unavailable" {
+				t.Fatal(modelResult)
+			}
+		})
+	}
+}

@@ -544,9 +544,10 @@
 
     function summarizeResult(name: string, result: Record<string, unknown>) {
         if (!result) return '';
+        if (result.errorKind === 'subtitle_unavailable') return t('noSubtitles');
         if (result.error) return String(result.error);
         if (name === 'get_video_transcript') return t('captionRange', { from: result.from, through: result.through });
-        if (Array.isArray(result.files) && result.files.length > 0 && result.saved_to_folder) {
+        if (Array.isArray(result.files) && result.files.length > 0 && (result.saved_to_folder || name === 'download_subtitles')) {
             return t('savedFiles', { files: result.files.join(', ') });
         }
         if (Array.isArray(result.deleted)) {

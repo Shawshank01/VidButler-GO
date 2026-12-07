@@ -156,6 +156,9 @@ func (r *Runner) Fetch(ctx context.Context, c Context, kind string, o DownloadOp
 	if kind == "download_section" {
 		return r.clip(ctx, c, o, a)
 	}
+	if kind == "download_subtitles" {
+		return r.saveSubtitle(ctx, c, o.Lang, a, false)
+	}
 	return r.stage(ctx, c, func(dir string) error { _, e := r.run(ctx, "yt-dlp", dir, a); return e })
 }
 

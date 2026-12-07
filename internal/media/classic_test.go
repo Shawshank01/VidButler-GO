@@ -111,6 +111,15 @@ esac`,
 }
 
 func TestClassicSubtitleRequiresSavedTrack(t *testing.T) {
+	testSubtitleRequiresSavedTrack(t, true)
+}
+
+func TestAISubtitleRequiresSavedTrack(t *testing.T) {
+	testSubtitleRequiresSavedTrack(t, false)
+}
+
+func testSubtitleRequiresSavedTrack(t *testing.T, classic bool) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("uses executable shell fixtures")
 	}
@@ -134,11 +143,21 @@ func TestClassicSubtitleRequiresSavedTrack(t *testing.T) {
 			folder := t.TempDir()
 			// A stale VTT in the destination is not proof this operation saved it.
 			path := filepath.Join(folder, "fixture.en.vtt")
-			if err := os.WriteFile(path, []byte("old subtitle"), 0600); err != nil {
-				t.Fatal(err)
+			if classic || tc.unavailable || tc.errorText != "" {
+				if err := os.WriteFile(path, []byte("old subtitle"), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			r := Runner{ToolsDir: tools}
-			files, err := r.ClassicSubtitle(t.Context(), Context{Folder: folder}, "https://example.test/video", "en", "manual")
+			c := Context{Folder: folder}
+			const url = "https://example.test/video"
+			var files []string
+			var err error
+			if classic {
+				files, err = r.ClassicSubtitle(t.Context(), c, url, "en", "manual")
+			} else {
+				files, err = r.Fetch(t.Context(), c, "download_subtitles", DownloadOptions{URL: url, Lang: "en"})
+			}
 			if tc.unavailable || tc.errorText != "" {
 				if len(files) != 0 || err == nil || errors.Is(err, ErrSubtitleUnavailable) != tc.unavailable ||
 					(tc.errorText != "" && !strings.Contains(err.Error(), tc.errorText)) {
@@ -154,6 +173,12 @@ func TestClassicSubtitleRequiresSavedTrack(t *testing.T) {
 			}
 			if data, err := os.ReadFile(path); err != nil || string(data) != "WEBVTT\n" {
 				t.Fatal(string(data), err)
+			}
+			if !classic {
+				files, err := r.Fetch(t.Context(), c, "download_subtitles", DownloadOptions{URL: url, Lang: "en"})
+				if len(files) != 0 || err == nil || !strings.Contains(err.Error(), "destination already exists") {
+					t.Fatal(files, err)
+				}
 			}
 		})
 	}
