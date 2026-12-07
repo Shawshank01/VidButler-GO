@@ -155,7 +155,8 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 				} else {
 					foreignURL := foreign(history, action.URL)
 					allowed := true
-					if inferredDelete || mode == "always" || (mode == "risky" && (action.Risky || foreignURL)) {
+					cleanup := call.Name == "delete_files" && deletesConversionFiles(history, args)
+					if inferredDelete || cleanup || mode == "always" || (mode == "risky" && (action.Risky || foreignURL)) {
 						allowed = false
 						if confirm != nil {
 							wait, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -185,9 +186,10 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 						case media.DownloadResult:
 							payload["files"] = v.Files
 							payload["existing_files"] = v.Existing
-						case map[string]any:
-							if call.Name == "download_with_hardsub" {
-								payload = v
+						case media.ConversionResult:
+							if e == nil {
+								payload = map[string]any{"file": v.File, "files": v.Files, "message": v.Message,
+									"temporary_files": v.Temporary, "existing_files": v.Existing}
 							}
 						}
 						if e != nil {

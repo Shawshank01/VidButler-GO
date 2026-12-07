@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,5 +84,79 @@ func TestEmptyReplyRetriesOnce(t *testing.T) {
 	text, err := agent.Turn(t.Context(), provider, nil, "What formats are supported?", "risky", nil, nil)
 	if err != nil || attempts != 2 || text != "Here is the answer." {
 		t.Fatal(text, attempts, err)
+	}
+}
+
+func TestConversionResultReachesModelAndRenderer(t *testing.T) {
+	r := media.ConversionResult{
+		File: "finished.mp4", Files: []string{"finished.mp4"}, Message: "Saved as finished.mp4",
+		Temporary: []string{"source.mkv", "cover.jpg"}, Existing: []string{"source.mkv", "cover.jpg"},
+	}
+	tool := Tool{Declaration: Declaration{Name: "reencode_mp4"}, Prepare: func(json.RawMessage) (Action, error) {
+		return Action{Run: func(context.Context) (any, error) { return r, nil }}, nil
+	}}
+	var payload map[string]any
+	ctx := WithEvents(t.Context(), func(event map[string]any) {
+		if event["type"] == "tool_result" {
+			payload, _ = event["result"].(map[string]any)
+		}
+	})
+	provider := chatFunc(func(_ context.Context, history []Message) (Message, error) {
+		if history[len(history)-1].Role == "user" {
+			return Message{Calls: []Call{{"conversion", tool.Name, json.RawMessage(`{}`)}}}, nil
+		}
+		var result media.ConversionResult
+		if err := json.Unmarshal([]byte(history[len(history)-1].Text), &result); err != nil ||
+			result.File != r.File || !slices.Equal(result.Temporary, r.Temporary) || !slices.Equal(result.Existing, r.Existing) {
+			t.Fatal(result, err)
+		}
+		return Message{Text: r.Message}, nil
+	})
+	var agent Agent
+	if _, err := agent.Turn(ctx, provider, []Tool{tool}, "Re-encode the video", "never", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := payload["files"].([]string)
+	existing, _ := payload["existing_files"].([]string)
+	temporary, _ := payload["temporary_files"].([]string)
+	if payload["message"] != r.Message || !slices.Equal(files, r.Files) || !slices.Equal(existing, r.Existing) || !slices.Equal(temporary, r.Temporary) {
+		t.Fatal(payload)
+	}
+}
+
+func TestConversionCleanupKeepsExistingFilesAndRequiresConfirmation(t *testing.T) {
+	history := []Message{
+		{Role: "user", Text: "Burn subtitles"},
+		{Role: "tool", Name: "download_with_hardsub", Text: `{"files":["finished.mp4"],"temporary_files":["new.vtt","old.mp4"],"existing_files":["old.mp4"]}`},
+	}
+	if got := cleanupFiles(history, "delete the temporary files"); !slices.Equal(got, []string{"new.vtt"}) {
+		t.Fatal(got)
+	}
+	reencode := Message{Role: "tool", Name: "reencode_mp4", Text: `{"files":["converted.mp4"],"temporary_files":["unconverted.mkv"],"existing_files":["unconverted.mkv"]}`}
+	if got := cleanupFiles(append(history, reencode), "clean up the temporary files"); len(got) != 0 {
+		t.Fatal(got)
+	}
+	tool := Tool{Declaration: Declaration{Name: "delete_files"}, Prepare: func(json.RawMessage) (Action, error) {
+		return Action{Risky: true, Run: func(context.Context) (any, error) {
+			t.Fatal("conversion cleanup ran without approval")
+			return nil, nil
+		}}, nil
+	}}
+	provider := chatFunc(func(_ context.Context, h []Message) (Message, error) {
+		if h[len(h)-1].Role == "user" {
+			return Message{Calls: []Call{{"delete", tool.Name, json.RawMessage(`{"files":["new.vtt"]}`)}}}, nil
+		}
+		return Message{Text: h[len(h)-1].Text}, nil
+	})
+	agent := Agent{history: history}
+	asked := false
+	reply, err := agent.Turn(t.Context(), provider, []Tool{tool}, "Delete new.vtt", "never", func(_ context.Context, a Approval) <-chan bool {
+		asked = true
+		answer := make(chan bool, 1)
+		answer <- false
+		return answer
+	}, nil)
+	if err != nil || !asked || !strings.Contains(reply, "denied") {
+		t.Fatal(reply, asked, err)
 	}
 }

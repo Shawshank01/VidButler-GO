@@ -5,8 +5,11 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Shawshank01/VidButler-GO/internal/media"
 )
 
 var webURLs = regexp.MustCompile("(?i)https?://[^\\s<>\"'`]+")
@@ -227,18 +230,24 @@ func knownSubtitle(history []Message, requested, userText string) string {
 }
 
 func cleanupFiles(history []Message, userText string) []string {
+	if temporaryCleanup.MatchString(userText) {
+		for i := len(history) - 1; i >= 0; i-- {
+			if result, ok := conversionResult(history[i]); ok {
+				var names []string
+				for _, name := range result.Temporary {
+					if name != result.File && !slices.Contains(result.Files, name) && !slices.Contains(result.Existing, name) {
+						names = append(names, name)
+					}
+				}
+				return names[:min(20, len(names))]
+			}
+		}
+		return nil
+	}
 	for i := len(history) - 1; i >= 0; i-- {
 		m := history[i]
 		if m.Role != "tool" {
 			continue
-		}
-		if temporaryCleanup.MatchString(userText) && m.Name == "download_with_hardsub" {
-			var batch struct {
-				Temporary []string `json:"temporary_files"`
-			}
-			if json.Unmarshal([]byte(m.Text), &batch) == nil && len(batch.Temporary) > 0 {
-				return batch.Temporary[:min(20, len(batch.Temporary))]
-			}
 		}
 		if fullCleanup.MatchString(userText) && m.Name == "list_downloads" {
 			var listed []struct{ Name string }
@@ -252,6 +261,32 @@ func cleanupFiles(history []Message, userText string) []string {
 		}
 	}
 	return nil
+}
+
+func conversionResult(message Message) (media.ConversionResult, bool) {
+	var result media.ConversionResult
+	if message.Role != "tool" || (message.Name != "download_with_hardsub" && message.Name != "reencode_mp4") {
+		return result, false
+	}
+	err := json.Unmarshal([]byte(message.Text), &result)
+	return result, err == nil && (result.Temporary != nil || result.Existing != nil)
+}
+
+func deletesConversionFiles(history []Message, args json.RawMessage) bool {
+	var selection struct{ Files []string }
+	if json.Unmarshal(args, &selection) != nil {
+		return false
+	}
+	for _, message := range history {
+		if result, ok := conversionResult(message); ok {
+			for _, name := range selection.Files {
+				if slices.Contains(result.Temporary, name) || slices.Contains(result.Existing, name) || slices.Contains(result.Files, name) || name == result.File {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func applyRequestedHeight(args map[string]any, text string) {

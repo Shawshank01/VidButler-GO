@@ -3,7 +3,6 @@ package ai
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/Shawshank01/VidButler-GO/internal/media"
@@ -71,7 +70,7 @@ func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptB
 				case "get_local_media_info":
 					return r.Probe(ctx, c, v.File)
 				case "reencode_mp4":
-					return r.Reencode(ctx, c, v.File)
+					return r.ReencodeConversion(ctx, c, v.File)
 				default:
 					return r.Audio(ctx, c, v.File, v.Format)
 				}
@@ -80,16 +79,7 @@ func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptB
 	}
 	tools = append(tools, define("download_with_hardsub", "Download and burn subtitles into a video. Source and captions are kept.", props("url lang codec position"), []string{"url", "lang"}, func(v struct{ URL, Lang, Codec, Position string }) (Action, error) {
 		return Action{URL: v.URL, Risky: true, Run: func(ctx context.Context) (any, error) {
-			result, err := r.HardsubResult(ctx, c, v.URL, v.Lang, v.Codec, v.Position)
-			var videos, temporary []string
-			for _, name := range result.Files {
-				if strings.HasSuffix(name, "_H264.mp4") || strings.HasSuffix(name, "_HEVC.mp4") {
-					videos = append(videos, name)
-				} else if !slices.Contains(result.Existing, name) {
-					temporary = append(temporary, name)
-				}
-			}
-			return fields{"files": videos, "temporary_files": temporary, "existing_files": result.Existing}, err
+			return r.HardsubConversion(ctx, c, v.URL, v.Lang, v.Codec, v.Position)
 		}}, nil
 	}),
 		define("list_downloads", "List files in the download folder.", fields{}, nil, func(struct{}) (Action, error) {
