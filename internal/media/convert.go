@@ -2,95 +2,311 @@ package media
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 )
 
 func (r *Runner) Reencode(ctx context.Context, c Context, name string) (string, error) {
-	var original os.FileInfo
-	files, e := r.stageReplacing(ctx, c, func(dir string) error {
+	out, _, e := r.reencode(ctx, c, name, false)
+	return out, e
+}
+func (r *Runner) ClassicReencode(ctx context.Context, c Context, name string) (string, os.FileInfo, error) {
+	return r.reencode(ctx, c, name, true)
+}
+func (r *Runner) reencode(ctx context.Context, c Context, name string, replaceOutput bool) (string, os.FileInfo, error) {
+	var original, cover os.FileInfo
+	files, e := r.stageOutputs(ctx, c, func(dir string) error {
 		input, e := openInput(c.Folder, name)
 		if e != nil {
 			return e
 		}
 		defer input.Close()
-		out := strings.TrimSuffix(name, filepath.Ext(name)) + ".mp4"
-		if strings.EqualFold(filepath.Ext(name), ".mp4") {
+		stem := strings.TrimSuffix(name, filepath.Ext(name))
+		out := stem + ".mp4"
+		sameFile := strings.EqualFold(filepath.Ext(name), ".mp4")
+		if sameFile {
 			out = name
 			original, e = input.Stat()
 			if e != nil {
 				return e
 			}
 		}
-		_, e = r.run(ctx, "ffmpeg", dir, append(inputArgs(), "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-c:a", "aac", "-movflags", "+faststart", "-n", filepath.Join(dir, out)), input)
-		return e
-	}, &original)
+		jpg := stem + ".jpg"
+		var art string
+		root, e := openFolder(c.Folder)
+		if e != nil {
+			return e
+		}
+		defer root.Close()
+		if !sameFile && replaceOutput {
+			original, e = existingConversionOutput(root, out)
+			if e != nil {
+				return e
+			}
+		}
+		if _, e = root.Lstat(jpg); e == nil {
+			src, e := openInput(c.Folder, jpg)
+			if e != nil {
+				return e
+			}
+			defer src.Close()
+			cover, e = src.Stat()
+			if e != nil {
+				return e
+			}
+			art = filepath.Join(dir, "cover.jpg")
+			if e = copyPrivate(src, art); e != nil {
+				return e
+			}
+			defer os.Remove(art)
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+		return r.encodeClassic(ctx, dir, input, out, art, "", "", "")
+	}, &original, nil)
 	if e != nil {
-		return "", e
+		return "", nil, e
 	}
-	return files[0], nil
+	return files[0], cover, nil
 }
+
 func (r *Runner) Hardsub(ctx context.Context, c Context, link, lang, codec, position string) ([]string, error) {
+	tracks, e := r.Tracks(ctx, c, link)
+	if e != nil {
+		return nil, e
+	}
+	for _, t := range tracks {
+		if t.Code == lang || strings.TrimSuffix(t.Code, "-orig") == lang {
+			return r.ClassicHardsub(ctx, c, link, t.Code, t.Type, codec, position)
+		}
+	}
+	return nil, errors.New("no matching captions")
+}
+func (r *Runner) ClassicHardsub(ctx context.Context, c Context, link, lang, kind, codec, position string) ([]string, error) {
 	if !language.MatchString(lang) || !validURL(link) {
 		return nil, errors.New("invalid subtitle or URL")
 	}
-	encoder := "libx264"
-	switch codec {
-	case "", "h264":
-	case "hevc":
-		encoder = "libx265"
-	default:
+	if codec == "" {
+		codec = "h264"
+	}
+	if codec != "h264" && codec != "hevc" {
 		return nil, errors.New("invalid codec")
 	}
-	filter := "subtitles=caption.vtt"
-	switch position {
-	case "", "bottom":
-	case "top":
-		filter += ":force_style='Alignment=8'"
-	default:
+	if position != "" && position != "bottom" && position != "top" {
 		return nil, errors.New("invalid subtitle position")
 	}
-	return r.stage(ctx, c, func(dir string) error {
-		name, e := r.caption(ctx, c, link, lang, dir)
+	a, e := subtitleArgs(c, link, lang, kind)
+	if e != nil {
+		return nil, e
+	}
+	var original os.FileInfo
+	return r.stageOutputs(ctx, c, func(dir string) error {
+		selection, e := c.options()
 		if e != nil {
 			return e
 		}
-		if e = os.Rename(filepath.Join(dir, name), filepath.Join(dir, "caption.vtt")); e != nil {
-			return e
-		}
-		a, e := c.options()
+		selection = append(selection, "--playlist-items", "1", "-f", "bestvideo+bestaudio/best")
+		return r.forEachClassicEntry(ctx, selection, link, func(name, info string) error {
+			return r.hardsubEntry(ctx, c, dir, name, info, lang, codec, position, a, &original)
+		})
+	}, &original, nil)
+}
+func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, name, info, lang, codec, position string, a []string, original *os.FileInfo) error {
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	// Reuse a pinned video directly. Only small sidecars need private copies.
+	root, e := openFolder(c.Folder)
+	if e != nil {
+		return e
+	}
+	defer root.Close()
+	var input *os.File
+	if _, err := root.Lstat(name); err == nil {
+		input, e = openInput(c.Folder, name)
 		if e != nil {
 			return e
 		}
-		_, e = r.run(ctx, "yt-dlp", dir, append(a, "--playlist-items", "1", "--restrict-filenames", "--remux-video", "mkv", "-o", "%(title).120B [%(id).40B].%(ext)s", "--", link))
+		defer input.Close()
+		a = append(a, "--skip-download")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, n := range []string{stem + "." + lang + ".vtt", stem + ".jpg"} {
+		if _, e := root.Lstat(n); errors.Is(e, os.ErrNotExist) {
+			continue
+		} else if e != nil {
+			return e
+		}
+		src, e := openInput(c.Folder, n)
 		if e != nil {
 			return e
 		}
-		files, e := os.ReadDir(dir)
+		dst := filepath.Join(dir, n)
+		e = copyPrivate(src, dst)
+		src.Close()
 		if e != nil {
 			return e
 		}
-		var input string
-		for _, f := range files {
-			if f.Name() != "caption.vtt" && f.Type().IsRegular() && validName(f.Name()) {
-				input = f.Name()
+		defer os.Remove(dst)
+	}
+	_, e = r.run(ctx, "yt-dlp", dir, append(a, "-f", "bestvideo+bestaudio/best", "--write-thumbnail", "--convert-thumbnails", "jpg", "--no-overwrites", "--load-info-json", info))
+	if e != nil {
+		return e
+	}
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		return e
+	}
+	var video, art, sub string
+	if input != nil {
+		video = name
+	}
+	for _, f := range entries {
+		if !f.Type().IsRegular() || !validName(f.Name()) {
+			return errors.New("unexpected downloaded file")
+		}
+		switch filepath.Ext(f.Name()) {
+		case ".vtt":
+			sub = f.Name()
+		case ".jpg":
+			art = filepath.Join(dir, f.Name())
+		default:
+			if video != "" {
+				return errors.New("ambiguous downloaded video")
 			}
+			video = f.Name()
 		}
-		if input == "" {
-			return errors.New("missing downloaded video")
-		}
-		stem := strings.TrimSuffix(input, filepath.Ext(input))
-		f, e := openInput(dir, input)
+	}
+	if video == "" || sub == "" {
+		return errors.New("missing downloaded video or subtitle")
+	}
+	if input == nil {
+		input, e = openInput(dir, video)
 		if e != nil {
 			return e
 		}
-		defer f.Close()
-		_, e = r.run(ctx, "ffmpeg", dir, append(inputArgs(), "-vf", filter, "-c:v", encoder, "-c:a", "aac", "-n", filepath.Join(dir, stem+" [sub].mp4")), f)
-		if e != nil {
+		defer input.Close()
+	}
+	// The filter parser sees only a fixed path, regardless of the video title.
+	scratch, e := os.MkdirTemp(dir, ".captions-")
+	if e != nil {
+		return e
+	}
+	defer os.RemoveAll(scratch)
+	alias := filepath.Join(scratch, "caption.vtt")
+	if e = os.Rename(filepath.Join(dir, sub), alias); e != nil {
+		return e
+	}
+	out := strings.TrimSuffix(video, filepath.Ext(video)) + "_" + strings.ToUpper(codec) + ".mp4"
+	*original, e = existingConversionOutput(root, out)
+	if e != nil {
+		return e
+	}
+	if e = r.encodeClassic(ctx, scratch, input, filepath.Join(dir, out), art, "caption.vtt", codec, position); e != nil {
+		return e
+	}
+	return os.Rename(alias, filepath.Join(dir, sub))
+}
+
+func existingConversionOutput(root *os.Root, name string) (os.FileInfo, error) {
+	st, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("expected a regular conversion destination")
+	}
+	return st, nil
+}
+
+func (r *Runner) encodeClassic(ctx context.Context, dir string, input *os.File, out, art, sub, codec, position string) error {
+	data, e := r.run(ctx, "ffprobe", "", append(inputArgs(), "-select_streams", "V:0", "-show_entries", "stream=width,height:format=duration", "-of", "json"), input)
+	if e != nil {
+		return e
+	}
+	var meta struct {
+		Streams []struct{ Width, Height int }
+		Format  struct{ Duration string }
+	}
+	if e = json.Unmarshal(data, &meta); e != nil {
+		return e
+	}
+	duration, _ := strconv.ParseFloat(meta.Format.Duration, 64)
+	height := 720
+	if len(meta.Streams) > 0 {
+		height = min(meta.Streams[0].Width, meta.Streams[0].Height, 4320)
+	}
+	hw := sub != "" && runtime.GOOS == "darwin"
+	audio := "libfdk_aac"
+	if runtime.GOOS == "darwin" {
+		audio = "aac_at"
+	}
+	for {
+		if _, e = input.Seek(0, 0); e != nil {
 			return e
 		}
-		return os.Rename(filepath.Join(dir, "caption.vtt"), filepath.Join(dir, stem+"."+lang+".vtt"))
-	})
+		a := inputArgs()
+		if art != "" {
+			a = append(a, "-protocol_whitelist", "file", "-f", "mjpeg", "-i", art)
+		}
+		a = append(a, "-map", "0:V:0", "-map", "0:a:0?")
+		if sub == "" {
+			a = append(a, "-c:v:0", "libx264", "-crf:v:0", "22", "-preset:v:0", "veryslow", "-tag:v:0", "avc1")
+		} else {
+			font := "DejaVu Sans"
+			switch runtime.GOOS {
+			case "darwin":
+				font = "Hiragino Sans GB"
+			case "windows":
+				font = "Microsoft YaHei"
+			}
+			align := "2"
+			if position == "top" {
+				align = "6"
+			}
+			a = append(a, "-filter:v:0", "subtitles=caption.vtt:force_style='FontName="+font+",Alignment="+align+"'")
+			enc, tag, br := "libx264", "avc1", clipBitrate(height)
+			if codec == "hevc" {
+				enc, tag = "libx265", "hvc1"
+				kb, _ := strconv.Atoi(strings.TrimSuffix(br, "k"))
+				br = strconv.Itoa(kb*3/5) + "k"
+				a = append(a, "-pix_fmt:v:0", "p010le")
+			}
+			if hw {
+				enc = codec + "_videotoolbox"
+				a = append(a, "-allow_sw:v:0", "1")
+			}
+			a = append(a, "-c:v:0", enc, "-tag:v:0", tag, "-b:v:0", br)
+		}
+		a = append(a, "-c:a", audio, "-b:a", "128k")
+		if audio == "aac_at" {
+			a = append(a, "-aac_at_mode", "cvbr")
+		}
+		if art != "" {
+			a = append(a, "-map", "1:v:0", "-c:v:1", "copy", "-disposition:v:1", "attached_pic")
+		}
+		if !filepath.IsAbs(out) {
+			out = filepath.Join(dir, out)
+		}
+		_, e = r.run(context.WithValue(ctx, encodeDuration{}, duration), "ffmpeg", dir, append(a, "-movflags", "+faststart", "-y", out), input)
+		switch {
+		case hw && errors.Is(e, errVideoEncoder):
+			hw = false
+		case audio != "aac" && errors.Is(e, errAudioEncoder):
+			if audio == "aac_at" {
+				audio = "libfdk_aac"
+			} else {
+				audio = "aac"
+			}
+		default:
+			return e
+		}
+	}
 }

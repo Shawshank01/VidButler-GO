@@ -19,10 +19,13 @@ import (
 )
 
 type Runner struct {
-	ToolsDir   string
-	CacheDir   string
-	OnProgress func(float64)
-	mu         sync.Mutex
+	ToolsDir               string
+	CacheDir               string
+	OnProgress             func(string)
+	formatMu               sync.Mutex
+	formatURL, formatTable string
+	formatContext          Context
+	mu                     sync.Mutex
 }
 type Context struct{ Folder, Browser, Proxy string }
 
@@ -142,7 +145,12 @@ func (r *Runner) run(ctx context.Context, tool, dir string, args []string, input
 	}
 	if showProgress {
 		args = slices.DeleteFunc(args, func(s string) bool { return s == "--no-progress" })
-		args = append([]string{"--progress", "--newline", "--progress-template", "download:vidbutler-progress:%(progress._percent_str)s"}, args...)
+		args = append([]string{"--progress", "--newline", "--progress-template", "download:vidbutler-progress:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"}, args...)
+	}
+	duration, _ := ctx.Value(encodeDuration{}).(float64)
+	encodeProgress := tool == "ffmpeg" && duration > 0 && r.OnProgress != nil
+	if encodeProgress {
+		args = append([]string{"-progress", "pipe:1", "-nostats"}, args...)
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	contain(cmd)
@@ -164,8 +172,8 @@ func (r *Runner) run(ctx context.Context, tool, dir string, args []string, input
 	cmd.Stdout = &out
 	var diagnostics tailBuffer
 	cmd.Stderr = &diagnostics
-	if showProgress {
-		cmd.Stdout = &percentWriter{emit: r.OnProgress}
+	if showProgress || encodeProgress {
+		cmd.Stdout = &progressWriter{emit: r.OnProgress, duration: duration}
 	}
 	if e := cmd.Run(); e != nil {
 		if ctx.Err() != nil {
@@ -176,6 +184,9 @@ func (r *Runner) run(ctx context.Context, tool, dir string, args []string, input
 		}
 		if audioFailure.Match(diagnostics) {
 			return nil, errAudioEncoder
+		}
+		if detail := safeDiagnostic(diagnostics); detail != "" {
+			return nil, fmt.Errorf("%s: %s: %w", tool, detail, e)
 		}
 		return nil, fmt.Errorf("%s failed: %w", tool, e)
 	}

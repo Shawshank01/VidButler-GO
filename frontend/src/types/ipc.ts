@@ -6,7 +6,7 @@ type MediaOperationResult =
     | { success: false; cancelled: false; error: string }
     | { success: false; cancelled: true; error: string };
 
-type DownloadResult = MediaOperationResult & { code: number | null; output: string; error: string };
+type DownloadResult = MediaOperationResult & { code: number | null; files?: string[]; reencodeFile?: string; output: string; error: string };
 
 type ConversionResult = MediaOperationResult & { message: string; tmpFiles: string[] };
 

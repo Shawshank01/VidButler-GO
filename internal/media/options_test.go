@@ -47,11 +47,11 @@ func TestCaptionsAndProgress(t *testing.T) {
 	if s != "[00:00.000] hello & goodbye\n" {
 		t.Fatal(s)
 	}
-	var pct []float64
-	w := percentWriter{emit: func(v float64) { pct = append(pct, v) }}
+	var pct []string
+	w := progressWriter{emit: func(v string) { pct = append(pct, v) }}
 	w.Write([]byte("private diagnostic\nvidbutler-pro"))
 	w.Write([]byte("gress: 34.2%\n"))
-	if len(pct) != 1 || pct[0] != 34.2 {
+	if len(pct) != 1 || pct[0] != "[download] 34.2%" {
 		t.Fatal(pct)
 	}
 }

@@ -12,7 +12,7 @@ async function result<T>(call: Promise<unknown>): Promise<T> {
 }
 async function classic<T>(request: Partial<ClassicRequest> & Pick<ClassicRequest,'action'>): Promise<T> {
     await pendingSettings;
-    return result(Native.Classic({ url:'', file:'', format:'', lang:'', codec:'', position:'', ...request }));
+    return result(Native.Classic({ url:'', file:'', format:'', subtitleType:'', lang:'', codec:'', position:'', ...request }));
 }
 async function settingsResult(call: Promise<unknown>) {
     try { return { ok:true as const, settings:await result<AiSettingsSnapshot>(call) }; }
@@ -25,11 +25,12 @@ const bridge: DesktopAPI = {
     deleteLocalData: () => result(Native.DeleteData()),
     checkDependencies: () => result(Native.Dependencies()),
     chooseFolder: Native.ChooseFolder,
+    setupDownloadFolder: Native.SetupDownloadFolder,
     runCommand: (action,url,format) => classic({action,url,format}),
     reEncodeToMp4: (_folder,file) => classic({action:'reencode',file}),
     listSubtitles: (url) => classic({action:'subtitles',url}),
-    downloadWithHardsub: o => classic({action:'hardsub',url:o.url,lang:o.subtitleLang,codec:o.codec,position:o.subtitlePosition}),
-    downloadSubtitle: (url,lang) => classic({action:'subtitle',url,lang}),
+    downloadWithHardsub: o => classic({action:'hardsub',url:o.url,lang:o.subtitleLang,subtitleType:o.subtitleType,codec:o.codec,position:o.subtitlePosition}),
+    downloadSubtitle: (url,lang,subtitleType) => classic({action:'subtitle',url,lang,subtitleType}),
     deleteTemporaryFiles: Native.Cleanup,
     openExternal: Native.OpenExternal,
     openFilesAndFoldersSettings: () => Native.OpenExternal('x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders'),

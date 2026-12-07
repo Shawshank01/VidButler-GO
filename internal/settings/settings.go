@@ -22,6 +22,7 @@ type Config struct {
 }
 type Preferences struct {
 	Folder           string            `json:"downloadFolder,omitempty"`
+	FolderPrompted   bool              `json:"firstRunFolderPrompted,omitempty"`
 	Browser          string            `json:"browser,omitempty"`
 	SubtitlePosition string            `json:"subtitlePosition,omitempty"`
 	ProxyEnabled     bool              `json:"proxyEnabled"`

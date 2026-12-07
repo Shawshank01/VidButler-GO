@@ -13,6 +13,7 @@ export interface ClassicRequest {
     "url": string;
     "format": string;
     "file": string;
+    "subtitleType": string;
     "lang": string;
     "codec": string;
     "position": string;

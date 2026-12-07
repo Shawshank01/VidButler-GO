@@ -1,0 +1,436 @@
+package media
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestClassicWorkflows(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe", "yt-dlp"} {
+		if _, e := exec.LookPath(bin); e != nil {
+			t.Skip("requires " + bin)
+		}
+	}
+	src := t.TempDir()
+	video := filepath.Join(src, "sample.mp4")
+	jpg := filepath.Join(src, "cover.jpg")
+	ff := func(args ...string) {
+		if b, e := exec.Command("ffmpeg", append([]string{"-v", "error"}, args...)...).CombinedOutput(); e != nil {
+			t.Fatal(e, string(b))
+		}
+	}
+	ff("-f", "lavfi", "-i", "color=black:s=320x180:r=24:d=1", "-c:v", "libx264", video)
+	ff("-i", video, "-frames:v", "1", jpg)
+	webm := filepath.Join(src, "audio.webm")
+	ff("-f", "lavfi", "-i", "sine=duration=0.25", "-c:a", "libvorbis", webm)
+	mux := http.NewServeMux()
+	for _, path := range []string{"/Caf%C3%A9%20example.mp4", "/video.mp4"} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, q *http.Request) { http.ServeFile(w, q, video) })
+	}
+	mux.HandleFunc("/audio.webm", func(w http.ResponseWriter, q *http.Request) { http.ServeFile(w, q, webm) })
+	mux.HandleFunc("/cover.jpg", func(w http.ResponseWriter, q *http.Request) { http.ServeFile(w, q, jpg) })
+	mux.HandleFunc("/video.html", func(w http.ResponseWriter, q *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<meta charset="utf-8"><title>Café captioned video</title><video src="/video.mp4" poster="/cover.jpg"><track src="/en.vtt" kind="subtitles" srclang="en" label="English"></video>`))
+	})
+	var corrected atomic.Bool
+	mux.HandleFunc("/en.vtt", func(w http.ResponseWriter, q *http.Request) {
+		w.Header().Set("Content-Type", "text/vtt")
+		caption := "Test"
+		if corrected.Load() {
+			caption = "Corrected caption"
+		}
+		fmt.Fprintf(w, "WEBVTT\n\n00:00:00.000 --> 00:00:00.750\n%s\n", caption)
+	})
+	mux.HandleFunc("/playlist.html", func(w http.ResponseWriter, q *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<title>Two entries</title><video src="/video.mp4"></video><video src="/Caf%C3%A9%20example.mp4"></video>`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	folder := t.TempDir()
+	c := Context{Folder: folder}
+	var progress []string
+	r := Runner{OnProgress: func(s string) { progress = append(progress, s) }}
+	link := srv.URL + "/Caf%C3%A9%20example.mp4"
+	result, e := r.ClassicDownload(t.Context(), c, link, "", true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(result.Files) != 1 {
+		t.Fatal(result)
+	}
+	name := result.Files[0]
+	if !strings.Contains(name, "Café example") {
+		t.Fatal(name)
+	}
+	result, e = r.ClassicDownload(t.Context(), c, link, "", true)
+	if e != nil || !strings.Contains(strings.Join(result.Messages, " "), "already been downloaded") {
+		t.Fatal(result, e)
+	}
+	_, e = r.ClassicDownload(t.Context(), c, srv.URL+"/missing.mp4", "", false)
+	if e == nil || !strings.Contains(e.Error(), "404") {
+		t.Fatal(e)
+	}
+	cover, e := os.ReadFile(jpg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(folder, strings.TrimSuffix(name, ".mp4")+".jpg"), cover, 0600); e != nil {
+		t.Fatal(e)
+	}
+	out, art, e := r.ClassicReencode(t.Context(), c, name)
+	if e != nil || art == nil || out != name {
+		t.Fatal(out, art, e)
+	}
+	checkArt := func(path string) {
+		b, e := exec.Command("ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream_disposition=attached_pic", "-of", "csv=p=0", filepath.Join(folder, path)).Output()
+		if e != nil || !slices.Contains(strings.Fields(string(b)), "1") {
+			t.Fatal(path, string(b), e)
+		}
+	}
+	checkArt(out)
+	// Re-encoding a retained non-MP4 source replaces only its corresponding output.
+	mkv := filepath.Join(folder, strings.TrimSuffix(name, ".mp4")+".mkv")
+	ff("-i", video, "-c", "copy", mkv)
+	mp4 := filepath.Join(folder, name)
+	if e = os.WriteFile(mp4, []byte("previous encode"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	out, _, e = r.ClassicReencode(t.Context(), c, filepath.Base(mkv))
+	if e != nil || out != name {
+		t.Fatal(out, e)
+	}
+	checkArt(name)
+	if _, e = os.Stat(mkv); e != nil {
+		t.Fatal(e)
+	}
+
+	playlistURL := srv.URL + "/playlist.html"
+	table, e := r.FormatTable(t.Context(), c, playlistURL)
+	if e != nil || strings.Count(table, "[info] Available formats for ") != 2 || strings.Contains(table, "[generic]") || strings.Contains(table, "[download]") {
+		t.Fatal(table, e)
+	}
+	playlist, e := r.ClassicDownload(t.Context(), c, playlistURL, "best[ext~='^mp4$']", true)
+	if e != nil || len(playlist.Files) != 2 || playlist.Files[0] == playlist.Files[1] || playlist.ReencodeFile != playlist.Files[1] {
+		t.Fatal(playlist, e)
+	}
+	page := srv.URL + "/video.html"
+	thumbs, e := r.ClassicThumbnail(t.Context(), c, page)
+	if e != nil || len(thumbs) != 1 || !strings.Contains(thumbs[0], "Café captioned video") {
+		t.Fatal(thumbs, e)
+	}
+	updated := filepath.Join(src, "updated.jpg")
+	ff("-f", "lavfi", "-i", "color=red:s=320x180", "-frames:v", "1", updated)
+	if e = os.Rename(updated, jpg); e != nil {
+		t.Fatal(e)
+	}
+	again, e := r.ClassicThumbnail(t.Context(), c, page)
+	if e != nil || !slices.Equal(thumbs, again) {
+		t.Fatal(again, e)
+	}
+	got, e := os.ReadFile(filepath.Join(folder, thumbs[0]))
+	want, readErr := os.ReadFile(jpg)
+	if e != nil || readErr != nil || !bytes.Equal(got, want) || bytes.Equal(got, cover) {
+		t.Fatal("thumbnail did not refresh", e, readErr)
+	}
+	source, e := r.ClassicDownload(t.Context(), c, page, "", true)
+	if e != nil || source.ReencodeFile == "" {
+		t.Fatal(source, e)
+	}
+	audioURL := srv.URL + "/audio.webm"
+	formats, e := r.Formats(t.Context(), c, audioURL)
+	if e != nil || len(formats) == 0 {
+		t.Fatal(formats, e)
+	}
+	code := formats[0].Code
+	// A generic HTTP server cannot advertise codecs. Supply the same format
+	// table a provider exposes for its audio-only Vorbis stream.
+	r.formatTable, r.formatURL, r.formatContext = code+" webm audio only │ vorbis", audioURL, c
+	audio, e := r.ClassicDownload(t.Context(), c, audioURL, code, false)
+	if e != nil || len(audio.Files) != 1 || !strings.HasSuffix(audio.Files[0], ".ogg") {
+		t.Fatal(audio, e)
+	}
+	repeat, e := r.ClassicDownload(t.Context(), c, audioURL, code, false)
+	if e != nil || !slices.Equal(audio.Files, repeat.Files) || !strings.Contains(strings.Join(repeat.Messages, " "), "already been downloaded") {
+		t.Fatal(repeat, e)
+	}
+	tracks, e := r.ClassicTracks(t.Context(), c, srv.URL+"/video.html")
+	if e != nil || len(tracks) != 1 || tracks[0].Type != "manual" {
+		t.Fatal(tracks, e)
+	}
+	subs, e := r.ClassicSubtitle(t.Context(), c, srv.URL+"/video.html", tracks[0].Code, tracks[0].Type)
+	if e != nil || len(subs) != 1 || !strings.HasSuffix(subs[0], ".en.vtt") {
+		t.Fatal(subs, e)
+	}
+	fresh, e := r.ClassicHardsub(t.Context(), Context{Folder: t.TempDir()}, page, tracks[0].Code, tracks[0].Type, "h264", "top")
+	if e != nil || len(fresh) != 4 {
+		t.Fatal(fresh, e)
+	}
+	corrected.Store(true)
+	again, e = r.ClassicSubtitle(t.Context(), c, page, tracks[0].Code, tracks[0].Type)
+	if e != nil || !slices.Equal(subs, again) {
+		t.Fatal(again, e)
+	}
+	vtt, e := os.ReadFile(filepath.Join(folder, subs[0]))
+	if e != nil || !bytes.Contains(vtt, []byte("Corrected caption")) {
+		t.Fatal("subtitle did not refresh", e)
+	}
+	before := map[string]os.FileInfo{}
+	for _, name := range []string{thumbs[0], source.ReencodeFile, subs[0]} {
+		before[name], e = os.Stat(filepath.Join(folder, name))
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	files, e := r.ClassicHardsub(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "bottom")
+	if e != nil || len(files) != 1 || !strings.HasSuffix(files[0], "_H264.mp4") {
+		t.Fatal(files, e)
+	}
+	checkArt(files[0])
+	checkPosition := func(top bool) {
+		frame, e := exec.Command("ffmpeg", "-v", "error", "-ss", "0.3", "-i", filepath.Join(folder, files[0]), "-map", "0:V:0", "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1").Output()
+		if e != nil || len(frame) != 320*180 {
+			t.Fatal("decode captioned frame", len(frame), e)
+		}
+		var upper, lower int
+		for i, p := range frame {
+			if p > 140 {
+				if i < len(frame)/2 {
+					upper++
+				} else {
+					lower++
+				}
+			}
+		}
+		if upper == lower || (upper > lower) != top {
+			t.Fatal("caption position", top, upper, lower)
+		}
+	}
+	checkPosition(false)
+	rerun, e := r.ClassicHardsub(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "top")
+	if e != nil || !slices.Equal(files, rerun) {
+		t.Fatal(rerun, e)
+	}
+	checkPosition(true)
+	for name, st := range before {
+		now, e := os.Stat(filepath.Join(folder, name))
+		if e != nil || !os.SameFile(st, now) || !st.ModTime().Equal(now.ModTime()) {
+			t.Fatal("pre-existing input changed", name, e)
+		}
+	}
+
+	if !slices.ContainsFunc(progress, func(s string) bool { return strings.HasPrefix(s, "[ffmpeg]") }) {
+		t.Fatal(progress)
+	}
+}
+func TestClassicChoiceRules(t *testing.T) {
+	tracks := map[string]json.RawMessage{"en": json.RawMessage(`[{"name":"English"}]`)}
+	m := metadata{Subtitles: tracks, Language: "en-US", Automatic: map[string]json.RawMessage{"en-orig": json.RawMessage(`[{"name":"English (Original)"}]`), "fr-orig": json.RawMessage(`[{}]`)}}
+	if got := classicTracks(m); len(got) != 1 || got[0] != (ClassicTrack{"en", "English", "manual"}) {
+		t.Fatal(got)
+	}
+	m.Subtitles = nil
+	if got := classicTracks(m); len(got) != 1 || got[0] != (ClassicTrack{"en-orig", "English", "auto-original"}) {
+		t.Fatal(got)
+	}
+	r := Runner{formatURL: "https://example.test", formatTable: "251 webm  audio only │ opus 128k"}
+	f, e := r.classicFormat(context.Background(), Context{}, r.formatURL, "251")
+	if e != nil || f.Audio != "opus" {
+		t.Fatal(f, e)
+	}
+	if !validClassicSelector("bestvideo[height<=720]+bestaudio") ||
+		!validClassicSelector("best[ext~='^mp4$']") ||
+		validClassicSelector("--exec") || validClassicSelector("best\n") || validClassicSelector("a\x00b") {
+		t.Fatal("format selector validation")
+	}
+}
+
+func TestClassicResume(t *testing.T) {
+	if _, e := exec.LookPath("yt-dlp"); e != nil {
+		t.Skip("requires yt-dlp")
+	}
+	data := bytes.Repeat([]byte("resume fixture "), 200000)
+	var partialSize atomic.Int64
+	var rangeSeen atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		if n := partialSize.Load(); n > 0 && q.Header.Get("Range") == fmt.Sprintf("bytes=%d-", n) {
+			rangeSeen.Store(true)
+		}
+		http.ServeContent(slowWriter{w}, q, "resume.mp4", time.Time{}, bytes.NewReader(data))
+	}))
+	defer srv.Close()
+	folder := t.TempDir()
+	c := Context{Folder: folder}
+	link := srv.URL + "/resume.mp4"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := Runner{OnProgress: func(s string) {
+		var pct float64
+		if _, err := fmt.Sscanf(s, "[download] %f%%", &pct); err == nil && pct > 10 {
+			cancel()
+		}
+	}}
+	_, e := r.ClassicDownload(ctx, c, link, "", true)
+	if !errors.Is(e, context.Canceled) {
+		t.Fatal(e)
+	}
+	parts, e := filepath.Glob(filepath.Join(folder, "*.part"))
+	if e != nil || len(parts) != 1 {
+		t.Fatal(parts, e)
+	}
+	st, e := os.Stat(parts[0])
+	if e != nil || st.Size() <= 0 || st.Size() >= int64(len(data)) {
+		t.Fatal(st, e)
+	}
+	partialSize.Store(st.Size())
+	r.OnProgress = nil
+	result, e := r.ClassicDownload(t.Context(), c, link, "", true)
+	if e != nil || len(result.Files) != 1 {
+		t.Fatal(result, e)
+	}
+	saved, e := os.ReadFile(filepath.Join(folder, result.Files[0]))
+	if e != nil || !bytes.Equal(saved, data) || !rangeSeen.Load() {
+		t.Fatal("resume did not use the saved offset or produced a different file", e)
+	}
+	if _, e = os.Stat(parts[0]); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("stale partial", e)
+	}
+}
+
+type slowWriter struct{ http.ResponseWriter }
+
+func (w slowWriter) Write(p []byte) (int, error) {
+	time.Sleep(10 * time.Millisecond)
+	return w.ResponseWriter.Write(p)
+}
+
+func TestClassicProgressAndDiagnostics(t *testing.T) {
+	var lines []string
+	w := progressWriter{emit: func(s string) { lines = append(lines, s) }, duration: 100}
+	w.Write([]byte("vidbutler-progress: 42.0%| 1.5MiB/s|00:12\nout_time_us=50000000\nspeed=2x\nprogress=continue\n"))
+	want := []string{"[download] 42.0% at 1.5MiB/s ETA 00:12", "[ffmpeg] 50.0% of ~01:40 (00:50) at 2x ETA 00:25"}
+	if !slices.Equal(lines, want) {
+		t.Fatal(lines)
+	}
+	for raw, want := range map[string]string{
+		"HTTP Error 404: url?token=private":                              "HTTP 404",
+		"ERROR: could not find Safari cookies database at /private/file": "could not find Safari cookies database",
+		"cookies: operation not permitted reading /private/file":         "browser cookies: permission denied",
+		"Authorization: Bearer private":                                  "",
+	} {
+		if got := safeDiagnostic([]byte(raw)); got != want {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestRefreshRollsBackIncompleteBatch(t *testing.T) {
+	folder := t.TempDir()
+	stage, e := os.MkdirTemp(folder, ".vidbutler-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	names := []string{"a.jpg", "b.jpg", "new.jpg"}
+	for _, name := range names {
+		if name != "new.jpg" {
+			if e = os.WriteFile(filepath.Join(folder, name), []byte("original"), 0600); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if e = os.WriteFile(filepath.Join(stage, name), []byte("updated"), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	entries, e := os.ReadDir(stage)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Remove(filepath.Join(stage, "b.jpg")); e != nil {
+		t.Fatal(e)
+	}
+	root, e := os.OpenRoot(folder)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	_, e = publishOutputs(t.Context(), root, stage, entries, nil, func(string) bool { return true })
+	if e == nil {
+		t.Fatal("expected incomplete batch to fail")
+	}
+	for _, name := range names[:2] {
+		b, e := root.ReadFile(name)
+		if e != nil || string(b) != "original" {
+			t.Fatal(name, string(b), e)
+		}
+	}
+	if _, e = root.Lstat("new.jpg"); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("partial output survived", e)
+	}
+}
+
+func TestClassicJPEGXLPosterRefresh(t *testing.T) {
+	testPosterRefresh(t, "jxl", []string{"ff0a001010505c080800010028004b188b15c249414e7f00", "ff0a001010505c080800010028004b188b15c249410efd01"})
+}
+
+func TestClassicICOPosterRefresh(t *testing.T) {
+	testPosterRefresh(t, "ico", []string{
+		"00000100010020200000010020007e0000001600000089504e470d0a1a0a0000000d4948445200000020000000200806000000737a7af400000009704859730000000100000001004f25c4d60000003049444154789cedce410d000008c4b023c1bf65082af87406d64a3279ac3fe7000000000000000000000000000000d7021510017d90c1a5860000000049454e44ae426082",
+		"00000100010020200000010020007f0000001600000089504e470d0a1a0a0000000d4948445200000020000000200806000000737a7af400000009704859730000000100000001004f25c4d60000003149444154789cedcec10d003008c4b043eafe1b2350a7e0e32c10572793c3dee51c000000000000000000000000000000e0b704a3027a7b6432f00000000049454e44ae426082",
+	})
+}
+
+func testPosterRefresh(t *testing.T, ext string, posters []string) {
+	t.Helper()
+	if _, err := exec.LookPath("yt-dlp"); err != nil {
+		t.Skip("requires yt-dlp")
+	}
+	site := t.TempDir()
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(site, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poster := "poster." + ext
+	write("video.html", []byte(`<title>Test poster</title><video src="/video.mp4" poster="/`+poster+`"></video>`))
+	srv := httptest.NewServer(http.FileServer(http.Dir(site)))
+	defer srv.Close()
+	folder := t.TempDir()
+	r := Runner{}
+	var first string
+	for _, pixel := range posters {
+		data, err := hex.DecodeString(pixel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(poster, data)
+		files, err := r.ClassicThumbnail(t.Context(), Context{Folder: folder}, srv.URL+"/video.html")
+		if err != nil || len(files) != 1 || filepath.Ext(files[0]) != "."+ext {
+			t.Fatal(files, err)
+		}
+		if first != "" && files[0] != first {
+			t.Fatalf("poster path changed from %q to %q", first, files[0])
+		}
+		first = files[0]
+		got, err := os.ReadFile(filepath.Join(folder, first))
+		if err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("saved poster differs from served %s bytes: %v", ext, err)
+		}
+	}
+}

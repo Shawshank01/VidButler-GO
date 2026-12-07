@@ -81,7 +81,6 @@ func nativeSmoke() error {
 	defer srv.Close()
 	core := backend.New(profile, "")
 	if e = core.Preferences.Update(func(p *settings.Preferences) error {
-		p.Folder = folder
 		p.Provider = "ollama"
 		p.Configs["ollama"] = settings.Config{BaseURL: srv.URL}
 		p.Confirm = "always"
@@ -92,6 +91,20 @@ func nativeSmoke() error {
 	result := make(chan string, 1)
 	mux := http.NewServeMux()
 	mux.Handle("/", application.AssetFileServerFS(assets))
+	mux.HandleFunc("POST /smoke-download-folder", func(w http.ResponseWriter, r *http.Request) {
+		e := core.Preferences.Update(func(p *settings.Preferences) error {
+			if !p.FolderPrompted || p.Folder != "" {
+				return fmt.Errorf("first-run dismissal was not persisted")
+			}
+			p.Folder = folder
+			return nil
+		})
+		if e != nil {
+			http.Error(w, e.Error(), http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("/smoke-result", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 2048))
 		select {
@@ -109,6 +122,14 @@ func nativeSmoke() error {
  const wait=async(fn,label)=>{for(let i=0;i<300;i++){if(fn())return;await new Promise(r=>setTimeout(r,50))}throw Error(label+' '+($('output')?.innerText||'')+' '+($('aiMessages')?.innerText||''))};
  try{
  await wait(()=>!!window.vidButler,'native adapter');const settings=await window.vidButler.ai.getSettings();if(!settings.ok)throw Error('settings: '+settings.error+' '+location.origin);await wait(()=>document.body?.dataset.mode==='ai','initial mode');
+ await wait(()=>$('confirmModal').style.display==='flex','first-run folder prompt');
+ if($('confirmSecondaryBtn').hidden)throw Error('folder picker choice missing');
+ $('confirmCancelBtn').click();
+ for(let i=0;i<100&&(await window.vidButler.getSettings()).initialDownloadFolder;i++)await new Promise(r=>setTimeout(r,50));
+ if(!(await fetch('/smoke-download-folder',{method:'POST'})).ok)throw Error('dismiss folder setup');
+ $('downloadFolder').value=(await window.vidButler.getSettings()).downloadFolder;
+ const deps=await window.vidButler.checkDependencies();
+ if(typeof deps.dependencies?.find(d=>d.name==='ffmpeg')?.hasSubtitlesFilter!=='boolean')throw Error('missing FFmpeg subtitle filter check');
  $('aiSettingsBtn').click();await wait(()=>$('aiSettingsModal').style.display==='flex','settings');$('aiSettingsCancelBtn').click();
  $('modeClassicBtn').click();await wait(()=>document.body.dataset.mode==='classic','classic mode');
  $('url').value=` + fmt.Sprintf("%q", srv.URL+"/fixture.wav") + `;

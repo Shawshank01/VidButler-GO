@@ -17,8 +17,9 @@ interface AiApi {
 export interface DesktopAPI {
     ai: AiApi;
     chooseFolder: InvokeMethod<'choose-folder'>;
+    setupDownloadFolder: (choice: 'create' | 'choose' | 'cancel') => Promise<string>;
     runCommand: (action: string, url: string, format: string) => Promise<InvokeResult<'run-command'>>;
-    downloadSubtitle: (url: string, lang: string) => Promise<InvokeResult<'run-command'>>;
+    downloadSubtitle: (url: string, lang: string, subtitleType: string) => Promise<InvokeResult<'run-command'>>;
     onProgress: EventMethod<'download-progress'>;
     getCurrentVersion: InvokeMethod<'get-current-version'>;
     getAppInfo: InvokeMethod<'get-app-info'>;

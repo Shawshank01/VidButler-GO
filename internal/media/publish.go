@@ -16,6 +16,9 @@ func removeSame(root *os.Root, name string, created os.FileInfo) {
 	}
 }
 func publish(ctx context.Context, root *os.Root, stage, name string) (os.FileInfo, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
 	rel := filepath.Join(filepath.Base(stage), name)
 	st, e := root.Lstat(rel)
 	if e != nil {
@@ -69,4 +72,106 @@ func publish(ctx context.Context, root *os.Root, stage, name string) (os.FileInf
 		return nil, e
 	}
 	return created, nil
+}
+
+// Publish new files first and replace completed outputs last. Keep the prior
+// version of each replacement until the rest of the batch has committed.
+func publishOutputs(ctx context.Context, root *os.Root, dir string, files []os.DirEntry, pinned *os.FileInfo, refresh func(string) bool) (saved []string, err error) {
+	type replacement struct {
+		name     string
+		original os.FileInfo
+	}
+	var replacements []replacement
+	var newFiles []string
+	for _, f := range files {
+		name := f.Name()
+		if !validName(name) || !f.Type().IsRegular() {
+			return nil, errors.New("unexpected output")
+		}
+		st, e := root.Lstat(name)
+		switch {
+		case pinned != nil && *pinned != nil && name == (*pinned).Name():
+			if e != nil || !os.SameFile(st, *pinned) {
+				return nil, errors.New("conversion destination changed")
+			}
+			replacements = append(replacements, replacement{name, st})
+		case errors.Is(e, os.ErrNotExist):
+			newFiles = append(newFiles, name)
+		case e == nil && st.Mode().IsRegular() && refresh != nil && refresh(name):
+			replacements = append(replacements, replacement{name, st})
+		default:
+			return nil, errors.New("destination already exists or is inaccessible")
+		}
+		saved = append(saved, name)
+	}
+	created := map[string]os.FileInfo{}
+	type undo struct {
+		name, backup string
+		installed    os.FileInfo
+	}
+	var replaced []undo
+	defer func() {
+		if err == nil {
+			return
+		}
+		for _, u := range replaced {
+			now, e := root.Lstat(u.name)
+			if e == nil && os.SameFile(now, u.installed) {
+				err = errors.Join(err, root.Rename(u.backup, u.name))
+			}
+		}
+		for n, st := range created {
+			removeSame(root, n, st)
+		}
+	}()
+	for _, name := range newFiles {
+		st, e := publish(ctx, root, dir, name)
+		if e != nil {
+			return nil, e
+		}
+		created[name] = st
+	}
+	var backupDir string
+	if len(replacements) > 1 {
+		backupDir, err = os.MkdirTemp(dir, ".previous-")
+		if err != nil {
+			return nil, err
+		}
+	}
+	for i, r := range replacements {
+		staged := filepath.Join(filepath.Base(dir), r.name)
+		installed, e := root.Lstat(staged)
+		if e != nil {
+			return nil, e
+		}
+		backup := ""
+		if i < len(replacements)-1 {
+			backup = filepath.Join(filepath.Dir(staged), filepath.Base(backupDir), r.name)
+			if e = root.Link(r.name, backup); e != nil {
+				src, e := openInput(root.Name(), r.name)
+				if e != nil {
+					return nil, e
+				}
+				e = copyPrivate(src, filepath.Join(backupDir, r.name))
+				src.Close()
+				if e != nil {
+					return nil, e
+				}
+			}
+		}
+		if e = ctx.Err(); e != nil {
+			return nil, e
+		}
+		now, e := root.Lstat(r.name)
+		if e != nil || !os.SameFile(now, r.original) {
+			return nil, errors.New("destination changed before replacement")
+		}
+		if e = root.Rename(staged, r.name); e != nil {
+			return nil, e
+		}
+		if backup != "" {
+			replaced = append(replaced, undo{r.name, backup, installed})
+		}
+	}
+	return saved, nil
 }

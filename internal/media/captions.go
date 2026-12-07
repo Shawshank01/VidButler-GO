@@ -106,7 +106,11 @@ func captionText(data string) string {
 			last = text
 		}
 		if len(words) > 0 {
-			out.WriteString("[" + m[1] + "] " + strings.Join(words, " ") + "\n")
+			out.WriteByte('[')
+			out.WriteString(m[1])
+			out.WriteString("] ")
+			out.WriteString(strings.Join(words, " "))
+			out.WriteByte('\n')
 		}
 	}
 	return out.String()

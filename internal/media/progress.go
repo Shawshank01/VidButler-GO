@@ -2,45 +2,118 @@ package media
 
 import (
 	"bytes"
+	"fmt"
+	"math"
+	"regexp"
 	"strconv"
 	"strings"
 )
 
-// Only the numeric percentage from our own progress template crosses into the UI.
-type percentWriter struct {
-	line    []byte
-	emit    func(float64)
-	discard bool
+type encodeDuration struct{}
+type progressWriter struct {
+	line              []byte
+	discard           bool
+	emit              func(string)
+	duration, elapsed float64
+	speed             string
 }
 
-func (w *percentWriter) Write(data []byte) (int, error) {
+var rate = regexp.MustCompile(`^[0-9.]+(?:[KMGTPE]?i?B/s|x)$`)
+var eta = regexp.MustCompile(`^[0-9]{1,4}(?::[0-9]{2}){1,2}$`)
+
+func clockTime(s float64) string {
+	seconds := int(math.Round(s))
+	return fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)
+}
+func (w *progressWriter) parse(line string) {
+	if val, ok := strings.CutPrefix(line, "vidbutler-progress:"); ok {
+		cols := strings.Split(val, "|")
+		pct, e := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(cols[0]), "%"), 64)
+		if e != nil || !(pct >= 0 && pct <= 100) {
+			return
+		}
+		s := fmt.Sprintf("[download] %.1f%%", pct)
+		if len(cols) == 3 {
+			speed := strings.TrimSpace(cols[1])
+			if rate.MatchString(speed) {
+				s += " at " + speed
+			}
+			v := strings.TrimSpace(cols[2])
+			if eta.MatchString(v) {
+				s += " ETA " + v
+			}
+		}
+		w.emit(s)
+		return
+	}
+	if w.duration <= 0 {
+		return
+	}
+	key, value, _ := strings.Cut(line, "=")
+	switch key {
+	case "out_time_us":
+		us, e := strconv.ParseInt(value, 10, 64)
+		if e == nil {
+			w.elapsed = max(0, float64(us)/1e6)
+		}
+	case "speed":
+		w.speed = strings.TrimSpace(value)
+	case "progress":
+		s := fmt.Sprintf("[ffmpeg] %.1f%% of ~%s (%s)", min(100, 100*w.elapsed/w.duration), clockTime(w.duration), clockTime(w.elapsed))
+		if rate.MatchString(w.speed) {
+			s += " at " + w.speed
+			v, _ := strconv.ParseFloat(strings.TrimSuffix(w.speed, "x"), 64)
+			if v > 0 {
+				s += " ETA " + clockTime(max(0, w.duration-w.elapsed)/v)
+			}
+		}
+		w.emit(s)
+	}
+}
+func (w *progressWriter) Write(data []byte) (int, error) {
 	n := len(data)
 	for len(data) > 0 {
-		end := bytes.IndexByte(data, '\n')
-		part := data
-		if end >= 0 {
-			part = data[:end]
+		i := bytes.IndexByte(data, '\n')
+		p := data
+		if i >= 0 {
+			p = data[:i]
 		}
-		if !w.discard && len(w.line)+len(part) <= 128 {
-			w.line = append(w.line, part...)
+		if !w.discard && len(w.line)+len(p) <= 256 {
+			w.line = append(w.line, p...)
 		} else {
 			w.discard = true
 		}
-		if end < 0 {
+		if i < 0 {
 			break
 		}
 		if !w.discard {
-			line := strings.TrimSpace(string(w.line))
-			if val, ok := strings.CutPrefix(line, "vidbutler-progress:"); ok {
-				number, e := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(val, "%")), 64)
-				if e == nil && number >= 0 && number <= 100 {
-					w.emit(number)
-				}
-			}
+			w.parse(strings.TrimSpace(string(w.line)))
 		}
-		w.discard = false
 		w.line = w.line[:0]
-		data = data[end+1:]
+		w.discard = false
+		data = data[i+1:]
 	}
 	return n, nil
+}
+
+var missingCookieDB = regexp.MustCompile(`(?i)could not find (chrome|chromium|brave|firefox|safari) cookies database`)
+var httpStatus = regexp.MustCompile(`(?i)HTTP (?:Error |status(?: code)? )?([1-5][0-9]{2})\b`)
+
+func safeDiagnostic(b []byte) string {
+	if m := missingCookieDB.Find(b); m != nil {
+		return string(m)
+	}
+	s := strings.ToLower(string(b))
+	if strings.Contains(s, "cookie") && (strings.Contains(s, "permission denied") || strings.Contains(s, "operation not permitted") || strings.Contains(s, "full disk access")) {
+		return "browser cookies: permission denied"
+	}
+	if m := httpStatus.FindSubmatch(b); m != nil {
+		return "HTTP " + string(m[1])
+	}
+	for _, msg := range []string{"requested format is not available", "video unavailable", "unsupported url", "no space left on device", "permission denied", "invalid data found when processing input", "connection refused", "timed out"} {
+		if strings.Contains(s, msg) {
+			return msg
+		}
+	}
+	return ""
 }

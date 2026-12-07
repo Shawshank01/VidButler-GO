@@ -292,7 +292,7 @@
         </div>
 
         <!-- Confirmation Modal -->
-        <div id="confirmModal" class="modal" style="display: none;">
+        <div id="confirmModal" class="modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
             <div class="modal-content">
                 <h2 id="confirmTitle" data-i18n="confirmAction">Confirm Action</h2>
                 <div id="confirmMessage"
@@ -300,6 +300,7 @@
                 </div>
                 <div class="modal-buttons">
                     <button class="cancel-btn" id="confirmCancelBtn" data-i18n="cancel">Cancel</button>
+                    <button class="cancel-btn" id="confirmSecondaryBtn" hidden></button>
                     <button class="run-button" id="confirmAcceptBtn" data-i18n="confirm">Confirm</button>
                 </div>
             </div>

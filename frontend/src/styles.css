@@ -1494,6 +1494,14 @@ body[data-mode='ai'] .ai-panel {
     z-index: 2200;
 }
 
+#confirmModal .modal-buttons {
+    flex-wrap: wrap;
+}
+
+#confirmModal [hidden] {
+    display: none;
+}
+
 .modal-buttons .update-button {
     height: 36px;
     padding: 0 18px;

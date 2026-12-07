@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"regexp"
 	"slices"
@@ -162,11 +161,11 @@ func (r *Runner) Fetch(ctx context.Context, c Context, kind string, o DownloadOp
 
 // Stage in the destination filesystem. Link publishes without replacing existing files.
 func (r *Runner) stage(ctx context.Context, c Context, work func(string) error) ([]string, error) {
-	return r.stageReplacing(ctx, c, work, nil)
+	return r.stageOutputs(ctx, c, work, nil, nil)
 }
 
-// Only an explicitly requested MP4 re-encode may replace its pinned input.
-func (r *Runner) stageReplacing(ctx context.Context, c Context, work func(string) error, original *os.FileInfo) ([]string, error) {
+// A conversion may replace its pinned MP4. Standalone sidecar actions may refresh their own file types.
+func (r *Runner) stageOutputs(ctx context.Context, c Context, work func(string) error, original *os.FileInfo, refresh func(string) bool) ([]string, error) {
 	if !r.mu.TryLock() {
 		return nil, errors.New("a media operation is already running")
 	}
@@ -194,45 +193,5 @@ func (r *Runner) stageReplacing(ctx context.Context, c Context, work func(string
 	if len(files) == 0 {
 		return nil, errors.New("no file produced")
 	}
-	if original != nil && *original != nil {
-		if len(files) != 1 || !files[0].Type().IsRegular() || files[0].Name() != (*original).Name() {
-			return nil, errors.New("unexpected re-encode output")
-		}
-		name := files[0].Name()
-		current, e := root.Lstat(name)
-		if e != nil || !os.SameFile(current, *original) {
-			return nil, errors.New("source file changed during re-encode")
-		}
-		if e = root.Rename(filepath.Join(filepath.Base(dir), name), name); e != nil {
-			return nil, e
-		}
-		return []string{name}, nil
-	}
-	for _, f := range files {
-		if !f.Type().IsRegular() || !validName(f.Name()) {
-			return nil, errors.New("unexpected output")
-		}
-		if _, e = root.Lstat(f.Name()); !errors.Is(e, os.ErrNotExist) {
-			return nil, errors.New("destination already exists or is inaccessible")
-		}
-	}
-	var saved []string
-	created := map[string]os.FileInfo{}
-	for _, f := range files {
-		name := f.Name()
-		var st os.FileInfo
-		e = ctx.Err()
-		if e == nil {
-			st, e = publish(ctx, root, dir, name)
-		}
-		if e != nil {
-			for n, info := range created {
-				removeSame(root, n, info)
-			}
-			return nil, e
-		}
-		saved = append(saved, name)
-		created[name] = st
-	}
-	return saved, nil
+	return publishOutputs(ctx, root, dir, files, original, refresh)
 }

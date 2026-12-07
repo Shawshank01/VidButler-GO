@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -51,17 +52,43 @@ func (r *Runner) FormatTable(ctx context.Context, c Context, link string) (strin
 	if err != nil {
 		return "", err
 	}
-	data, err := r.run(ctx, "yt-dlp", "", append(args, "--playlist-items", "1", "--skip-download", "--list-formats", "--color", "never", "--", link))
+	args = slices.DeleteFunc(args, func(arg string) bool { return arg == "--no-playlist" })
+	data, err := r.run(ctx, "yt-dlp", "", append(args, "--skip-download", "--list-formats", "--color", "never", "--", link))
 	if err != nil {
 		return "", err
 	}
-	// yt-dlp writes extractor messages before the table on stdout.
-	output := "\n" + string(data)
-	start := strings.Index(output, "\n[info] Available formats for ")
-	if start < 0 {
+	// Each yt-dlp table starts with an info heading. Discard extractor messages between entries.
+	var tables strings.Builder
+	count := 0
+	inTable := false
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if strings.HasPrefix(line, "[info] Available formats for ") {
+			if count > 0 {
+				tables.WriteByte('\n')
+			}
+			count++
+			inTable = true
+		} else if strings.HasPrefix(line, "[") || line == "" {
+			inTable = false
+		}
+		if inTable {
+			tables.WriteString(line)
+			tables.WriteByte('\n')
+		}
+	}
+	if count == 0 {
 		return "", errors.New("yt-dlp did not return a format table")
 	}
-	return strings.TrimRight(output[start+1:], "\r\n"), nil
+	table := strings.TrimSuffix(tables.String(), "\n")
+	r.formatMu.Lock()
+	// The same format ID can have different codecs in different playlist entries.
+	r.formatTable, r.formatURL, r.formatContext = "", "", Context{}
+	if count == 1 {
+		r.formatTable, r.formatURL, r.formatContext = table, link, c
+	}
+	r.formatMu.Unlock()
+	return table, nil
 }
 
 func openInput(folder, name string) (*os.File, error) {

@@ -115,6 +115,37 @@ window.chooseFolder = async function () {
     }
 };
 
+async function setupInitialDownloadFolder(path: unknown) {
+    if (typeof path !== 'string' || !path || !window.vidButler) return;
+    const choice = await showConfirmModal({
+        title: classicText('welcome'),
+        message: classicText('initialFolder', { path }),
+        confirmText: classicText('createDefaultFolder'),
+        secondaryText: classicText('selectExistingFolder')
+    });
+    const api = window.vidButler;
+    try {
+        let folder: string;
+        if (choice === true) {
+            try {
+                folder = await api.setupDownloadFolder('create');
+            } catch (error) {
+                const choose = await showConfirmModal({
+                    title: classicText('folderAccessFailed'),
+                    message: classicText('folderCreateFailed') + '\n' + classicErrorMessage(error),
+                    confirmText: classicText('selectExistingFolder')
+                });
+                folder = await api.setupDownloadFolder(choose ? 'choose' : 'cancel');
+            }
+        } else {
+            folder = await api.setupDownloadFolder(choice === 'secondary' ? 'choose' : 'cancel');
+        }
+        if (folder) classicElement<HTMLInputElement>('downloadFolder').value = folder;
+    } catch (error) {
+        window.alert(classicText('errorDetail', { detail: classicErrorMessage(error) }));
+    }
+}
+
 let updateFlowActive = false;
 
 window.checkUpdate = () => checkForAppUpdate();
@@ -345,7 +376,7 @@ async function handleCookiePermissionError(browserName: string) {
 }
 
 // Handle optional re-encode workflow following download
-async function handleReEncodePrompt({ url, downloadFolder, commandLine, cleanResult }: Pick<ClassicRunFields, 'url' | 'downloadFolder'> & { commandLine: string; cleanResult: string }) {
+async function handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, targetIdentifier }: { downloadFolder: string; commandLine: string; cleanResult: string; targetIdentifier: string }) {
     const shouldReEncode = await showConfirmModal({
         title: classicText('reencodeTitle'),
         message: classicText('reencodeDetail'),
@@ -361,8 +392,6 @@ async function handleReEncodePrompt({ url, downloadFolder, commandLine, cleanRes
 
     classicElement('output').textContent +=
         '\n\n' + classicText('reencoding') + '\n';
-
-    const targetIdentifier = cleanResult.trim();
 
     if (!targetIdentifier) {
         classicElement('output').textContent +=
@@ -490,7 +519,10 @@ window.runCommand = async function () {
             !isCancelled &&
             !isError
         ) {
-            await handleReEncodePrompt({ url, downloadFolder, commandLine, cleanResult });
+            const targetIdentifier = typeof rawResult === 'object' && rawResult
+                ? rawResult.reencodeFile || ''
+                : cleanResult.trim();
+            await handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, targetIdentifier });
         }
 
         if (isError && isCookiePermissionError(res.error, res.output)) {
@@ -597,7 +629,7 @@ async function handleSubtitleDownload(url: string, browser: string, downloadFold
         showCancelButton();
 
         try {
-            const rawCmdResult = await window.vidButler.downloadSubtitle(url,selectedSubtitle.code) as LegacyCommandReply;
+            const rawCmdResult = await window.vidButler.downloadSubtitle(url, selectedSubtitle.code, selectedSubtitle.type) as LegacyCommandReply;
             const res: Pick<RunCommandReply, 'success' | 'cancelled' | 'output'> & { error?: string } = typeof rawCmdResult === 'object' && rawCmdResult !== null
                 ? rawCmdResult
                 : {
@@ -882,6 +914,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     window.UiLanguage.restore(saved);
+    void setupInitialDownloadFolder(saved.initialDownloadFolder);
 
     // Persist settings on change
     if (browserEl) {
@@ -1058,16 +1091,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 });
 
-// Show asynchronous confirmation modal and return boolean without freezing UI thread
-function showConfirmModal({ title = classicText('confirmAction'), message = '', confirmText = classicText('confirm'), cancelText = classicText('cancel') }: ConfirmModalOptions = {}) {
-    return new Promise<boolean>((resolve) => {
+function showConfirmModal(options: ConfirmModalOptions & { secondaryText: string }): Promise<boolean | 'secondary'>;
+function showConfirmModal(options?: ConfirmModalOptions): Promise<boolean>;
+function showConfirmModal({
+    title = classicText('confirmAction'), message = '', confirmText = classicText('confirm'),
+    cancelText = classicText('cancel'), secondaryText
+}: ConfirmModalOptions & { secondaryText?: string } = {}) {
+    return new Promise<boolean | 'secondary'>((resolve) => {
         const modal = document.getElementById('confirmModal');
         const titleEl = document.getElementById('confirmTitle');
         const messageEl = document.getElementById('confirmMessage');
         const cancelBtn = document.getElementById('confirmCancelBtn');
+        const secondaryBtn = document.getElementById('confirmSecondaryBtn');
         const acceptBtn = document.getElementById('confirmAcceptBtn');
 
-        if (!modal || !cancelBtn || !acceptBtn) {
+        if (!modal || !cancelBtn || !secondaryBtn || !acceptBtn) {
             resolve(false);
             return;
         }
@@ -1075,6 +1113,8 @@ function showConfirmModal({ title = classicText('confirmAction'), message = '', 
         if (titleEl) titleEl.textContent = title;
         if (messageEl) messageEl.textContent = message;
         acceptBtn.textContent = confirmText;
+        secondaryBtn.textContent = secondaryText || '';
+        secondaryBtn.hidden = !secondaryText;
         if (cancelText) {
             cancelBtn.textContent = cancelText;
             cancelBtn.style.display = '';
@@ -1087,6 +1127,7 @@ function showConfirmModal({ title = classicText('confirmAction'), message = '', 
             cancelBtn.style.display = '';
             acceptBtn.removeEventListener('click', handleAccept);
             cancelBtn.removeEventListener('click', handleCancel);
+            secondaryBtn.removeEventListener('click', handleSecondary);
             document.removeEventListener('keydown', handleKeydown);
         };
 
@@ -1100,6 +1141,11 @@ function showConfirmModal({ title = classicText('confirmAction'), message = '', 
             resolve(false);
         };
 
+        const handleSecondary = () => {
+            cleanup();
+            resolve('secondary');
+        };
+
         const handleKeydown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 handleCancel();
@@ -1108,6 +1154,7 @@ function showConfirmModal({ title = classicText('confirmAction'), message = '', 
 
         acceptBtn.addEventListener('click', handleAccept);
         cancelBtn.addEventListener('click', handleCancel);
+        secondaryBtn.addEventListener('click', handleSecondary);
         document.addEventListener('keydown', handleKeydown);
 
         modal.style.display = 'flex';

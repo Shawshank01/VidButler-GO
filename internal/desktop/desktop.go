@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
+
 	"github.com/Shawshank01/VidButler-GO/internal/ai"
 	"github.com/Shawshank01/VidButler-GO/internal/backend"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
@@ -96,14 +96,14 @@ func (d *Desktop) Confirm(ctx context.Context, id string, allow bool) bool {
 func emit(w application.Window, event string, data any) {
 	w.DispatchWailsEvent(&application.CustomEvent{Name: event, Data: data})
 }
-func (d *Desktop) progress(p float64) {
+func (d *Desktop) progress(s string) {
 	d.mu.Lock()
 	t := d.task
 	d.mu.Unlock()
 	if t == nil {
 		return
 	}
-	s := fmt.Sprintf("[download] %.1f%%", p)
+
 	if t.ai {
 		emit(t.window, "ai-event", view{"type": "progress", "text": s})
 	} else {
@@ -169,7 +169,7 @@ func (d *Desktop) ChooseFolder(ctx context.Context) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	dir, e := application.Get().Dialog.OpenFile().CanChooseDirectories(true).CanChooseFiles(false).AttachToWindow(w).PromptForSingleSelection()
+	dir, e := chooseDownloadFolder(w)
 	if e == nil && dir != "" {
 		e = d.core.Preferences.Update(func(p *settings.Preferences) error { p.Folder = dir; return nil })
 	}
@@ -177,7 +177,10 @@ func (d *Desktop) ChooseFolder(ctx context.Context) (string, error) {
 }
 func (d *Desktop) ClassicSettings() (view, error) {
 	p, e := d.core.Preferences.Read()
-	return view{"browser": p.Browser, "downloadFolder": p.Folder, "subtitlePosition": p.SubtitlePosition, "proxyEnabled": p.ProxyEnabled, "proxyType": p.ProxyType, "proxyAddress": p.ProxyAddress, "uiLanguage": p.Language}, e
+	if e != nil {
+		return nil, e
+	}
+	return view{"browser": p.Browser, "downloadFolder": p.Folder, "initialDownloadFolder": initialDownloadFolder(p), "subtitlePosition": p.SubtitlePosition, "proxyEnabled": p.ProxyEnabled, "proxyType": p.ProxyType, "proxyAddress": p.ProxyAddress, "uiLanguage": p.Language}, nil
 }
 func (d *Desktop) SaveClassic(changes map[string]json.RawMessage) (view, error) {
 	e := d.core.Preferences.Update(func(p *settings.Preferences) error {
