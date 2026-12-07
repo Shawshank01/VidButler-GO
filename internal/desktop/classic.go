@@ -175,7 +175,11 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 		}
 	}
 	d.mu.Unlock()
-	return view{"success": e == nil, "ok": e == nil, "output": text, "files": files, "reencodeFile": reencodeFile, "message": text, "tmpFiles": tmp, "existingFiles": existing, "cancelled": ctx.Err() != nil, "error": msg}, nil
+	result := view{"success": e == nil, "ok": e == nil, "output": text, "files": files, "reencodeFile": reencodeFile, "message": text, "tmpFiles": tmp, "existingFiles": existing, "cancelled": ctx.Err() != nil, "error": msg}
+	if errors.Is(e, media.ErrSubtitleUnavailable) {
+		result["errorKind"] = "subtitle_unavailable"
+	}
+	return result, nil
 }
 func (d *Desktop) Cleanup(ctx context.Context, files []string) error {
 	_, owner, finish, e := d.begin(ctx, false)

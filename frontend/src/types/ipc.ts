@@ -6,7 +6,14 @@ type MediaOperationResult =
     | { success: false; cancelled: false; error: string }
     | { success: false; cancelled: true; error: string };
 
-type DownloadResult = MediaOperationResult & { code: number | null; files?: string[]; reencodeFile?: string; output: string; error: string };
+type DownloadResult = MediaOperationResult & {
+    code: number | null;
+    files?: string[];
+    reencodeFile?: string;
+    output: string;
+    error: string;
+    errorKind?: 'subtitle_unavailable';
+};
 
 type ConversionResult = MediaOperationResult & { message: string; tmpFiles: string[]; existingFiles?: string[] };
 

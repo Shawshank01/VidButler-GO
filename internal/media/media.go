@@ -137,12 +137,25 @@ func (r *Runner) ToolPath(tool string) (string, error) {
 }
 
 func (r *Runner) run(ctx context.Context, tool, dir string, args []string, input ...*os.File) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
+	output, err := r.runTool(ctx, tool, dir, args, input...)
+	if err != nil {
 		return nil, err
+	}
+	return output.stdout, nil
+}
+
+type toolOutput struct {
+	stdout []byte
+	stderr []byte
+}
+
+func (r *Runner) runTool(ctx context.Context, tool, dir string, args []string, input ...*os.File) (toolOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return toolOutput{}, err
 	}
 	bin, err := r.ToolPath(tool)
 	if err != nil {
-		return nil, fmt.Errorf("%s failed: %w", tool, err)
+		return toolOutput{}, fmt.Errorf("%s failed: %w", tool, err)
 	}
 	hasProxy := slices.Contains(args, "--proxy")
 	showProgress := tool == "yt-dlp" && r.OnProgress != nil && !slices.Contains(args, "--dump-single-json") && !slices.Contains(args, "--skip-download")
@@ -185,22 +198,24 @@ func (r *Runner) run(ctx context.Context, tool, dir string, args []string, input
 	if showProgress || encodeProgress {
 		cmd.Stdout = &progressWriter{emit: r.OnProgress, duration: duration}
 	}
-	if e := cmd.Run(); e != nil {
+	e := cmd.Run()
+	output := toolOutput{stdout: out.data, stderr: diagnostics}
+	if e != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return output, ctx.Err()
 		}
 		if videoFailure.Match(diagnostics) {
-			return nil, errVideoEncoder
+			return output, errVideoEncoder
 		}
 		if audioFailure.Match(diagnostics) {
-			return nil, errAudioEncoder
+			return output, errAudioEncoder
 		}
 		if detail := safeDiagnostic(diagnostics); detail != "" {
-			return nil, fmt.Errorf("%s: %s: %w", tool, detail, e)
+			return output, fmt.Errorf("%s: %s: %w", tool, detail, e)
 		}
-		return nil, fmt.Errorf("%s failed: %w", tool, e)
+		return output, fmt.Errorf("%s failed: %w", tool, e)
 	}
-	return out.data, nil
+	return output, nil
 }
 
 type Info struct {

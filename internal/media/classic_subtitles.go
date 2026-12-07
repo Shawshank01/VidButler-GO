@@ -4,11 +4,32 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"regexp"
 	"sort"
 	"strings"
 )
 
 type ClassicTrack struct{ Code, Name, Type string }
+
+var originalCaptionLabel = regexp.MustCompile(`(?i)\(original\)`)
+
+var ErrSubtitleUnavailable = errors.New("no subtitles available for the selected language")
+
+func subtitleUnavailable(output toolOutput) bool {
+	const message = "There are no subtitles for the requested languages"
+	for _, stream := range [][]byte{output.stdout, output.stderr} {
+		for line := range strings.SplitSeq(string(stream), "\n") {
+			line = strings.TrimSpace(line)
+			line = strings.TrimPrefix(line, "[info] ")
+			line = strings.TrimPrefix(line, "ERROR: ")
+			if line == message {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func classicTracks(m metadata) []ClassicTrack {
 	rows := func(raw map[string]json.RawMessage, kind string) []ClassicTrack {
@@ -20,7 +41,7 @@ func classicTracks(m metadata) []ClassicTrack {
 			}
 			name := formats[0].Name
 			if kind != "manual" {
-				name = strings.TrimSpace(strings.ReplaceAll(name, "(Original)", ""))
+				name = strings.TrimSpace(originalCaptionLabel.ReplaceAllString(name, ""))
 			}
 			if name == "" {
 				name = strings.ToUpper(strings.TrimSuffix(code, "-orig"))
@@ -85,7 +106,47 @@ func (r *Runner) ClassicSubtitle(ctx context.Context, c Context, link, lang, kin
 	if e != nil {
 		return nil, e
 	}
-	return r.classicSidecars(ctx, c, link, a, func(name string) bool { return strings.HasSuffix(name, "."+lang+".vtt") })
+	suffix := "." + strings.ToLower(lang) + ".vtt"
+	isSubtitle := func(name string) bool { return strings.HasSuffix(strings.ToLower(name), suffix) }
+	return r.stageOutputs(ctx, c, func(dir string) error {
+		output, runErr := r.runTool(ctx, "yt-dlp", dir, append(a, "--skip-download", "--", link))
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return errors.Join(runErr, err)
+		}
+		hasSubtitle, unexpectedOutput := false, false
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() || !isSubtitle(entry.Name()) {
+				unexpectedOutput = true
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return errors.Join(runErr, err)
+			}
+			if info.Size() > 0 {
+				hasSubtitle = true
+			} else {
+				unexpectedOutput = true
+			}
+		}
+		if !hasSubtitle && subtitleUnavailable(output) {
+			return ErrSubtitleUnavailable
+		}
+		if runErr != nil {
+			return runErr
+		}
+		if !hasSubtitle {
+			return errors.New("subtitle file was not saved")
+		}
+		if unexpectedOutput {
+			return errors.New("unexpected subtitle download output")
+		}
+		return nil
+	}, nil, isSubtitle)
 }
 func (r *Runner) classicSidecars(ctx context.Context, c Context, link string, a []string, refresh func(string) bool) ([]string, error) {
 	return r.stageOutputs(ctx, c, func(dir string) error {

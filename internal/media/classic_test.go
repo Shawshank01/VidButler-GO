@@ -68,6 +68,55 @@ exit 1`)
 	}
 }
 
+func TestClassicSubtitleRequiresSavedTrack(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixtures")
+	}
+	for _, tc := range []struct {
+		name, script, errorText string
+		unavailable             bool
+	}{
+		{"missing on stdout", `printf '[info] There are no subtitles for the requested languages\n'`, "", true},
+		{"missing on stderr", "printf 'ERROR: There are no subtitles for the requested languages\\n' >&2\nexit 1", "", true},
+		{"silent empty output", "exit 0", "subtitle file was not saved", false},
+		{"yt-dlp failed", "exit 1", "yt-dlp failed", false},
+		{"only another track", `printf 'WEBVTT\n' > 'fixture.en-US.vtt'`, "subtitle file was not saved", false},
+		{"empty VTT", `: > 'fixture.en.vtt'`, "subtitle file was not saved", false},
+		{"saved selected track", `printf 'WEBVTT\n' > 'fixture.en.vtt'`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools := t.TempDir()
+			if err := os.WriteFile(filepath.Join(tools, "yt-dlp"), []byte("#!/bin/sh\n"+tc.script+"\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			folder := t.TempDir()
+			// A stale VTT in the destination is not proof this operation saved it.
+			path := filepath.Join(folder, "fixture.en.vtt")
+			if err := os.WriteFile(path, []byte("old subtitle"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			r := Runner{ToolsDir: tools}
+			files, err := r.ClassicSubtitle(t.Context(), Context{Folder: folder}, "https://example.test/video", "en", "manual")
+			if tc.unavailable || tc.errorText != "" {
+				if len(files) != 0 || err == nil || errors.Is(err, ErrSubtitleUnavailable) != tc.unavailable ||
+					(tc.errorText != "" && !strings.Contains(err.Error(), tc.errorText)) {
+					t.Fatal(files, err)
+				}
+				if data, err := os.ReadFile(path); err != nil || string(data) != "old subtitle" {
+					t.Fatal(string(data), err)
+				}
+				return
+			}
+			if err != nil || !slices.Equal(files, []string{"fixture.en.vtt"}) {
+				t.Fatal(files, err)
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "WEBVTT\n" {
+				t.Fatal(string(data), err)
+			}
+		})
+	}
+}
+
 func TestClassicWorkflows(t *testing.T) {
 	for _, bin := range []string{"ffmpeg", "ffprobe", "yt-dlp"} {
 		if _, e := exec.LookPath(bin); e != nil {
@@ -308,7 +357,7 @@ func TestClassicWorkflows(t *testing.T) {
 }
 func TestClassicChoiceRules(t *testing.T) {
 	tracks := map[string]json.RawMessage{"en": json.RawMessage(`[{"name":"English"}]`)}
-	m := metadata{Subtitles: tracks, Language: "en-US", Automatic: map[string]json.RawMessage{"en-orig": json.RawMessage(`[{"name":"English (Original)"}]`), "fr-orig": json.RawMessage(`[{}]`)}}
+	m := metadata{Subtitles: tracks, Language: "en-US", Automatic: map[string]json.RawMessage{"en-orig": json.RawMessage(`[{"name":"English (original)"}]`), "fr-orig": json.RawMessage(`[{}]`)}}
 	if got := classicTracks(m); len(got) != 1 || got[0] != (ClassicTrack{"en", "English", "manual"}) {
 		t.Fatal(got)
 	}

@@ -139,6 +139,8 @@ func nativeSmoke() error {
  if(!table?.textContent.startsWith('[info] Available formats for fixture:\n')||!table.textContent.includes('RESOLUTION')||!table.textContent.includes('wav')||getComputedStyle(table).whiteSpace!=='pre')throw Error('format table: '+$('output').textContent);
  $('action').value='Download Video (Best Quality)';$('action').dispatchEvent(new Event('change'));$('runCommandBtn').click();
  await wait(()=>$('output').innerText.includes('fixture')&&$('output').innerText.includes('.wav'),'classic download');
+ const missingSubtitle=await window.vidButler.downloadSubtitle($('url').value,'en','manual');
+ if(missingSubtitle.success||missingSubtitle.errorKind!=='subtitle_unavailable')throw Error('missing subtitle: '+JSON.stringify(missingSubtitle));
  $('modeAiBtn').click();await wait(()=>document.body.dataset.mode==='ai','AI mode');
  $('aiInput').value='List the downloads';$('aiSendBtn').click();await wait(()=>$('aiConfirmModal').style.display==='flex','confirmation');
  $('aiConfirmAllowBtn').click();await wait(()=>$('aiMessages').innerText.includes('Local media verified'),'final reply');

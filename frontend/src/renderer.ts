@@ -641,23 +641,15 @@ async function handleSubtitleDownload(url: string, browser: string, downloadFold
         showCancelButton();
 
         try {
-            const rawCmdResult = await window.vidButler.downloadSubtitle(url, selectedSubtitle.code, selectedSubtitle.type) as LegacyCommandReply;
-            const res: Pick<RunCommandReply, 'success' | 'cancelled' | 'output'> & { error?: string } = typeof rawCmdResult === 'object' && rawCmdResult !== null
-                ? rawCmdResult
-                : {
-                    success: !(rawCmdResult || '').includes('Process exited with code') && !(rawCmdResult || '').includes('ERROR:'),
-                    cancelled: (rawCmdResult || '').includes('cancelled by user'),
-                    output: rawCmdResult || ''
-                };
+            const res = await window.vidButler.downloadSubtitle(url, selectedSubtitle.code, selectedSubtitle.type);
 
             const cleanResult = cleanYtDlpResult(res.output);
 
             if (res.cancelled) {
                 output.textContent = classicText('subtitleDownloadCancelled');
                 renderStatusBanner('cancelled', '❌ ' + classicText('downloadCancelled'));
-            } else if (!res.success && (res.output || '').includes('There are no subtitles for the requested languages')) {
+            } else if (res.errorKind === 'subtitle_unavailable') {
                 output.textContent = classicText('noSubtitles');
-                renderStatusBanner('error', '❌ ' + classicText('noSubtitles'));
             } else if (!res.success) {
                 output.textContent = `${commandLine}\n${res.error || res.output || classicText('subtitleDownloadFailed')}`;
                 if (isCookiePermissionError(res.error, res.output)) {
