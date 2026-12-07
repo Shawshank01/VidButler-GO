@@ -12,12 +12,61 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestClassicHardsubChecksFFmpegBeforeDownload(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixtures")
+	}
+	toolsDir := t.TempDir()
+	folder := t.TempDir()
+	writeTool := func(t *testing.T, name, script string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(toolsDir, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTool(t, "yt-dlp", `: > "$0.called"
+exit 1`)
+	r := Runner{ToolsDir: toolsDir}
+	for _, tc := range []struct {
+		name, script string
+		missing      bool
+	}{
+		{"missing filter", `printf 'Filters:\n .. ass V->V Render ASS subtitles\n'`, true},
+		{"FFmpeg failed", "exit 42", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeTool(t, "ffmpeg", tc.script)
+			files, err := r.ClassicHardsub(t.Context(), Context{Folder: folder}, "https://example.test/video", "en", "manual", "h264", "bottom")
+			if len(files) != 0 || err == nil || errors.Is(err, errMissingSubtitlesFilter) != tc.missing {
+				t.Fatal(files, err)
+			}
+			if tc.missing && runtime.GOOS == "darwin" && !strings.Contains(err.Error(), "brew install ffmpeg-full") {
+				t.Fatal(err)
+			}
+			if !tc.missing {
+				var exitErr *exec.ExitError
+				if !strings.HasPrefix(err.Error(), "could not check FFmpeg subtitles support") || !errors.As(err, &exitErr) || exitErr.ExitCode() != 42 {
+					t.Fatal(err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(toolsDir, "yt-dlp.called")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("yt-dlp ran before the preflight passed: %v", err)
+			}
+		})
+	}
+	writeTool(t, "ffmpeg", `printf 'Filters:\n .. subtitles V->V Render text subtitles\n'`)
+	if supported, err := r.FFmpegSupportsSubtitles(t.Context()); !supported || err != nil {
+		t.Fatal(supported, err)
+	}
+}
 
 func TestClassicWorkflows(t *testing.T) {
 	for _, bin := range []string{"ffmpeg", "ffprobe", "yt-dlp"} {

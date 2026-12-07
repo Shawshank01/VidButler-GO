@@ -157,11 +157,9 @@ func (d *Desktop) Dependencies(ctx context.Context) view {
 	defer cancel()
 	deps := []view{}
 	missing := []string{}
+	r := d.core.Media
 	for _, tool := range []string{"yt-dlp", "ffmpeg", "ffprobe", "deno"} {
-		path, e := exec.LookPath(filepath.Join(d.core.Media.ToolsDir, tool))
-		if e != nil {
-			path, e = exec.LookPath(tool)
-		}
+		path, e := r.ToolPath(tool)
 		version := ""
 		if e == nil {
 			flag := "--version"
@@ -177,22 +175,13 @@ func (d *Desktop) Dependencies(ctx context.Context) view {
 		}
 		dep := view{"name": tool, "installed": e == nil, "path": path, "version": version}
 		if tool == "ffmpeg" && e == nil {
-			if filters, err := exec.CommandContext(ctx, path, "-hide_banner", "-filters").Output(); err == nil {
-				dep["hasSubtitlesFilter"] = hasSubtitlesFilter(string(filters))
+			if supported, err := r.FFmpegSupportsSubtitles(ctx); err == nil {
+				dep["hasSubtitlesFilter"] = supported
 			}
 		}
 		deps = append(deps, dep)
 	}
 	return view{"success": true, "platform": runtime.GOOS, "allInstalled": len(missing) == 0, "missing": missing, "dependencies": deps}
-}
-func hasSubtitlesFilter(output string) bool {
-	for line := range strings.SplitSeq(output, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 3 && fields[1] == "subtitles" && fields[2] == "V->V" {
-			return true
-		}
-	}
-	return false
 }
 func (d *Desktop) DeleteData(ctx context.Context) (view, error) {
 	ctx, t, finish, e := d.begin(ctx, false)

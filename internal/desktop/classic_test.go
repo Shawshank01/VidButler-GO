@@ -26,13 +26,3 @@ func TestNeedsDownloadFolder(t *testing.T) {
 		})
 	}
 }
-
-func TestHasSubtitlesFilter(t *testing.T) {
-	without := "Filters:\n .. ass V->V Render ASS subtitles\n"
-	if hasSubtitlesFilter(without) {
-		t.Fatal("ASS filter was mistaken for subtitles")
-	}
-	if !hasSubtitlesFilter(without + " .. subtitles V->V Render text subtitles\n") {
-		t.Fatal("subtitles filter was missed")
-	}
-}

@@ -123,16 +123,26 @@ func (w *limitedOutput) Write(p []byte) (int, error) {
 	w.data = append(w.data, p...)
 	return len(p), nil
 }
-func (r *Runner) run(ctx context.Context, tool, dir string, args []string, input ...*os.File) ([]byte, error) {
-	bin := tool
+func (r *Runner) ToolPath(tool string) (string, error) {
 	if r.ToolsDir != "" {
 		if !filepath.IsAbs(r.ToolsDir) {
-			return nil, errors.New("invalid bundled tools directory")
+			return "", errors.New("invalid bundled tools directory")
 		}
 		candidate := filepath.Join(r.ToolsDir, tool)
 		if p, e := exec.LookPath(candidate); e == nil {
-			bin = p
+			return p, nil
 		}
+	}
+	return exec.LookPath(tool)
+}
+
+func (r *Runner) run(ctx context.Context, tool, dir string, args []string, input ...*os.File) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	bin, err := r.ToolPath(tool)
+	if err != nil {
+		return nil, fmt.Errorf("%s failed: %w", tool, err)
 	}
 	hasProxy := slices.Contains(args, "--proxy")
 	showProgress := tool == "yt-dlp" && r.OnProgress != nil && !slices.Contains(args, "--dump-single-json") && !slices.Contains(args, "--skip-download")

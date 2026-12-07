@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (r *Runner) Reencode(ctx context.Context, c Context, name string) (string, error) {
@@ -87,6 +89,25 @@ func (r *Runner) Hardsub(ctx context.Context, c Context, link, lang, codec, posi
 	}
 	return nil, errors.New("no matching captions")
 }
+
+func (r *Runner) FFmpegSupportsSubtitles(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	output, err := r.run(ctx, "ffmpeg", "", []string{"-hide_banner", "-filters"})
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.SplitSeq(string(output), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 3 && fields[1] == "subtitles" && fields[2] == "V->V" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+var errMissingSubtitlesFilter = errors.New(`hardsubbing requires an FFmpeg build with libass support (missing "subtitles" filter)`)
+
 func (r *Runner) ClassicHardsub(ctx context.Context, c Context, link, lang, kind, codec, position string) ([]string, error) {
 	if !language.MatchString(lang) || !validURL(link) {
 		return nil, errors.New("invalid subtitle or URL")
@@ -103,6 +124,16 @@ func (r *Runner) ClassicHardsub(ctx context.Context, c Context, link, lang, kind
 	a, e := subtitleArgs(c, link, lang, kind)
 	if e != nil {
 		return nil, e
+	}
+	supported, err := r.FFmpegSupportsSubtitles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("could not check FFmpeg subtitles support: %w", err)
+	}
+	if !supported {
+		if runtime.GOOS == "darwin" {
+			return nil, fmt.Errorf("%w\nFor system FFmpeg on macOS:\nMacPorts: sudo port install ffmpeg\nHomebrew: brew install ffmpeg-full", errMissingSubtitlesFilter)
+		}
+		return nil, errMissingSubtitlesFilter
 	}
 	var original os.FileInfo
 	return r.stageOutputs(ctx, c, func(dir string) error {
