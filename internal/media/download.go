@@ -164,6 +164,8 @@ func (r *Runner) stage(ctx context.Context, c Context, work func(string) error) 
 	return r.stageOutputs(ctx, c, work, nil, nil)
 }
 
+var errNoOutput = errors.New("no file produced")
+
 // A conversion may replace its pinned MP4. Standalone sidecar actions may refresh their own file types.
 func (r *Runner) stageOutputs(ctx context.Context, c Context, work func(string) error, original *os.FileInfo, refresh func(string) bool) ([]string, error) {
 	if !r.mu.TryLock() {
@@ -191,7 +193,7 @@ func (r *Runner) stageOutputs(ctx context.Context, c Context, work func(string) 
 		return nil, e
 	}
 	if len(files) == 0 {
-		return nil, errors.New("no file produced")
+		return nil, errNoOutput
 	}
 	return publishOutputs(ctx, root, dir, files, original, refresh)
 }

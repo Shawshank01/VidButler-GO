@@ -165,6 +165,20 @@ func TestClassicWorkflows(t *testing.T) {
 	var progress []string
 	r := Runner{OnProgress: func(s string) { progress = append(progress, s) }}
 	link := srv.URL + "/Caf%C3%A9%20example.mp4"
+	t.Run("thumbnail without a poster", func(t *testing.T) {
+		files, err := r.ClassicThumbnail(t.Context(), c, link)
+		if err != nil || len(files) != 0 {
+			t.Fatal(files, err)
+		}
+		entries, err := os.ReadDir(folder)
+		if err != nil || len(entries) != 0 {
+			t.Fatal(entries, err)
+		}
+		files, err = r.ClassicThumbnail(t.Context(), c, srv.URL+"/missing.mp4")
+		if err == nil || !strings.Contains(err.Error(), "404") || len(files) != 0 {
+			t.Fatal(files, err)
+		}
+	})
 	result, e := r.ClassicDownload(t.Context(), c, link, "", true)
 	if e != nil {
 		t.Fatal(e)

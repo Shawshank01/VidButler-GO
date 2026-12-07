@@ -36,7 +36,11 @@ func (r *Runner) ClassicThumbnail(ctx context.Context, c Context, link string) (
 		return nil, e
 	}
 	a = slices.DeleteFunc(a, func(v string) bool { return v == "--no-playlist" })
-	return r.classicSidecars(ctx, c, link, append(a, "--write-thumbnail", "--no-write-playlist-metafiles"), func(name string) bool {
+	a = append(a, "--write-thumbnail", "--no-write-playlist-metafiles", "--skip-download", "--", link)
+	files, err := r.stageOutputs(ctx, c, func(dir string) error {
+		_, err := r.run(ctx, "yt-dlp", dir, a)
+		return err
+	}, nil, func(name string) bool {
 		switch strings.ToLower(filepath.Ext(name)) {
 		case ".jpg", ".jpeg", ".jpe", ".jfif", ".jxl", ".png", ".webp", ".gif", ".avif",
 			".bmp", ".ico", ".image", ".jng", ".svg", ".tif", ".tiff", ".heic", ".heif", ".wbmp":
@@ -44,6 +48,11 @@ func (r *Runner) ClassicThumbnail(ctx context.Context, c Context, link string) (
 		}
 		return false
 	})
+	// yt-dlp can succeed without writing a file when the video has no thumbnail.
+	if errors.Is(err, errNoOutput) {
+		return nil, nil
+	}
+	return files, err
 }
 func (r *Runner) classicFormat(ctx context.Context, c Context, link, code string) (Format, error) {
 	r.formatMu.Lock()

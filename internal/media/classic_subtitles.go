@@ -148,9 +148,3 @@ func (r *Runner) ClassicSubtitle(ctx context.Context, c Context, link, lang, kin
 		return nil
 	}, nil, isSubtitle)
 }
-func (r *Runner) classicSidecars(ctx context.Context, c Context, link string, a []string, refresh func(string) bool) ([]string, error) {
-	return r.stageOutputs(ctx, c, func(dir string) error {
-		_, e := r.run(ctx, "yt-dlp", dir, append(a, "--skip-download", "--", link))
-		return e
-	}, nil, refresh)
-}
