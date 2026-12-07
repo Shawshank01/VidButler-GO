@@ -109,45 +109,55 @@ func (r *Runner) FFmpegSupportsSubtitles(ctx context.Context) (bool, error) {
 var errMissingSubtitlesFilter = errors.New(`hardsubbing requires an FFmpeg build with libass support (missing "subtitles" filter)`)
 
 func (r *Runner) ClassicHardsub(ctx context.Context, c Context, link, lang, kind, codec, position string) ([]string, error) {
+	res, err := r.ClassicHardsubResult(ctx, c, link, lang, kind, codec, position)
+	return res.Files, err
+}
+
+func (r *Runner) ClassicHardsubResult(ctx context.Context, c Context, link, lang, kind, codec, position string) (ClassicFiles, error) {
 	if !language.MatchString(lang) || !validURL(link) {
-		return nil, errors.New("invalid subtitle or URL")
+		return ClassicFiles{}, errors.New("invalid subtitle or URL")
 	}
 	if codec == "" {
 		codec = "h264"
 	}
 	if codec != "h264" && codec != "hevc" {
-		return nil, errors.New("invalid codec")
+		return ClassicFiles{}, errors.New("invalid codec")
 	}
 	if position != "" && position != "bottom" && position != "top" {
-		return nil, errors.New("invalid subtitle position")
+		return ClassicFiles{}, errors.New("invalid subtitle position")
 	}
 	a, e := subtitleArgs(c, link, lang, kind)
 	if e != nil {
-		return nil, e
+		return ClassicFiles{}, e
 	}
 	supported, err := r.FFmpegSupportsSubtitles(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("could not check FFmpeg subtitles support: %w", err)
+		return ClassicFiles{}, fmt.Errorf("could not check FFmpeg subtitles support: %w", err)
 	}
 	if !supported {
 		if runtime.GOOS == "darwin" {
-			return nil, fmt.Errorf("%w\nFor system FFmpeg on macOS:\nMacPorts: sudo port install ffmpeg\nHomebrew: brew install ffmpeg-full", errMissingSubtitlesFilter)
+			return ClassicFiles{}, fmt.Errorf("%w\nFor system FFmpeg on macOS:\nMacPorts: sudo port install ffmpeg\nHomebrew: brew install ffmpeg-full", errMissingSubtitlesFilter)
 		}
-		return nil, errMissingSubtitlesFilter
+		return ClassicFiles{}, errMissingSubtitlesFilter
 	}
 	var original os.FileInfo
-	return r.stageOutputs(ctx, c, func(dir string) error {
+	var existing []string
+	files, err := r.stageOutputs(ctx, c, func(dir string) error {
 		selection, e := c.options()
 		if e != nil {
 			return e
 		}
 		selection = append(selection, "--playlist-items", "1", "-f", "bestvideo+bestaudio/best")
 		return r.forEachClassicEntry(ctx, selection, link, func(name, info string) error {
-			return r.hardsubEntry(ctx, c, dir, name, info, lang, codec, position, a, &original)
+			return r.hardsubEntry(ctx, c, dir, name, info, lang, codec, position, a, &original, &existing)
 		})
 	}, &original, nil)
+	if err != nil {
+		return ClassicFiles{}, err
+	}
+	return ClassicFiles{Files: files, Existing: existing}, nil
 }
-func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, name, info, lang, codec, position string, a []string, original *os.FileInfo) error {
+func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, name, info, lang, codec, position string, a []string, original *os.FileInfo, existing *[]string) error {
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
 	// Reuse a pinned video directly. Only small sidecars need private copies.
 	root, e := openFolder(c.Folder)
@@ -162,6 +172,7 @@ func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, name, info, l
 			return e
 		}
 		defer input.Close()
+		*existing = append(*existing, name)
 		a = append(a, "--skip-download")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -183,6 +194,7 @@ func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, name, info, l
 			return e
 		}
 		defer os.Remove(dst)
+		*existing = append(*existing, n)
 	}
 	_, e = r.run(ctx, "yt-dlp", dir, append(a, "-f", "bestvideo+bestaudio/best", "--write-thumbnail", "--convert-thumbnails", "jpg", "--no-overwrites", "--load-info-json", info))
 	if e != nil {

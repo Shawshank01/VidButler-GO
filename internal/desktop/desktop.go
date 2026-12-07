@@ -29,6 +29,9 @@ type Desktop struct {
 	cleanupFolder string
 	cleanupOwner  uint
 	offered       map[string]os.FileInfo
+	reusedFolder  string
+	reusedOwner   uint
+	reused        map[string]os.FileInfo
 	core          *backend.Backend
 	profile       string
 	mu            sync.Mutex
@@ -69,6 +72,9 @@ func (d *Desktop) cancelWindow(w application.Window) bool {
 	defer d.mu.Unlock()
 	if w != nil && d.cleanupOwner == w.ID() {
 		d.offered = nil
+	}
+	if w != nil && d.reusedOwner == w.ID() {
+		d.reused = nil
 	}
 	if d.task == nil || w == nil || d.task.window.ID() != w.ID() {
 		return false

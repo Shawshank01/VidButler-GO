@@ -8,7 +8,7 @@ type MediaOperationResult =
 
 type DownloadResult = MediaOperationResult & { code: number | null; files?: string[]; reencodeFile?: string; output: string; error: string };
 
-type ConversionResult = MediaOperationResult & { message: string; tmpFiles: string[] };
+type ConversionResult = MediaOperationResult & { message: string; tmpFiles: string[]; existingFiles?: string[] };
 
 type QueryResult = { ok: boolean; output: string; error: string };
 
@@ -48,23 +48,23 @@ interface DependencyInfo {
 }
 
 interface UpdateCheckResult {
-  supported: boolean;
-  installSupported: boolean;
-  hasUpdate: boolean;
-  currentVersion: string;
-  releaseUrl: string;
-  message: string;
-  error?: boolean;
-  version?: string;
-  downloaded?: boolean;
-  releaseNotes?: string;
-  updateMethod?: "homebrew" | "automatic";
-  updateCommand?: string;
+    supported: boolean;
+    installSupported: boolean;
+    hasUpdate: boolean;
+    currentVersion: string;
+    releaseUrl: string;
+    message: string;
+    error?: boolean;
+    version?: string;
+    downloaded?: boolean;
+    releaseNotes?: string;
+    updateMethod?: "homebrew" | "automatic";
+    updateCommand?: string;
 }
 
 type UpdateDownloadResult =
-  | { success: true; version: string }
-  | { success: false; error: string };
+    | { success: true; version: string }
+    | { success: false; error: string };
 
 type UserSettings = Record<string, unknown>;
 type DeleteLocalDataResult = { ok: true } | { ok: false; cancelled?: boolean; error?: string };

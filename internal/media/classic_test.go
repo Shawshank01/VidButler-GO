@@ -198,7 +198,7 @@ func TestClassicWorkflows(t *testing.T) {
 		t.Fatal("thumbnail did not refresh", e, readErr)
 	}
 	source, e := r.ClassicDownload(t.Context(), c, page, "", true)
-	if e != nil || source.ReencodeFile == "" {
+	if e != nil || source.ReencodeFile == "" || !slices.Equal(source.Existing, thumbs) {
 		t.Fatal(source, e)
 	}
 	audioURL := srv.URL + "/audio.webm"
@@ -215,7 +215,7 @@ func TestClassicWorkflows(t *testing.T) {
 		t.Fatal(audio, e)
 	}
 	repeat, e := r.ClassicDownload(t.Context(), c, audioURL, code, false)
-	if e != nil || !slices.Equal(audio.Files, repeat.Files) || !strings.Contains(strings.Join(repeat.Messages, " "), "already been downloaded") {
+	if e != nil || !slices.Equal(audio.Files, repeat.Files) || !slices.Equal(audio.Files, repeat.Existing) || !strings.Contains(strings.Join(repeat.Messages, " "), "already been downloaded") {
 		t.Fatal(repeat, e)
 	}
 	tracks, e := r.ClassicTracks(t.Context(), c, srv.URL+"/video.html")
@@ -226,9 +226,9 @@ func TestClassicWorkflows(t *testing.T) {
 	if e != nil || len(subs) != 1 || !strings.HasSuffix(subs[0], ".en.vtt") {
 		t.Fatal(subs, e)
 	}
-	fresh, e := r.ClassicHardsub(t.Context(), Context{Folder: t.TempDir()}, page, tracks[0].Code, tracks[0].Type, "h264", "top")
-	if e != nil || len(fresh) != 4 {
-		t.Fatal(fresh, e)
+	freshRes, e := r.ClassicHardsubResult(t.Context(), Context{Folder: t.TempDir()}, page, tracks[0].Code, tracks[0].Type, "h264", "top")
+	if e != nil || len(freshRes.Files) != 4 || len(freshRes.Existing) != 0 {
+		t.Fatal(freshRes, e)
 	}
 	corrected.Store(true)
 	again, e = r.ClassicSubtitle(t.Context(), c, page, tracks[0].Code, tracks[0].Type)
@@ -246,9 +246,28 @@ func TestClassicWorkflows(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	files, e := r.ClassicHardsub(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "bottom")
-	if e != nil || len(files) != 1 || !strings.HasSuffix(files[0], "_H264.mp4") {
-		t.Fatal(files, e)
+	partialFolder := t.TempDir()
+	existingVideo := filepath.Join(partialFolder, source.ReencodeFile)
+	videoBytes, e := os.ReadFile(filepath.Join(folder, source.ReencodeFile))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(existingVideo, videoBytes, 0600); e != nil {
+		t.Fatal(e)
+	}
+	partialRes, e := r.ClassicHardsubResult(t.Context(), Context{Folder: partialFolder}, page, tracks[0].Code, tracks[0].Type, "h264", "bottom")
+	if e != nil || len(partialRes.Files) != 3 || slices.Contains(partialRes.Files, source.ReencodeFile) || !slices.Equal(partialRes.Existing, []string{source.ReencodeFile}) {
+		t.Fatal(partialRes, e)
+	}
+	hardsubRes, e := r.ClassicHardsubResult(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "bottom")
+	files := hardsubRes.Files
+	if e != nil || len(files) != 1 || !strings.HasSuffix(files[0], "_H264.mp4") || len(hardsubRes.Existing) != 3 {
+		t.Fatal(hardsubRes, e)
+	}
+	for _, want := range []string{thumbs[0], source.ReencodeFile, subs[0]} {
+		if !slices.Contains(hardsubRes.Existing, want) {
+			t.Fatalf("missing pre-existing %q in %v", want, hardsubRes.Existing)
+		}
 	}
 	checkArt(files[0])
 	checkPosition := func(top bool) {

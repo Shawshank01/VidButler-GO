@@ -23,8 +23,8 @@ func validClassicSelector(code string) bool {
 }
 
 type ClassicFiles struct {
-	Files, Messages []string
-	ReencodeFile    string
+	Files, Existing, Messages []string
+	ReencodeFile              string
 }
 
 func (r *Runner) ClassicThumbnail(ctx context.Context, c Context, link string) ([]string, error) {
@@ -125,18 +125,22 @@ func (r *Runner) ClassicDownload(ctx context.Context, c Context, link, code stri
 		}
 		st, err := root.Lstat(final)
 		if err == nil && st.Mode().IsRegular() {
+			result.Existing = append(result.Existing, final)
 			if saveThumbnail {
 				jpg := strings.TrimSuffix(name, filepath.Ext(name)) + ".jpg"
 				st, err := root.Lstat(jpg)
 				switch {
 				case errors.Is(err, os.ErrNotExist):
-					thumbs, e := r.classicTransfer(ctx, c, root, a, info, name, true)
+					thumbs, ex, e := r.classicTransfer(ctx, c, root, a, info, name, true)
 					if e != nil {
 						return e
 					}
 					result.Files = append(result.Files, thumbs...)
+					result.Existing = append(result.Existing, ex...)
 				case err != nil || !st.Mode().IsRegular():
 					return errors.New("unsafe or inaccessible thumbnail")
+				default:
+					result.Existing = append(result.Existing, jpg)
 				}
 			}
 			if saveThumbnail {
@@ -149,11 +153,12 @@ func (r *Runner) ClassicDownload(ctx context.Context, c Context, link, code stri
 		if !errors.Is(err, os.ErrNotExist) {
 			return errors.New("unsafe or inaccessible destination")
 		}
-		files, e := r.classicTransfer(ctx, c, root, a, info, name, false)
+		files, ex, e := r.classicTransfer(ctx, c, root, a, info, name, false)
 		if e != nil {
 			return e
 		}
 		result.Files = append(result.Files, files...)
+		result.Existing = append(result.Existing, ex...)
 		result.Messages = append(result.Messages, files...)
 		if saveThumbnail {
 			for _, file := range files {
@@ -205,17 +210,17 @@ func (r *Runner) forEachClassicEntry(ctx context.Context, selection []string, li
 
 // Resume only yt-dlp partials belonging to this planned name. A private copy
 // prevents writes through links in the destination folder.
-func (r *Runner) classicTransfer(ctx context.Context, c Context, root *os.Root, args []string, info, name string, thumbnailOnly bool) ([]string, error) {
+func (r *Runner) classicTransfer(ctx context.Context, c Context, root *os.Root, args []string, info, name string, thumbnailOnly bool) ([]string, []string, error) {
 	dir, e := os.MkdirTemp(c.Folder, ".vidbutler-")
 	if e != nil {
-		return nil, e
+		return nil, nil, e
 	}
 	defer os.RemoveAll(dir)
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
 	part := regexp.MustCompile("^" + regexp.QuoteMeta(stem) + `(?:\.f[A-Za-z0-9_-]+)?\.[A-Za-z0-9]+\.(?:part(?:-Frag[0-9]+)?|ytdl)$`)
 	entries, e := os.ReadDir(c.Folder)
 	if e != nil {
-		return nil, e
+		return nil, nil, e
 	}
 	resumed := map[string]os.FileInfo{}
 	for _, entry := range entries {
@@ -225,7 +230,7 @@ func (r *Runner) classicTransfer(ctx context.Context, c Context, root *os.Root, 
 		}
 		src, e := openInput(c.Folder, n)
 		if e != nil {
-			return nil, e
+			return nil, nil, e
 		}
 		st, e := src.Stat()
 		if e == nil {
@@ -233,7 +238,7 @@ func (r *Runner) classicTransfer(ctx context.Context, c Context, root *os.Root, 
 		}
 		src.Close()
 		if e != nil {
-			return nil, e
+			return nil, nil, e
 		}
 		resumed[n] = st
 	}
@@ -243,7 +248,7 @@ func (r *Runner) classicTransfer(ctx context.Context, c Context, root *os.Root, 
 	_, runErr := r.run(ctx, "yt-dlp", dir, append(slices.Clone(args), "--load-info-json", info))
 	entries, e = os.ReadDir(dir)
 	if e != nil {
-		return nil, e
+		return nil, nil, e
 	}
 	if runErr != nil {
 		for _, entry := range entries {
@@ -255,16 +260,16 @@ func (r *Runner) classicTransfer(ctx context.Context, c Context, root *os.Root, 
 				now, e := root.Lstat(n)
 				if e == nil && os.SameFile(old, now) {
 					if e = root.Rename(filepath.Join(filepath.Base(dir), n), n); e != nil {
-						return nil, e
+						return nil, nil, e
 					}
 				}
 			} else if _, e = publish(context.WithoutCancel(ctx), root, dir, n); e != nil {
-				return nil, e
+				return nil, nil, e
 			}
 		}
-		return nil, runErr
+		return nil, nil, runErr
 	}
-	var files []string
+	var files, existing []string
 	created := map[string]os.FileInfo{}
 	for _, entry := range entries {
 		n := entry.Name()
@@ -283,6 +288,7 @@ func (r *Runner) classicTransfer(ctx context.Context, c Context, root *os.Root, 
 				// A previous download may have left the same thumbnail.
 				if st, err := root.Lstat(n); err == nil && st.Mode().IsRegular() && filepath.Ext(n) == ".jpg" {
 					e = nil
+					existing = append(existing, n)
 				}
 			}
 		}
@@ -290,17 +296,17 @@ func (r *Runner) classicTransfer(ctx context.Context, c Context, root *os.Root, 
 			for n, st := range created {
 				removeSame(root, n, st)
 			}
-			return nil, e
+			return nil, nil, e
 		}
 		files = append(files, n)
 	}
 	if !thumbnailOnly && len(files) == 0 {
-		return nil, errors.New("no download produced")
+		return nil, nil, errors.New("no download produced")
 	}
 	for n, st := range resumed {
 		removeSame(root, n, st)
 	}
-	return files, nil
+	return files, existing, nil
 }
 
 func copyPrivate(src *os.File, path string) error {

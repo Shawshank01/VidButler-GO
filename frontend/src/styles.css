@@ -259,6 +259,7 @@ body[data-mode='ai'] .download-controls .proxy-group {
 }
 
 @media (max-width: 480px) {
+
     .input-row:first-of-type,
     .input-row:nth-of-type(2),
     .input-row.conditional-row,
@@ -1316,9 +1317,174 @@ body[data-mode='ai'] .ai-panel {
     font-weight: 600;
 }
 
-.modal-buttons .cancel-btn:hover {
+.modal-buttons .cancel-btn:hover:not(:disabled) {
     background-color: #32323a;
     color: #ffffff;
+}
+
+.modal-buttons .cancel-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+dialog.cleanup-dialog {
+    color-scheme: dark;
+    margin: auto;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    max-width: 520px;
+    width: 90%;
+    overflow: visible;
+}
+
+dialog.cleanup-dialog[open] {
+    display: flex;
+}
+
+dialog.cleanup-dialog:modal {
+    overscroll-behavior: contain;
+}
+
+dialog.cleanup-dialog::backdrop {
+    background-color: rgba(0, 0, 0, 0.75);
+    backdrop-filter: blur(4px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+
+dialog.cleanup-dialog>.modal-content {
+    width: 100%;
+    max-width: none;
+}
+
+.cleanup-message {
+    text-align: center;
+    margin: 0 0 16px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.cleanup-file-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 18px;
+    max-height: 36vh;
+    overflow-y: auto;
+    text-align: left;
+}
+
+.cleanup-file-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-block-size: 44px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background-color: var(--bg-input);
+    border: 1px solid var(--border-default);
+    color: var(--text-primary);
+    font-size: 13px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.cleanup-file-item:hover {
+    border-color: var(--accent-teal);
+}
+
+.cleanup-file-item:has(.cleanup-file-checkbox:checked) {
+    border-color: rgba(1, 157, 156, 0.55);
+    background-color: rgba(1, 157, 156, 0.08);
+}
+
+.cleanup-file-checkbox {
+    accent-color: var(--accent-teal);
+    inline-size: 1.15em;
+    aspect-ratio: 1;
+    margin: 0;
+    flex-shrink: 0;
+    cursor: pointer;
+}
+
+.cleanup-file-checkbox:focus-visible {
+    outline: 2px solid var(--accent-teal);
+    outline-offset: 2px;
+}
+
+.cleanup-file-details {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+}
+
+.cleanup-file-name {
+    word-break: break-word;
+    line-height: 1.35;
+}
+
+.cleanup-file-note {
+    font-size: 11.5px;
+    color: var(--text-muted);
+}
+
+@supports not (accent-color: var(--accent-teal)) {
+    .cleanup-file-checkbox {
+        position: absolute;
+        clip-path: inset(50%);
+        overflow: hidden;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        border: 0;
+        white-space: nowrap;
+    }
+
+    .cleanup-file-item {
+        position: relative;
+        padding-left: 38px;
+    }
+
+    .cleanup-file-details::before {
+        content: "";
+        position: absolute;
+        left: 12px;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 16px;
+        height: 16px;
+        border: 2px solid var(--border-default);
+        border-radius: 4px;
+        background-color: var(--bg-surface);
+        box-sizing: border-box;
+    }
+
+    .cleanup-file-checkbox:focus-visible+.cleanup-file-details::before {
+        outline: 2px solid var(--accent-teal);
+        outline-offset: 2px;
+    }
+
+    .cleanup-file-checkbox:checked+.cleanup-file-details::before {
+        background-color: var(--accent-teal);
+        border-color: var(--accent-teal);
+    }
+
+    .cleanup-file-checkbox:checked+.cleanup-file-details::after {
+        content: "✓";
+        position: absolute;
+        left: 15px;
+        top: 50%;
+        transform: translateY(-50%);
+        color: #ffffff;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 1;
+    }
 }
 
 /* App Info / About modal */
@@ -1584,7 +1750,7 @@ body[data-mode='ai'] .ai-panel {
     resize: none;
 }
 
-.proxy-fields > :disabled {
+.proxy-fields> :disabled {
     opacity: 0.45;
     cursor: not-allowed;
 }

@@ -33,12 +33,15 @@
                 </div>
                 <div class="header-controls">
                     <span id="modeNotice" class="mode-notice" role="status"></span>
-                    <div class="mode-switch" role="group" aria-label="Interface mode" data-i18n-aria-label="interfaceMode">
-                        <button type="button" id="modeClassicBtn" class="mode-btn active"
-                            aria-pressed="true" data-i18n="classic">Classic</button>
-                        <button type="button" id="modeAiBtn" class="mode-btn" aria-pressed="false" data-i18n="ai">AI</button>
+                    <div class="mode-switch" role="group" aria-label="Interface mode"
+                        data-i18n-aria-label="interfaceMode">
+                        <button type="button" id="modeClassicBtn" class="mode-btn active" aria-pressed="true"
+                            data-i18n="classic">Classic</button>
+                        <button type="button" id="modeAiBtn" class="mode-btn" aria-pressed="false"
+                            data-i18n="ai">AI</button>
                     </div>
-                    <button type="button" id="aiSettingsBtn" class="ai-settings-btn" style="display: none" data-i18n="aiSettings">AI
+                    <button type="button" id="aiSettingsBtn" class="ai-settings-btn" style="display: none"
+                        data-i18n="aiSettings">AI
                         Settings</button>
                 </div>
             </div>
@@ -47,7 +50,8 @@
                 <div class="input-row">
                     <div class="input-group url-input classic-only">
                         <label for="url" data-i18n="videoUrl">Video URL:</label>
-                        <input type="url" id="url" placeholder="Enter video URL" data-i18n-placeholder="enterVideoUrl" />
+                        <input type="url" id="url" placeholder="Enter video URL"
+                            data-i18n-placeholder="enterVideoUrl" />
                     </div>
 
                     <div class="input-group short-input browser-group">
@@ -74,8 +78,9 @@
                                 <option value="socks5" selected>SOCKS5</option>
                                 <option value="http">HTTP</option>
                             </select>
-                            <textarea id="proxyAddress" aria-label="Proxy address" placeholder="Host:port"
-                                rows="1" spellcheck="false" disabled data-i18n-aria-label="proxyAddress" data-i18n-placeholder="hostPort">127.0.0.1:1080</textarea>
+                            <textarea id="proxyAddress" aria-label="Proxy address" placeholder="Host:port" rows="1"
+                                spellcheck="false" disabled data-i18n-aria-label="proxyAddress"
+                                data-i18n-placeholder="hostPort">127.0.0.1:1080</textarea>
                         </div>
                     </div>
                 </div>
@@ -88,10 +93,12 @@
                                 Download Video (Best Quality)
                             </option>
                             <option value="List Formats" data-i18n="listFormats">List Formats</option>
-                            <option value="Download (Custom Format)" data-i18n="customFormat">Download (Custom Format)</option>
+                            <option value="Download (Custom Format)" data-i18n="customFormat">Download (Custom Format)
+                            </option>
                             <option value="Download Thumbnail" data-i18n="downloadThumbnail">Download Thumbnail</option>
                             <option value="Download Subtitles" data-i18n="downloadSubtitles">Download Subtitles</option>
-                            <option value="Download & Re-encode as high quality MP4 (H.264/AAC)" data-i18n="downloadMp4">
+                            <option value="Download & Re-encode as high quality MP4 (H.264/AAC)"
+                                data-i18n="downloadMp4">
                                 Download & Re-encode as high quality MP4 (H.264/AAC)
                             </option>
                             <option value="Download & Add Hardsub" data-i18n="downloadHardsub">
@@ -117,7 +124,8 @@
                 <div class="input-row conditional-row">
                     <div class="input-group short-input classic-only" id="formatCodeGroup" style="display: none">
                         <label for="formatCode" data-i18n="formatCode">Format Code:</label>
-                        <input type="text" id="formatCode" placeholder="e.g., 140, 356, or 140+356" data-i18n-placeholder="formatExample" />
+                        <input type="text" id="formatCode" placeholder="e.g., 140, 356, or 140+356"
+                            data-i18n-placeholder="formatExample" />
                     </div>
 
                     <div class="input-group short-input classic-only" id="codecGroup" style="display: none">
@@ -147,7 +155,8 @@
         <!-- Classic Mode Download Progress Bar -->
         <div id="classicProgressBarContainer" class="classic-progress-container classic-only" style="display: none;">
             <div class="classic-progress-info">
-                <span id="classicProgressTitle" class="classic-progress-title" data-i18n="downloadProgress">Download Progress:</span>
+                <span id="classicProgressTitle" class="classic-progress-title" data-i18n="downloadProgress">Download
+                    Progress:</span>
                 <span id="classicProgressStatus" class="classic-progress-status"></span>
                 <span id="classicProgressEta" class="classic-progress-eta"></span>
                 <span id="classicProgressPercent" class="classic-progress-percent">0%</span>
@@ -164,7 +173,8 @@
                     <span data-i18n="outputLog">Process Output Log</span>
                 </div>
             </div>
-            <div id="output" class="classic-only" role="log" aria-label="Command output" data-i18n-aria-label="commandOutput"></div>
+            <div id="output" class="classic-only" role="log" aria-label="Command output"
+                data-i18n-aria-label="commandOutput"></div>
         </div>
 
         <!-- AI assistant panel (shown in AI mode) -->
@@ -173,7 +183,8 @@
                 <span id="aiSetupText"></span>
                 <button type="button" id="aiSetupBtn" data-i18n="openAiSettings">Open AI Settings</button>
             </div>
-            <div id="aiMessages" class="ai-messages" role="log" aria-live="polite" aria-label="Conversation" data-i18n-aria-label="conversation"></div>
+            <div id="aiMessages" class="ai-messages" role="log" aria-live="polite" aria-label="Conversation"
+                data-i18n-aria-label="conversation"></div>
             <div id="aiProgress" class="ai-progress" aria-live="off"></div>
             <div class="ai-composer">
                 <div class="ai-composer-side">
@@ -181,10 +192,12 @@
                     <div id="aiModelHint" class="ai-hint" aria-live="polite"></div>
                 </div>
                 <textarea id="aiInput" rows="2"
-                    placeholder="Describe what you want, e.g. &quot;Download this video: https://...&quot; (Enter to send, Shift+Enter for a new line)" data-i18n-placeholder="chatPlaceholder"></textarea>
+                    placeholder="Describe what you want, e.g. &quot;Download this video: https://...&quot; (Enter to send, Shift+Enter for a new line)"
+                    data-i18n-placeholder="chatPlaceholder"></textarea>
                 <div class="ai-composer-buttons">
                     <button type="button" id="aiSendBtn" class="run-button" data-i18n="send">Send</button>
-                    <button type="button" id="aiStopBtn" class="ai-stop-btn" style="display: none" data-i18n="stop">Stop</button>
+                    <button type="button" id="aiStopBtn" class="ai-stop-btn" style="display: none"
+                        data-i18n="stop">Stop</button>
                 </div>
             </div>
         </section>
@@ -213,7 +226,8 @@
                 <div class="ai-field" id="aiThinkingField">
                     <label for="aiThinkingSelect" data-i18n="reasoningEffort">Reasoning effort</label>
                     <select id="aiThinkingSelect"></select>
-                    <div class="ai-hint" id="aiThinkingHint" data-i18n="geminiEffortHint">How long Gemini thinks before answering. Fast is enough for
+                    <div class="ai-hint" id="aiThinkingHint" data-i18n="geminiEffortHint">How long Gemini thinks before
+                        answering. Fast is enough for
                         downloads and conversions.</div>
                 </div>
 
@@ -227,14 +241,16 @@
                     </div>
                     <div class="ai-hint" id="aiKeyStatus"></div>
                     <div class="ai-hint" id="aiKeyHelp" style="display: none">
-                        <a href="#" id="aiKeyHelpLink" data-i18n="geminiKeyHelp">Get a Gemini API key from Google AI Studio</a>
+                        <a href="#" id="aiKeyHelpLink" data-i18n="geminiKeyHelp">Get a Gemini API key from Google AI
+                            Studio</a>
                     </div>
                 </div>
 
                 <div class="ai-field">
                     <label for="aiConfirmSelect" data-i18n="askBefore">Ask me before running</label>
                     <select id="aiConfirmSelect">
-                        <option value="risky" data-i18n="riskyActions">Risky actions only: re-encode, hardsub, delete, playlists (recommended)
+                        <option value="risky" data-i18n="riskyActions">Risky actions only: re-encode, hardsub, delete,
+                            playlists (recommended)
                         </option>
                         <option value="always" data-i18n="everyAction">Every action</option>
                         <option value="never" data-i18n="neverAsk">Never (the assistant runs everything)</option>
@@ -278,21 +294,25 @@
         </div>
 
         <!-- Cleanup Modal -->
-        <div id="cleanupModal" class="modal" style="display: none;">
+        <dialog id="cleanupModal" class="cleanup-dialog" aria-labelledby="cleanupModalTitle">
             <div class="modal-content">
-                <h2 data-i18n="temporaryFiles">Cleanup Temporary Files</h2>
-                <p id="cleanupMessage" style="text-align: center; margin-bottom: 20px;" data-i18n="cleanupEncode">Re-encoding completed
-                    successfully. Do you want to delete the temporary downloaded files (original video and thumbnail)?
+                <h2 id="cleanupModalTitle" data-i18n="temporaryFiles">Cleanup Temporary Files</h2>
+                <p id="cleanupMessage" class="cleanup-message" data-i18n="cleanupEncode">Re-encoding completed
+                    successfully. Select files to delete:
                 </p>
+                <div id="cleanupFileList" class="cleanup-file-list" role="group" aria-labelledby="cleanupMessage"></div>
                 <div class="modal-buttons">
-                    <button class="cancel-btn" id="deleteFilesBtn" data-i18n="deleteFiles">Delete Files</button>
-                    <button class="run-button" id="keepFilesBtn" data-i18n="keepFiles">Keep Files</button>
+                    <button type="button" class="cancel-btn" id="deleteFilesBtn" data-i18n="deleteSelected">Delete
+                        Selected</button>
+                    <button type="button" class="run-button" id="keepFilesBtn" data-i18n="keepFiles" autofocus>Keep
+                        Files</button>
                 </div>
             </div>
-        </div>
+        </dialog>
 
         <!-- Confirmation Modal -->
-        <div id="confirmModal" class="modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+        <div id="confirmModal" class="modal" style="display: none;" role="dialog" aria-modal="true"
+            aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
             <div class="modal-content">
                 <h2 id="confirmTitle" data-i18n="confirmAction">Confirm Action</h2>
                 <div id="confirmMessage"
@@ -331,8 +351,8 @@
                             <span id="appInfoVersion" class="app-info-badge"></span>
                         </div>
                     </div>
-                    <button type="button" class="modal-close-btn" id="appInfoCloseBtn"
-                        aria-label="Close" data-i18n-aria-label="close">&times;</button>
+                    <button type="button" class="modal-close-btn" id="appInfoCloseBtn" aria-label="Close"
+                        data-i18n-aria-label="close">&times;</button>
                 </div>
 
                 <div class="app-info-body">
@@ -378,11 +398,13 @@
                 </div>
 
                 <div class="modal-buttons app-info-actions">
-                    <button type="button" id="checkDependenciesBtn" class="dep-check-btn" style="display: none;" data-i18n="checkDependencies">Check
+                    <button type="button" id="checkDependenciesBtn" class="dep-check-btn" style="display: none;"
+                        data-i18n="checkDependencies">Check
                         Dependencies</button>
                     <button type="button" id="checkUpdateBtn" class="update-button" data-i18n="checkUpdates">Check for
                         Updates</button>
-                    <button type="button" id="deleteLocalDataBtn" class="dep-check-btn" data-i18n="deleteLocalData">Delete Local Data</button>
+                    <button type="button" id="deleteLocalDataBtn" class="dep-check-btn"
+                        data-i18n="deleteLocalData">Delete Local Data</button>
                     <button type="button" class="cancel-btn" id="appInfoDoneBtn" data-i18n="close">Close</button>
                 </div>
             </div>
@@ -413,13 +435,14 @@
                             <span id="updateModalVersion" class="app-info-badge"></span>
                         </div>
                     </div>
-                    <button type="button" class="modal-close-btn" id="updateModalCloseBtn"
-                        aria-label="Close" data-i18n-aria-label="close">&times;</button>
+                    <button type="button" class="modal-close-btn" id="updateModalCloseBtn" aria-label="Close"
+                        data-i18n-aria-label="close">&times;</button>
                 </div>
 
                 <div class="app-info-body">
                     <div class="app-info-section">
-                        <div class="app-info-section-title" id="updateModalSectionTitle" data-i18n="updateStatus">Update Status</div>
+                        <div class="app-info-section-title" id="updateModalSectionTitle" data-i18n="updateStatus">Update
+                            Status</div>
                         <div class="app-info-row">
                             <span class="app-info-label" data-i18n="status">Status</span>
                             <span class="app-info-value" id="updateModalStatus">-</span>
@@ -435,18 +458,21 @@
                     </div>
 
                     <div class="app-info-section" id="updateModalNotesSection" style="display: none;">
-                        <div class="app-info-section-title" id="updateModalNotesTitle" data-i18n="releaseNotes">Release Notes</div>
+                        <div class="app-info-section-title" id="updateModalNotesTitle" data-i18n="releaseNotes">Release
+                            Notes</div>
                         <div id="updateModalNotes" class="app-info-dep-result"></div>
                     </div>
 
                     <div id="updateModalMessage" class="update-modal-message" style="display: none;"></div>
-                    <progress id="updateModalProgress" max="100" aria-labelledby="updateModalSectionTitle" hidden></progress>
+                    <progress id="updateModalProgress" max="100" aria-labelledby="updateModalSectionTitle"
+                        hidden></progress>
                 </div>
 
                 <div class="modal-buttons app-info-actions">
-                    <button type="button" class="cancel-btn" id="updateModalCancelBtn"
-                        style="display: none;" data-i18n="close">Close</button>
-                    <button type="button" class="cancel-btn" id="updateModalSecondaryBtn" style="display: none;" data-i18n="openGitHubRelease">Open
+                    <button type="button" class="cancel-btn" id="updateModalCancelBtn" style="display: none;"
+                        data-i18n="close">Close</button>
+                    <button type="button" class="cancel-btn" id="updateModalSecondaryBtn" style="display: none;"
+                        data-i18n="openGitHubRelease">Open
                         GitHub Release</button>
                     <button type="button" class="update-button" id="updateModalActionBtn" data-i18n="ok">OK</button>
                 </div>
