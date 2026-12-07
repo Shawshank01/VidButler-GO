@@ -40,7 +40,7 @@ func clipBitrate(height int) string {
 	}
 	return "12000k"
 }
-func (r *Runner) clip(ctx context.Context, c Context, o DownloadOptions, base []string) ([]string, error) {
+func (r *Runner) clip(ctx context.Context, c Context, o DownloadOptions, base []string, reused *[]string) ([]string, error) {
 	video := o.MediaType == "video"
 	mac := runtime.GOOS == "darwin" && ((video && (o.Container == "" || o.Container == "mp4")) || (!video && o.Format == "m4a"))
 	vt := mac && video
@@ -71,7 +71,7 @@ func (r *Runner) clip(ctx context.Context, c Context, o DownloadOptions, base []
 			output = append(output, "-b:a", "128k", "-f", "mp4")
 		}
 		args := append([]string{"--downloader-args", "ffmpeg_o:" + strings.Join(output, " ")}, base...)
-		files, e := r.stage(ctx, c, func(dir string) error { _, e := r.run(ctx, "yt-dlp", dir, args); return e })
+		files, e := r.stageDownload(ctx, c, func(dir string) error { _, e := r.run(ctx, "yt-dlp", dir, args); return e }, nil, nil, reused)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

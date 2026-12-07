@@ -211,7 +211,7 @@ func (r *Runner) runTool(ctx context.Context, tool, dir string, args []string, i
 			return output, errAudioEncoder
 		}
 		if detail := safeDiagnostic(diagnostics); detail != "" {
-			return output, fmt.Errorf("%s: %s: %w", tool, detail, e)
+			return output, &diagnosticError{tool, detail, e}
 		}
 		return output, fmt.Errorf("%s failed: %w", tool, e)
 	}

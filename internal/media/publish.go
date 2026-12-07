@@ -2,11 +2,14 @@ package media
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 )
+
+var errOutputConflict = errors.New("destination already exists or is inaccessible")
 
 // Remove only the published file we created, even if a different process replaced the name.
 func removeSame(root *os.Root, name string, created os.FileInfo) {
@@ -77,12 +80,16 @@ func publish(ctx context.Context, root *os.Root, stage, name string) (os.FileInf
 // Publish new files first and replace completed outputs last. Keep the prior
 // version of each replacement until the rest of the batch has committed.
 func publishOutputs(ctx context.Context, root *os.Root, dir string, files []os.DirEntry, pinned *os.FileInfo, refresh func(string) bool) (saved []string, err error) {
+	return publishBatch(ctx, root, dir, files, pinned, refresh, nil)
+}
+
+func publishBatch(ctx context.Context, root *os.Root, dir string, files []os.DirEntry, pinned *os.FileInfo, refresh func(string) bool, reused *[]string) (saved []string, err error) {
 	type replacement struct {
 		name     string
 		original os.FileInfo
 	}
 	var replacements []replacement
-	var newFiles []string
+	var newFiles, existing []string
 	for _, f := range files {
 		name := f.Name()
 		if !validName(name) || !f.Type().IsRegular() {
@@ -99,8 +106,17 @@ func publishOutputs(ctx context.Context, root *os.Root, dir string, files []os.D
 			newFiles = append(newFiles, name)
 		case e == nil && st.Mode().IsRegular() && refresh != nil && refresh(name):
 			replacements = append(replacements, replacement{name, st})
+		case e == nil && st.Mode().IsRegular() && reused != nil:
+			same, err := matchesOutput(ctx, root, filepath.Join(filepath.Base(dir), name), name, st)
+			if err != nil {
+				return nil, err
+			}
+			if !same {
+				return nil, errOutputConflict
+			}
+			existing = append(existing, name)
 		default:
-			return nil, errors.New("destination already exists or is inaccessible")
+			return nil, errOutputConflict
 		}
 		saved = append(saved, name)
 	}
@@ -173,5 +189,47 @@ func publishOutputs(ctx context.Context, root *os.Root, dir string, files []os.D
 			replaced = append(replaced, undo{r.name, backup, installed})
 		}
 	}
+	if reused != nil {
+		*reused = existing
+	}
 	return saved, nil
+}
+
+func matchesOutput(ctx context.Context, root *os.Root, staged, name string, observed os.FileInfo) (bool, error) {
+	before, err := root.Lstat(staged)
+	if err != nil || before.Size() != observed.Size() {
+		return false, err
+	}
+	digest := func(path string) (string, error) {
+		file, err := root.Open(path)
+		if err != nil {
+			return "", err
+		}
+		defer file.Close()
+		hash := sha256.New()
+		buf := make([]byte, 128<<10)
+		for {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			n, err := file.Read(buf)
+			hash.Write(buf[:n])
+			if err == io.EOF {
+				return string(hash.Sum(nil)), nil
+			}
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+	want, err := digest(staged)
+	if err != nil {
+		return false, err
+	}
+	got, err := digest(name)
+	if err != nil || got != want {
+		return false, err
+	}
+	after, err := root.Lstat(name)
+	return err == nil && os.SameFile(observed, after) && observed.Size() == after.Size() && observed.ModTime().Equal(after.ModTime()), err
 }

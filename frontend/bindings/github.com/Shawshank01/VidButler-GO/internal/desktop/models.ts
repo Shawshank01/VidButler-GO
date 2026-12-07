@@ -6,6 +6,8 @@ export interface AIUpdate {
     "provider": string;
     "confirmMode": string;
     "providerConfig": ProviderUpdate | null;
+    "historyMode": string;
+    "historyTarget": string;
 }
 
 export interface ClassicRequest {

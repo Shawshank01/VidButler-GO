@@ -5,11 +5,12 @@ package backend
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"sync"
+
 	"github.com/Shawshank01/VidButler-GO/internal/ai"
 	"github.com/Shawshank01/VidButler-GO/internal/media"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
-	"path/filepath"
-	"sync"
 )
 
 type Backend struct {
@@ -19,7 +20,21 @@ type Backend struct {
 	mu          sync.Mutex
 	agent       ai.Agent
 	provider    string
+	server      string
 	config      settings.Config
+}
+
+type HistoryChoiceRequired struct {
+	Target string
+	Server string
+}
+
+func (*HistoryChoiceRequired) Error() string {
+	return "Open AI Settings and choose whether to continue this chat on the new provider or start fresh."
+}
+
+func historyChoice(provider, server string) *HistoryChoiceRequired {
+	return &HistoryChoiceRequired{Target: provider + "\n" + server, Server: server}
 }
 
 func New(profile, bundledTools string) *Backend {
@@ -37,10 +52,9 @@ func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, del
 		return "", e
 	}
 	cfg := p.Configs[p.Provider]
-	if b.provider != p.Provider || b.config != cfg {
-		b.agent.Reset()
-		b.provider = p.Provider
-		b.config = cfg
+	server := ai.ServerAddress(p.Provider, cfg)
+	if b.agent.HasHistory() && (b.provider != p.Provider || b.server != server) {
+		return "", historyChoice(p.Provider, server)
 	}
 	var secret string
 	if p.Provider != "ollama" {
@@ -60,6 +74,50 @@ func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, del
 		}
 		c.Proxy = p.ProxyType + "://" + p.ProxyAddress
 	}
+	if b.config != cfg || b.provider != p.Provider || b.server != server {
+		b.agent.RestartSession()
+		b.provider, b.server, b.config = p.Provider, server, cfg
+	}
 	return b.agent.Turn(ctx, client, client.TurnTools(b.Media, c), text, p.Confirm, confirm, delta)
 }
+
+// UpdateAI applies history choices only to the exact destination shown to the user.
+func (b *Backend) UpdateAI(change func(*settings.Preferences) error, mode, target string) error {
+	if mode != "" && mode != "continue" && mode != "fresh" {
+		return errors.New("invalid chat history choice")
+	}
+	if !b.mu.TryLock() {
+		return errors.New("stop the current request before saving provider settings")
+	}
+	defer b.mu.Unlock()
+	hasHistory := b.agent.HasHistory()
+	var provider, server string
+	var cfg settings.Config
+	err := b.Preferences.Update(func(p *settings.Preferences) error {
+		if err := change(p); err != nil {
+			return err
+		}
+		if err := p.Validate(); err != nil {
+			return err
+		}
+		provider, cfg = p.Provider, p.Configs[p.Provider]
+		server = ai.ServerAddress(provider, cfg)
+		choice := historyChoice(provider, server)
+		if mode != "" && target != choice.Target || hasHistory && mode == "" && (provider != b.provider || server != b.server) {
+			return choice
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if mode == "fresh" {
+		b.agent.Reset()
+	} else if b.config != cfg || b.provider != provider || b.server != server {
+		b.agent.RestartSession()
+	}
+	b.provider, b.server, b.config = provider, server, cfg
+	return nil
+}
+
 func (b *Backend) Reset() { b.mu.Lock(); defer b.mu.Unlock(); b.agent.Reset() }

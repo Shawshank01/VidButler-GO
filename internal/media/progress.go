@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -98,6 +99,27 @@ func (w *progressWriter) Write(data []byte) (int, error) {
 
 var missingCookieDB = regexp.MustCompile(`(?i)could not find (chrome|chromium|brave|firefox|safari) cookies database`)
 var httpStatus = regexp.MustCompile(`(?i)HTTP (?:Error |status(?: code)? )?([1-5][0-9]{2})\b`)
+
+type diagnosticError struct {
+	tool, detail string
+	cause        error
+}
+
+func (e *diagnosticError) Error() string { return fmt.Sprintf("%s: %s: %v", e.tool, e.detail, e.cause) }
+func (e *diagnosticError) Unwrap() error { return e.cause }
+
+// Diagnostic returns only errors whose text is safe to show in chat.
+func Diagnostic(err error) string {
+	var diag *diagnosticError
+	switch {
+	case errors.As(err, &diag):
+		return diag.detail
+	case errors.Is(err, errNoOutput), errors.Is(err, errOutputConflict), errors.Is(err, ErrSubtitleNotSaved), errors.Is(err, ErrSubtitleUnavailable), errors.Is(err, ErrFormatResolutionConflict):
+		return err.Error()
+	default:
+		return ""
+	}
+}
 
 func safeDiagnostic(b []byte) string {
 	if m := missingCookieDB.Find(b); m != nil {

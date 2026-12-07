@@ -293,6 +293,18 @@
             </div>
         </div>
 
+        <dialog id="aiHistorySwitch" class="cleanup-dialog" aria-labelledby="aiHistorySwitchTitle" aria-describedby="aiHistorySwitchMessage">
+            <form method="dialog" class="modal-content">
+                <h2 id="aiHistorySwitchTitle" data-i18n="switchAiDestination">Switch AI provider or server</h2>
+                <p id="aiHistorySwitchMessage" class="cleanup-message"></p>
+                <div class="modal-buttons">
+                    <button class="cancel-btn" value="cancel" data-i18n="cancel" autofocus>Cancel</button>
+                    <button class="cancel-btn" value="fresh" data-i18n="startFreshChat">Start fresh</button>
+                    <button class="run-button" value="continue" data-i18n="continueCurrentChat">Continue this chat</button>
+                </div>
+            </form>
+        </dialog>
+
         <!-- Cleanup Modal -->
         <dialog id="cleanupModal" class="cleanup-dialog" aria-labelledby="cleanupModalTitle">
             <div class="modal-content">

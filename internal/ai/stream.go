@@ -9,6 +9,7 @@ import (
 )
 
 var invalid = errors.New("invalid or incomplete provider response")
+var emptyReply = errors.New("the model returned an empty response")
 
 type fragment struct{ id, name, args string }
 type streamState struct {
@@ -217,8 +218,11 @@ func (s *streamState) event(data []byte) error {
 	return nil
 }
 func (s *streamState) finish() (Message, error) {
-	if !s.done || len(s.pending) > 0 || (s.text.Len() == 0 && len(s.calls) == 0) {
+	if !s.done || len(s.pending) > 0 {
 		return Message{}, invalid
+	}
+	if len(s.calls) == 0 && strings.TrimSpace(s.text.String()) == "" {
+		return Message{}, emptyReply
 	}
 	m := Message{Role: "assistant", Text: s.text.String(), Interaction: s.interaction}
 	if len(s.parts) > 0 {

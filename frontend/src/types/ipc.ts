@@ -75,7 +75,7 @@ type UpdateDownloadResult =
 
 type UserSettings = Record<string, unknown>;
 type DeleteLocalDataResult = { ok: true } | { ok: false; cancelled?: boolean; error?: string };
-type AiSettingsResponse = { ok: true; settings: AiSettingsSnapshot } | { ok: false; error: string };
+type AiSettingsResponse = { ok: true; settings: AiSettingsSnapshot } | { ok: false; error: string; historyTarget?: string; historyServer?: string };
 type AiKeyResponse = { ok: true; settings: AiSettingsSnapshot; persisted: boolean } | { ok: false; error: string };
 
 interface AppInfo {

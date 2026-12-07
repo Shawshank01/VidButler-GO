@@ -15,7 +15,11 @@ async function classic<T>(request: Partial<ClassicRequest> & Pick<ClassicRequest
     return result(Native.Classic({ url:'', file:'', format:'', subtitleType:'', lang:'', codec:'', position:'', ...request }));
 }
 async function settingsResult(call: Promise<unknown>) {
-    try { return { ok:true as const, settings:await result<AiSettingsSnapshot>(call) }; }
+    try {
+        const settings = await result<AiSettingsSnapshot & { historyTarget?: string; historyServer?: string }>(call);
+        if (settings.historyTarget) return { ok:false as const, error:'', historyTarget:settings.historyTarget, historyServer:settings.historyServer };
+        return { ok:true as const, settings };
+    }
     catch (error) { return { ok:false as const, error:String(error) }; }
 }
 const bridge: DesktopAPI = {
@@ -44,7 +48,7 @@ const bridge: DesktopAPI = {
     onProgress: cb => Events.On('download-progress', event => cb(String(event.data))),
     ai: {
         getSettings: () => settingsResult(Native.AISettings()),
-        setSettings: update => settingsResult(Native.SaveAI({ mode:'',provider:'',confirmMode:'',providerConfig:null,...update })),
+        setSettings: update => settingsResult(Native.SaveAI({ mode:'',provider:'',confirmMode:'',providerConfig:null,historyMode:'',historyTarget:'',...update })),
         setApiKey: async (id,key) => {
             try { const persisted = await Native.SaveKey(id,key); return {...await settingsResult(Native.AISettings()), persisted}; }
             catch (error) { return {ok:false,error:String(error)}; }

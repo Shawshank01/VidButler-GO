@@ -81,6 +81,7 @@ export interface ConfirmationRequest {
     risk: 'low' | 'high';
     /** Why extra care is needed, when that is not obvious from the risk level. */
     reason?: string;
+    foreign?: boolean;
     args: Record<string, unknown>;
 }
 
@@ -149,6 +150,8 @@ export interface AiSettingsUpdate {
     provider?: string;
     confirmMode?: string;
     providerConfig?: AiProviderOptions & { type: string };
+    historyMode?: 'continue' | 'fresh';
+    historyTarget?: string;
 }
 
 export interface AiTestConnectionOptions extends AiProviderOptions {

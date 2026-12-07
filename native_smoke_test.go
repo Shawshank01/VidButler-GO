@@ -52,7 +52,7 @@ func nativeSmoke() error {
 		switch r.URL.Path {
 		case "/fixture.wav":
 			http.ServeFile(w, r, fixture)
-		case "/api/chat":
+		case "/api/chat", "/new/api/chat":
 			var q struct {
 				Messages []struct{ Role, Content string }
 			}
@@ -61,6 +61,16 @@ func nativeSmoke() error {
 				return
 			}
 			last := q.Messages[len(q.Messages)-1]
+			if last.Role == "user" && last.Content == "Continue after switching" {
+				for _, msg := range q.Messages {
+					if msg.Role == "assistant" && strings.Contains(msg.Content, "Previous tool result") && strings.Contains(msg.Content, "fixture") && r.URL.Path == "/new/api/chat" {
+						fmt.Fprintln(w, `{"message":{"content":"Continued with saved results"},"done":true}`)
+						return
+					}
+				}
+				http.Error(w, "history was not carried over", 400)
+				return
+			}
 			if last.Role == "user" && last.Content == "Wait for cancellation" {
 				<-r.Context().Done()
 				return
@@ -148,6 +158,24 @@ func nativeSmoke() error {
  $('aiInput').value='Ask again';$('aiSendBtn').click();await wait(()=>$('aiConfirmModal').style.display==='flex','deny dialog');$('aiConfirmDenyBtn').click();await wait(()=>$('aiMessages').innerText.includes('Action denied'),'denial');
  await wait(()=>!$('aiSendBtn').disabled,'denial completed');$('aiInput').value='Wait for cancellation';$('aiSendBtn').click();
  await wait(()=>$('aiStopBtn').style.display!=='none','stop available');$('aiStopBtn').click();await wait(()=>!$('aiSendBtn').disabled,'turn cancelled');
+ const openAiSettings=async()=>{ $('aiSettingsBtn').click();await wait(()=>$('aiSettingsModal').style.display==='flex','open provider settings'); };
+ const chooseHistory=(value)=>$('aiHistorySwitch').querySelector('[value="'+value+'"]').click();
+ const server=` + fmt.Sprintf("%q", srv.URL) + `;
+ await openAiSettings();$('aiModelInput').value='replacement-model';$('aiSettingsSaveBtn').click();
+ await wait(()=>$('aiSettingsModal').style.display==='none','save same-server model');
+ if($('aiHistorySwitch').open || !$('aiMessages').innerText.includes('Local media verified'))throw Error('same-server model switch lost chat');
+ await openAiSettings();$('aiBaseUrlInput').value=server+'/new';$('aiSettingsSaveBtn').click();
+ await wait(()=>$('aiHistorySwitch').open,'server switch choice');chooseHistory('cancel');
+ await wait(()=>!$('aiSettingsSaveBtn').disabled,'cancelled switch');
+ if((await window.vidButler.ai.getSettings()).settings.providers.ollama.baseUrl!==server)throw Error('cancelled server was saved');
+ $('aiSettingsSaveBtn').click();await wait(()=>$('aiHistorySwitch').open,'continue on new server');chooseHistory('continue');
+ await wait(()=>$('aiSettingsModal').style.display==='none','saved server change');
+ $('aiInput').value='Continue after switching';$('aiSendBtn').click();
+ await wait(()=>$('aiMessages').innerText.includes('Continued with saved results')&&!$('aiSendBtn').disabled,'retained tool results');
+ await openAiSettings();$('aiBaseUrlInput').value=server;$('aiSettingsSaveBtn').click();
+ await wait(()=>$('aiHistorySwitch').open,'fresh-chat choice');chooseHistory('fresh');
+ await wait(()=>$('aiSettingsModal').style.display==='none','saved fresh start');
+ if($('aiMessages').innerText.includes('Continued with saved results'))throw Error('fresh start left the old conversation visible');
  const key='native-smoke-credential';const saved=await window.vidButler.ai.setApiKey('cohere',key);
  if(!saved.ok||!saved.settings.providers.cohere.hasApiKey||JSON.stringify(saved).includes(key))throw Error('key status');
  const removed=await window.vidButler.ai.removeApiKey('cohere');if(!removed.ok||removed.settings.providers.cohere.hasApiKey)throw Error('key removal');

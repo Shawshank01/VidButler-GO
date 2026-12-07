@@ -3,8 +3,10 @@ package ai
 import (
 	"context"
 	"errors"
-	"github.com/Shawshank01/VidButler-GO/internal/media"
+	"slices"
 	"strings"
+
+	"github.com/Shawshank01/VidButler-GO/internal/media"
 )
 
 type urlInput struct {
@@ -34,7 +36,7 @@ func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptB
 		run        func(context.Context, media.Context, string) (any, error)
 	}{
 		{"get_online_video_info", "Read the title, duration, uploader and live status.", func(ctx context.Context, c media.Context, u string) (any, error) { return r.Info(ctx, c, u) }},
-		{"list_formats", "List available audio and video formats.", func(ctx context.Context, c media.Context, u string) (any, error) { return r.Formats(ctx, c, u) }},
+		{"list_formats", "List available audio and video formats and their exact stream IDs.", func(ctx context.Context, c media.Context, u string) (any, error) { return r.ListFormats(ctx, c, u) }},
 		{"list_subtitles", "List manual and original-language automatic subtitle tracks.", func(ctx context.Context, c media.Context, u string) (any, error) { return r.Tracks(ctx, c, u) }},
 	} {
 		tools = append(tools, define(s.name, s.desc, props("url"), []string{"url"}, func(v urlInput) (Action, error) {
@@ -49,7 +51,10 @@ func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptB
 		{"download_subtitles", "Save a caption track as WebVTT.", "url lang", "url lang"},
 	} {
 		tools = append(tools, define(s.name, s.desc, props(s.fields), strings.Fields(s.required), func(v media.DownloadOptions) (Action, error) {
-			return Action{URL: v.URL, Risky: v.Playlist, Run: func(ctx context.Context) (any, error) { return r.Fetch(ctx, c, s.name, v) }}, nil
+			if s.name == "download_video" && v.FormatCode != "" && (v.Height > 0 || v.MaxHeight > 0) {
+				return Action{}, media.ErrFormatResolutionConflict
+			}
+			return Action{URL: v.URL, Risky: v.Playlist, Run: func(ctx context.Context) (any, error) { return r.Download(ctx, c, s.name, v) }}, nil
 		}))
 	}
 	for _, s := range []struct {
@@ -74,7 +79,18 @@ func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptB
 		}))
 	}
 	tools = append(tools, define("download_with_hardsub", "Download and burn subtitles into a video. Source and captions are kept.", props("url lang codec position"), []string{"url", "lang"}, func(v struct{ URL, Lang, Codec, Position string }) (Action, error) {
-		return Action{URL: v.URL, Risky: true, Run: func(ctx context.Context) (any, error) { return r.Hardsub(ctx, c, v.URL, v.Lang, v.Codec, v.Position) }}, nil
+		return Action{URL: v.URL, Risky: true, Run: func(ctx context.Context) (any, error) {
+			result, err := r.HardsubResult(ctx, c, v.URL, v.Lang, v.Codec, v.Position)
+			var videos, temporary []string
+			for _, name := range result.Files {
+				if strings.HasSuffix(name, "_H264.mp4") || strings.HasSuffix(name, "_HEVC.mp4") {
+					videos = append(videos, name)
+				} else if !slices.Contains(result.Existing, name) {
+					temporary = append(temporary, name)
+				}
+			}
+			return fields{"files": videos, "temporary_files": temporary, "existing_files": result.Existing}, err
+		}}, nil
 	}),
 		define("list_downloads", "List files in the download folder.", fields{}, nil, func(struct{}) (Action, error) {
 			return Action{Run: func(context.Context) (any, error) { return media.List(c.Folder) }}, nil

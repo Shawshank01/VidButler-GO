@@ -13,9 +13,46 @@ type Format struct {
 	Code      string `json:"format_id"`
 	Extension string `json:"ext"`
 	Height    *int   `json:"height"`
+	Width     *int   `json:"width"`
 	Audio     string `json:"acodec"`
 	Video     string `json:"vcodec"`
 }
+
+type FormatListing struct {
+	Formats []Format `json:"formats"`
+	Table   string   `json:"-"`
+}
+
+func (r *Runner) ListFormats(ctx context.Context, c Context, link string) (FormatListing, error) {
+	if !validURL(link) {
+		return FormatListing{}, errors.New("invalid media URL")
+	}
+	a, err := c.options()
+	if err != nil {
+		return FormatListing{}, err
+	}
+	data, err := r.run(ctx, "yt-dlp", "", append(a, "--playlist-items", "1", "--skip-download", "-F", "-J", "--color", "never", "--", link))
+	if err != nil {
+		return FormatListing{}, err
+	}
+	var listing FormatListing
+	var table []string
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.HasPrefix(line, "{") {
+			if json.Unmarshal([]byte(line), &listing) == nil {
+				listing.Table = strings.TrimSpace(strings.Join(table, "\n"))
+				return listing, nil
+			}
+		}
+		fields := strings.Fields(line)
+		if len(table) > 0 || len(fields) > 2 && fields[0] == "ID" && fields[1] == "EXT" {
+			table = append(table, line)
+		}
+	}
+	return FormatListing{}, errors.New("yt-dlp did not return format metadata")
+}
+
 type metadata struct {
 	Info
 	Formats   []Format                   `json:"formats"`

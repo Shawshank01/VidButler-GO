@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +21,7 @@ type Message struct {
 	Calls                []Call
 	Native               json.RawMessage
 	Interaction          string
+	Carried              bool
 }
 type Declaration struct {
 	Name        string         `json:"name"`
@@ -52,28 +52,27 @@ type Agent struct {
 	history []Message
 }
 
-var urls = regexp.MustCompile("(?i)https?://[^\\s<>\"'`]+")
-
-func foreign(history []Message, url string) bool {
-	if url == "" {
-		return false
-	}
-	for _, m := range history {
-		if m.Role != "user" {
-			continue
-		}
-		for _, u := range urls.FindAllString(m.Text, -1) {
-			if u == url || strings.TrimRight(u, ".,;:!?)]}") == url {
-				return false
-			}
-		}
-	}
-	return true
-}
 func (a *Agent) Reset() { a.mu.Lock(); defer a.mu.Unlock(); a.history = nil }
 
-// A turn owns its provider requests and media calls through ctx. Only complete turns enter history.
-func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode string, confirm Confirm, delta func(string)) (string, error) {
+func (a *Agent) HasHistory() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.history) > 0
+}
+
+// RestartSession keeps local history for follow-ups. Provider requests replay it as text.
+func (a *Agent) RestartSession() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := range a.history {
+		a.history[i].Carried = true
+		a.history[i].Interaction = ""
+		a.history[i].Native = nil
+	}
+}
+
+// A turn owns its provider requests and media calls through ctx.
+func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode string, confirm Confirm, delta func(string)) (text string, err error) {
 	if !a.mu.TryLock() {
 		return "", errors.New("chat is busy")
 	}
@@ -85,17 +84,46 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 		return "", errors.New("invalid confirmation mode")
 	}
 	history := append(append([]Message(nil), a.history...), Message{Role: "user", Text: prompt})
+	defer func() {
+		if err != nil {
+			status := "The request failed before it finished."
+			if ctx.Err() != nil {
+				status = "The request was stopped."
+			}
+			history = finishInterruptedTurn(history, status)
+		}
+		for len(history) > 40 {
+			start := 1
+			for start < len(history) && history[start].Role != "user" {
+				start++
+			}
+			if start == len(history) {
+				break
+			}
+			history = history[start:]
+		}
+		a.history = history
+	}()
 	registry := map[string]Tool{}
 	var declarations []Declaration
 	for _, t := range tools {
 		registry[t.Name] = t
 		declarations = append(declarations, t.Declaration)
 	}
+	var retriedEmpty bool
 	for step := 0; step < 8; step++ {
 		if e := ctx.Err(); e != nil {
 			return "", e
 		}
 		reply, e := p.Chat(ctx, history, declarations, delta)
+		if errors.Is(e, emptyReply) || e == nil && len(reply.Calls) == 0 && strings.TrimSpace(reply.Text) == "" {
+			if !retriedEmpty && step < 7 {
+				retriedEmpty = true
+				continue
+			}
+			reply = Message{Text: "The model returned no response. Try again or select another model."}
+			e = nil
+		}
 		if e != nil {
 			return "", e
 		}
@@ -108,30 +136,31 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 			if e := ctx.Err(); e != nil {
 				return "", e
 			}
-			for len(history) > 40 {
-				history = history[1:]
-				for len(history) > 0 && history[0].Role != "user" {
-					history = history[1:]
-				}
-			}
-			a.history = history
 			return reply.Text, nil
 		}
 		for _, call := range reply.Calls {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
 			result := any(map[string]string{"error": "unknown tool"})
 			if t, ok := registry[call.Name]; ok {
-				action, e := t.Prepare(call.Args)
+				args, inferredDelete := normalizeArgs(t, call.Args, history)
+				action, e := t.Prepare(args)
 				if e != nil {
-					result = map[string]string{"error": "invalid arguments"}
+					message := media.Diagnostic(e)
+					if message == "" {
+						message = "invalid arguments"
+					}
+					result = map[string]string{"error": message}
 				} else {
 					foreignURL := foreign(history, action.URL)
 					allowed := true
-					if mode == "always" || (mode == "risky" && (action.Risky || foreignURL)) {
+					if inferredDelete || mode == "always" || (mode == "risky" && (action.Risky || foreignURL)) {
 						allowed = false
 						if confirm != nil {
 							wait, cancel := context.WithTimeout(ctx, 5*time.Minute)
 							select {
-							case allowed = <-confirm(wait, Approval{call.Name, action.URL, call.Args, foreignURL, action.Risky}):
+							case allowed = <-confirm(wait, Approval{call.Name, action.URL, args, foreignURL, action.Risky}):
 							case <-wait.Done():
 							}
 							cancel()
@@ -141,7 +170,7 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 						return "", e
 					}
 					if allowed {
-						event(ctx, map[string]any{"type": "tool_start", "id": call.ID, "name": call.Name, "description": call.Name})
+						event(ctx, map[string]any{"type": "tool_start", "id": call.ID, "name": call.Name, "args": args, "description": call.Name})
 						result, e = action.Run(ctx)
 						payload := map[string]any{}
 						switch v := result.(type) {
@@ -151,17 +180,28 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 							}
 						case []string:
 							payload["files"] = v
+						case media.FormatListing:
+							payload["output"] = v.Table
+						case media.DownloadResult:
+							payload["files"] = v.Files
+							payload["existing_files"] = v.Existing
+						case map[string]any:
+							if call.Name == "download_with_hardsub" {
+								payload = v
+							}
 						}
 						if e != nil {
 							switch {
 							case errors.Is(e, media.ErrSubtitleUnavailable):
 								payload = map[string]any{"error": media.ErrSubtitleUnavailable.Error(), "errorKind": "subtitle_unavailable"}
 								result = payload
-							case errors.Is(e, media.ErrSubtitleNotSaved):
-								payload = map[string]any{"error": media.ErrSubtitleNotSaved.Error()}
-								result = payload
 							default:
-								result = map[string]string{"error": "media operation failed"}
+								if detail := media.Diagnostic(e); detail != "" {
+									payload = map[string]any{"error": detail}
+									result = payload
+								} else {
+									result = map[string]string{"error": "media operation failed"}
+								}
 							}
 						}
 						event(ctx, map[string]any{"type": "tool_result", "id": call.ID, "name": call.Name, "ok": e == nil, "cancelled": ctx.Err() != nil, "result": payload})
@@ -186,4 +226,26 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 		}
 	}
 	return "", errors.New("tool step limit reached")
+}
+
+func finishInterruptedTurn(history []Message, status string) []Message {
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Role == "user" {
+			break
+		}
+		if history[i].Role != "assistant" {
+			continue
+		}
+		for _, call := range history[i].Calls {
+			answered := false
+			for _, result := range history[i+1:] {
+				answered = answered || result.Role == "tool" && result.ID == call.ID
+			}
+			if !answered {
+				history = append(history, Message{Role: "tool", ID: call.ID, Name: call.Name, Text: `{"error":"tool was stopped before it finished"}`})
+			}
+		}
+		break
+	}
+	return append(history, Message{Role: "assistant", Text: status})
 }

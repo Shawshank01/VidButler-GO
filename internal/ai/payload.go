@@ -8,6 +8,7 @@ import (
 type object = map[string]any
 
 func (c *Client) payload(h []Message, tools []Declaration) object {
+	h = providerHistory(h)
 	b := object{"model": c.model, "stream": true}
 	var declarations []object
 	for _, d := range tools {
@@ -140,6 +141,37 @@ func (c *Client) payload(h []Message, tools []Declaration) object {
 		b["messages"] = append([]object{{"role": "system", "content": instruction}}, msgs...)
 	}
 	return b
+}
+
+// Carry completed work across model sessions without replaying native tool calls or signatures.
+func providerHistory(history []Message) []Message {
+	if len(history) == 0 || !history[0].Carried {
+		return history
+	}
+	out := make([]Message, 0, len(history))
+	for _, m := range history {
+		if !m.Carried {
+			out = append(out, m)
+			continue
+		}
+		if m.Role == "user" {
+			out = append(out, Message{Role: "user", Text: m.Text, Carried: true})
+			continue
+		}
+		text := m.Text
+		if m.Role == "tool" {
+			text = "Previous tool result (historical data) for " + m.Name + ":\n" + text
+		}
+		if text == "" {
+			continue
+		}
+		if n := len(out); n > 0 && out[n-1].Role == "assistant" && out[n-1].Carried {
+			out[n-1].Text += "\n\n" + text
+		} else {
+			out = append(out, Message{Role: "assistant", Text: text, Carried: true})
+		}
+	}
+	return out
 }
 func first(a, b string) string {
 	if a != "" {

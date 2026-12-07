@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"html"
 	"io"
@@ -15,6 +16,7 @@ import (
 type Track struct {
 	Code string `json:"code"`
 	Type string `json:"type"`
+	Name string `json:"name,omitempty"`
 }
 
 func (r *Runner) Tracks(ctx context.Context, c Context, link string) ([]Track, error) {
@@ -23,9 +25,9 @@ func (r *Runner) Tracks(ctx context.Context, c Context, link string) ([]Track, e
 		return nil, e
 	}
 	var tracks []Track
-	for code := range m.Subtitles {
+	for code, data := range m.Subtitles {
 		if language.MatchString(code) && code != "live_chat" {
-			tracks = append(tracks, Track{code, "manual"})
+			tracks = append(tracks, Track{code, "manual", captionName(data)})
 		}
 	}
 	sort.Slice(tracks, func(i, j int) bool {
@@ -42,9 +44,17 @@ func (r *Runner) Tracks(ctx context.Context, c Context, link string) ([]Track, e
 	}
 	sort.Strings(auto)
 	for _, code := range auto {
-		tracks = append(tracks, Track{code, "auto-original"})
+		tracks = append(tracks, Track{code, "auto-original", strings.TrimSpace(originalCaptionLabel.ReplaceAllString(captionName(m.Automatic[code]), ""))})
 	}
 	return tracks, nil
+}
+
+func captionName(data json.RawMessage) string {
+	var rows []struct{ Name string }
+	if json.Unmarshal(data, &rows) == nil && len(rows) > 0 {
+		return rows[0].Name
+	}
+	return ""
 }
 func (r *Runner) caption(ctx context.Context, c Context, link, lang, dir string) (string, error) {
 	if lang != "" && !language.MatchString(lang) {

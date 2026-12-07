@@ -3,8 +3,10 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/Shawshank01/VidButler-GO/internal/ai"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,95 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestChatSwitchRetainsCompletedWorkOnlyWithTheRightDestination(t *testing.T) {
+	b := New(t.TempDir(), "")
+	folder := t.TempDir()
+	if err := os.WriteFile(filepath.Join(folder, "record.mp4"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	firstRequests, secondRequests := make(chan string, 5), make(chan string, 5)
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		firstRequests <- string(body)
+		switch {
+		case strings.Contains(string(body), `"role":"tool"`):
+			w.WriteHeader(429)
+		case strings.Contains(string(body), "List my files") && !strings.Contains(string(body), "Previous tool result"):
+			io.WriteString(w, `{"message":{"tool_calls":[{"function":{"name":"list_downloads","arguments":{}}}]},"done":true}`)
+		default:
+			io.WriteString(w, `{"message":{"content":"Ready."},"done":true}`)
+		}
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		secondRequests <- string(body)
+		io.WriteString(w, `{"message":{"content":"Ready."},"done":true}`)
+	}))
+	defer second.Close()
+	config := func(server, model string) func(*settings.Preferences) error {
+		return func(p *settings.Preferences) error {
+			p.Provider = "ollama"
+			p.Folder = folder
+			p.Configs["ollama"] = settings.Config{BaseURL: server, Model: model}
+			return nil
+		}
+	}
+	if err := b.UpdateAI(config(first.URL, "first"), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send(t.Context(), "List my files", nil, nil); err == nil || !strings.Contains(err.Error(), "429") {
+		t.Fatal(err)
+	}
+	<-firstRequests
+	<-firstRequests
+	if err := b.UpdateAI(config(first.URL+"/", "second"), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send(t.Context(), "What did you find?", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	replay := <-firstRequests
+	if !strings.Contains(replay, `"model":"second"`) || !strings.Contains(replay, "Previous tool result") || !strings.Contains(replay, "record.mp4") || strings.Contains(replay, `"tool_calls"`) {
+		t.Fatal(replay)
+	}
+	var choice *HistoryChoiceRequired
+	if err := b.UpdateAI(config(second.URL, "third"), "", ""); !errors.As(err, &choice) || choice.Server != second.URL {
+		t.Fatal(err)
+	}
+	if saved, err := b.Preferences.Read(); err != nil || saved.Configs["ollama"].BaseURL != first.URL+"/" {
+		t.Fatal(saved, err)
+	}
+	if err := b.UpdateAI(config(second.URL, "third"), "continue", "unrelated destination"); !errors.As(err, &choice) {
+		t.Fatal(err)
+	}
+	if err := b.UpdateAI(config(second.URL, "third"), "continue", choice.Target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send(t.Context(), "Continue here", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if replay := <-secondRequests; !strings.Contains(replay, "record.mp4") || strings.Contains(replay, `"tool_calls"`) {
+		t.Fatal(replay)
+	}
+	// Changes made outside the settings action cannot transfer history.
+	if err := b.Preferences.Update(config(first.URL, "new")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send(t.Context(), "Do not forward", nil, nil); !errors.As(err, &choice) || len(firstRequests) != 0 {
+		t.Fatal(err)
+	}
+	if err := b.UpdateAI(config(first.URL, "new"), "fresh", choice.Target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send(t.Context(), "Start over", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if replay := <-firstRequests; strings.Contains(replay, "List my files") || strings.Contains(replay, "record.mp4") {
+		t.Fatal(replay)
+	}
+}
 
 func TestConfiguredTurn(t *testing.T) {
 	b := New(t.TempDir(), "")

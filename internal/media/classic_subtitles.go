@@ -107,17 +107,17 @@ func (r *Runner) ClassicSubtitle(ctx context.Context, c Context, link, lang, kin
 	if e != nil {
 		return nil, e
 	}
-	return r.saveSubtitle(ctx, c, lang, append(a, "--skip-download", "--", link), true)
+	return r.saveSubtitle(ctx, c, lang, append(a, "--skip-download", "--", link), true, nil)
 }
 
-func (r *Runner) saveSubtitle(ctx context.Context, c Context, lang string, args []string, allowRefresh bool) ([]string, error) {
+func (r *Runner) saveSubtitle(ctx context.Context, c Context, lang string, args []string, allowRefresh bool, reused *[]string) ([]string, error) {
 	suffix := "." + strings.ToLower(lang) + ".vtt"
 	isSubtitle := func(name string) bool { return strings.HasSuffix(strings.ToLower(name), suffix) }
 	var refresh func(string) bool
 	if allowRefresh {
 		refresh = isSubtitle
 	}
-	return r.stageOutputs(ctx, c, func(dir string) error {
+	return r.stageDownload(ctx, c, func(dir string) error {
 		output, runErr := r.runTool(ctx, "yt-dlp", dir, args)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -155,5 +155,5 @@ func (r *Runner) saveSubtitle(ctx context.Context, c Context, lang string, args 
 			return errors.New("unexpected subtitle download output")
 		}
 		return nil
-	}, nil, refresh)
+	}, nil, refresh, reused)
 }

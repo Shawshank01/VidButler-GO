@@ -82,16 +82,21 @@ func (r *Runner) reencode(ctx context.Context, c Context, name string, replaceOu
 }
 
 func (r *Runner) Hardsub(ctx context.Context, c Context, link, lang, codec, position string) ([]string, error) {
+	result, err := r.HardsubResult(ctx, c, link, lang, codec, position)
+	return result.Files, err
+}
+
+func (r *Runner) HardsubResult(ctx context.Context, c Context, link, lang, codec, position string) (ClassicFiles, error) {
 	tracks, e := r.Tracks(ctx, c, link)
 	if e != nil {
-		return nil, e
+		return ClassicFiles{}, e
 	}
 	for _, t := range tracks {
 		if t.Code == lang || strings.TrimSuffix(t.Code, "-orig") == lang {
-			return r.ClassicHardsub(ctx, c, link, t.Code, t.Type, codec, position)
+			return r.hardsubResult(ctx, c, link, t.Code, t.Type, codec, position, false)
 		}
 	}
-	return nil, errors.New("no matching captions")
+	return ClassicFiles{}, ErrSubtitleUnavailable
 }
 
 func (r *Runner) FFmpegSupportsSubtitles(ctx context.Context) (bool, error) {
@@ -118,6 +123,10 @@ func (r *Runner) ClassicHardsub(ctx context.Context, c Context, link, lang, kind
 }
 
 func (r *Runner) ClassicHardsubResult(ctx context.Context, c Context, link, lang, kind, codec, position string) (ClassicFiles, error) {
+	return r.hardsubResult(ctx, c, link, lang, kind, codec, position, true)
+}
+
+func (r *Runner) hardsubResult(ctx context.Context, c Context, link, lang, kind, codec, position string, replace bool) (ClassicFiles, error) {
 	if !language.MatchString(lang) || !validURL(link) {
 		return ClassicFiles{}, errors.New("invalid subtitle or URL")
 	}
@@ -145,21 +154,29 @@ func (r *Runner) ClassicHardsubResult(ctx context.Context, c Context, link, lang
 		return ClassicFiles{}, errMissingSubtitlesFilter
 	}
 	var original os.FileInfo
-	var existing []string
-	files, err := r.stageOutputs(ctx, c, func(dir string) error {
+	var existing, reused []string
+	var checkReuse *[]string
+	if !replace {
+		checkReuse = &reused
+	}
+	files, err := r.stageDownload(ctx, c, func(dir string) error {
 		selection, e := c.options()
 		if e != nil {
 			return e
 		}
 		selection = append(selection, "--playlist-items", "1", "-f", "bestvideo+bestaudio/best")
 		return r.forEachClassicEntry(ctx, selection, link, func(name, info string) error {
-			return r.hardsubEntry(ctx, c, dir, name, info, lang, codec, position, a, &original, &existing)
+			var pinned *os.FileInfo
+			if replace {
+				pinned = &original
+			}
+			return r.hardsubEntry(ctx, c, dir, name, info, lang, codec, position, a, pinned, &existing)
 		})
-	}, &original, nil)
+	}, &original, nil, checkReuse)
 	if err != nil {
 		return ClassicFiles{}, err
 	}
-	return ClassicFiles{Files: files, Existing: existing}, nil
+	return ClassicFiles{Files: files, Existing: append(existing, reused...)}, nil
 }
 func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, name, info, lang, codec, position string, a []string, original *os.FileInfo, existing *[]string) error {
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
@@ -249,9 +266,11 @@ func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, name, info, l
 		return e
 	}
 	out := strings.TrimSuffix(video, filepath.Ext(video)) + "_" + strings.ToUpper(codec) + ".mp4"
-	*original, e = existingConversionOutput(root, out)
-	if e != nil {
-		return e
+	if original != nil {
+		*original, e = existingConversionOutput(root, out)
+		if e != nil {
+			return e
+		}
 	}
 	if e = r.encodeClassic(ctx, scratch, input, filepath.Join(dir, out), art, "caption.vtt", codec, position); e != nil {
 		return e

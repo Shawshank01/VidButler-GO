@@ -126,7 +126,9 @@
         testResult: $('aiTestResult'),
         testBtn: $<HTMLButtonElement>('aiTestBtn'),
         settingsCancelBtn: $('aiSettingsCancelBtn'),
-        settingsSaveBtn: $('aiSettingsSaveBtn'),
+        settingsSaveBtn: $<HTMLButtonElement>('aiSettingsSaveBtn'),
+        historySwitch: $<HTMLDialogElement>('aiHistorySwitch'),
+        historySwitchMessage: $('aiHistorySwitchMessage'),
         confirmModal: $('aiConfirmModal'),
         confirmDesc: $('aiConfirmDescription'),
         confirmRisk: $('aiConfirmRisk'),
@@ -534,12 +536,14 @@
     async function newChat() {
         if (busy) return;
         const ok = await api.reset();
-        if (ok) {
-            steps.clear();
-            streamingBubble = null;
-            streamingText = '';
-            renderEmptyHint();
-        }
+        if (ok) clearChat();
+    }
+
+    function clearChat() {
+        steps.clear();
+        streamingBubble = null;
+        streamingText = '';
+        renderEmptyHint();
     }
 
     function summarizeResult(name: string, result: Record<string, unknown>) {
@@ -547,7 +551,7 @@
         if (result.errorKind === 'subtitle_unavailable') return t('noSubtitles');
         if (result.error) return String(result.error);
         if (name === 'get_video_transcript') return t('captionRange', { from: result.from, through: result.through });
-        if (Array.isArray(result.files) && result.files.length > 0 && (result.saved_to_folder || name === 'download_subtitles')) {
+        if (Array.isArray(result.files) && result.files.length > 0) {
             return t('savedFiles', { files: result.files.join(', ') });
         }
         if (Array.isArray(result.deleted)) {
@@ -595,14 +599,15 @@
                 break;
             case 'tool_start': {
                 clearRetryProgress();
+                const description = describeTool(event.name, event.args) || event.description;
                 const el = document.createElement('div');
                 el.className = 'ai-step running';
                 const title = document.createElement('div');
-                title.textContent = `⏳ ${event.description}`;
+                title.textContent = `⏳ ${description}`;
                 const detail = document.createElement('div');
                 detail.className = 'ai-step-detail';
                 el.append(title, detail);
-                steps.set(event.id, { el, title, detail, description: event.description });
+                steps.set(event.id, { el, title, detail, description });
                 append(el);
                 break;
             }
@@ -652,11 +657,41 @@
 
     // ------------------------------------------------------------------ confirmation dialog
 
+    function describeTool(name: string, args: Record<string, unknown> = {}) {
+        const url = String(args.url || t('toolVideoLabel'));
+        const file = String(args.file || t('toolMediaLabel'));
+        const lang = String(args.lang || t('toolSelected'));
+        const format = String(args.format || t('toolBest'));
+        switch (name) {
+            case 'get_online_video_info': return t('toolVideoInfo', { url });
+            case 'list_formats': return t('toolFormats', { url });
+            case 'list_subtitles': return t('toolSubtitles', { url });
+            case 'get_video_transcript': return t('toolTranscript', { url });
+            case 'download_video': return t(args.playlist === true ? 'toolPlaylist' : 'toolVideo', { url }) +
+                (args.height ? ` (${args.height}p)` : '') + (args.max_height ? ` (${t('toolMaxHeight', { height: Number(args.max_height) })})` : '') +
+                (args.format_code ? ` (${t('toolFormatCode', { code: String(args.format_code) })})` : '') + (args.container ? ` [${args.container}]` : '');
+            case 'download_audio': return t('toolAudio', { url, format });
+            case 'download_thumbnail': return t('toolThumbnail', { url });
+            case 'download_subtitles': return t('toolDownloadSubtitles', { url, lang });
+            case 'download_section': return t('toolClip', { media: t(args.media_type === 'audio' ? 'toolAudioLabel' : 'toolVideoLabel'), start: String(args.start_time), end: String(args.end_time), url });
+            case 'get_local_media_info': return t('toolLocalInfo', { file });
+            case 'download_with_hardsub': return t('toolHardsub', { url, lang, codec: String(args.codec || 'h264'), position: t(args.position === 'top' ? 'toolPositionTop' : 'toolPositionBottom') });
+            case 'reencode_mp4': return /\.mp4$/i.test(file) ? t('toolReencode', { file }) : `${t('reencode')} "${file}" → MP4 (H.264/AAC)`;
+            case 'extract_audio_from_file': return t('toolExtractAudio', { file, format });
+            case 'list_downloads': return t('toolFileList');
+            case 'delete_files': {
+                const files = Array.isArray(args.files) ? args.files : [];
+                return t('toolDelete', { count: files.length, files: files.join(', ') });
+            }
+            default: return '';
+        }
+    }
+
     function showConfirm(request: Extract<AiEvent, { type: 'confirm_request' }>) {
         pendingConfirmId = request.requestId;
-        els.confirmDesc.textContent = request.description;
+        els.confirmDesc.textContent = describeTool(request.name, request.args) || request.description;
         els.confirmRisk.textContent =
-            request.reason ||
+            (request.foreign ? t('foreignUrl') : request.reason) ||
             (request.risk === 'high'
                 ? t('highRisk')
                 : '');
@@ -823,9 +858,7 @@
         }
     }
 
-    async function saveKey() {
-        const id = els.providerSelect.value;
-        const value = els.keyInput.value.trim();
+    async function saveKey(id = els.providerSelect.value, value = els.keyInput.value.trim()) {
         if (!value) {
             els.testResult.className = 'ai-test-result fail';
             els.testResult.textContent = t('pasteKey');
@@ -855,7 +888,20 @@
         }
     }
 
+    function chooseChatHistory(destination: string) {
+        els.historySwitchMessage.textContent = t('switchAiHistoryDisclosure', { destination });
+        els.historySwitch.returnValue = 'cancel';
+        return new Promise<'continue' | 'fresh' | undefined>((resolve) => {
+            els.historySwitch.addEventListener('close', () => {
+                const choice = els.historySwitch.returnValue;
+                resolve(choice === 'continue' || choice === 'fresh' ? choice : undefined);
+            }, { once: true });
+            els.historySwitch.showModal();
+        });
+    }
+
     async function saveSettings() {
+        if (els.settingsSaveBtn.disabled) return;
         const id = els.providerSelect.value;
         const info = settings?.providers[id];
         if (!info) return;
@@ -867,28 +913,43 @@
             return;
         }
 
-        // A key that was typed but not saved yet is saved together with the settings.
-        if (els.keyInput.value.trim() && !(await saveKey())) return;
-
+        const typedKey = els.keyInput.value.trim();
         const providerConfig: ProviderConfig = { type: id, model };
         if (info.editableBaseUrl) providerConfig.baseUrl = els.baseUrlInput.value.trim();
         if (info.supportsThinkingLevel) providerConfig.thinkingLevel = els.thinkingSelect.value as ProviderConfig['thinkingLevel'];
         if (info.supportsReasoningEffort) providerConfig.reasoningEffort = els.thinkingSelect.value as ProviderConfig['reasoningEffort'];
 
-        const res = await api.setSettings({
+        const update = {
             provider: id,
             confirmMode: els.confirmSelect.value,
             providerConfig
-        });
-        if (!res.ok) {
-            els.testResult.className = 'ai-test-result fail';
-            els.testResult.textContent = [t('saveSettingsFailed'), res.error].filter(Boolean).join(' ');
-            return;
+        };
+        els.settingsSaveBtn.disabled = true;
+        try {
+            let res = await api.setSettings(update);
+            let historyMode: 'continue' | 'fresh' | undefined;
+            while (!res.ok && res.historyTarget) {
+                const label = providerLabel(id, info.label);
+                const destination = res.historyServer ? `${label} (${res.historyServer})` : label;
+                historyMode = await chooseChatHistory(destination);
+                if (!historyMode) return;
+                res = await api.setSettings({ ...update, historyMode, historyTarget: res.historyTarget });
+            }
+            if (!res.ok) {
+                els.testResult.className = 'ai-test-result fail';
+                els.testResult.textContent = [t('saveSettingsFailed'), res.error].filter(Boolean).join(' ');
+                return;
+            }
+            settings = res.settings;
+            if (historyMode === 'fresh') clearChat();
+            refreshModelHint();
+            refreshBanner();
+            if (typedKey && !(await saveKey(id, typedKey))) return;
+            closeSettings();
+            refreshBanner();
+        } finally {
+            els.settingsSaveBtn.disabled = false;
         }
-        settings = res.settings;
-        refreshModelHint();
-        closeSettings();
-        refreshBanner();
     }
 
     function trapFocus(event: KeyboardEvent, container: HTMLElement) {
@@ -928,7 +989,7 @@
 
     els.providerSelect.addEventListener('change', renderProviderFields);
     els.testBtn.addEventListener('click', testConnection);
-    els.keySaveBtn.addEventListener('click', saveKey);
+    els.keySaveBtn.addEventListener('click', () => saveKey());
     els.keyRemoveBtn.addEventListener('click', removeKey);
     els.settingsSaveBtn.addEventListener('click', saveSettings);
     els.settingsCancelBtn.addEventListener('click', closeSettings);
@@ -945,6 +1006,7 @@
     els.confirmDeny.addEventListener('click', () => answerConfirm(false));
 
     document.addEventListener('keydown', (e) => {
+        if (els.historySwitch.open) return;
         if (els.confirmModal.style.display !== 'none') {
             if (e.key === 'Escape') answerConfirm(false);
             else trapFocus(e, els.confirmModal);

@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,9 @@ func TestDownloadValidation(t *testing.T) {
 	if _, e := (DownloadOptions{URL: u, Lang: "en,all"}).flags("download_subtitles", c); e == nil {
 		t.Fatal("language accepted")
 	}
+	if _, e := (DownloadOptions{URL: u, Height: 1440, FormatCode: "313+140"}).flags("download_video", c); !errors.Is(e, ErrFormatResolutionConflict) {
+		t.Fatal(e)
+	}
 	clip := DownloadOptions{URL: u, Start: "0:02.500", End: "0:04.25", MediaType: "video"}
 	args, e := clip.flags("download_section", c)
 	if e != nil || !slices.Contains(args, "*2.5-4.25") || args[len(args)-2] != "--" {
@@ -30,6 +34,30 @@ func TestDownloadValidation(t *testing.T) {
 	clip.End = "0:02"
 	if _, e = clip.flags("download_section", c); e == nil {
 		t.Fatal("reversed range accepted")
+	}
+}
+
+func TestDownloadStageReusesOnlyMatchingFiles(t *testing.T) {
+	folder := t.TempDir()
+	r := new(Runner)
+	var reused []string
+	stage := func(contents string) error {
+		_, err := r.stageDownload(t.Context(), Context{Folder: folder}, func(dir string) error {
+			return os.WriteFile(filepath.Join(dir, "clip.mp4"), []byte(contents), 0600)
+		}, nil, nil, &reused)
+		return err
+	}
+	if err := stage("first"); err != nil || len(reused) != 0 {
+		t.Fatal(reused, err)
+	}
+	if err := stage("first"); err != nil || !slices.Equal(reused, []string{"clip.mp4"}) {
+		t.Fatal(reused, err)
+	}
+	if err := stage("other"); !errors.Is(err, errOutputConflict) {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(folder, "clip.mp4")); err != nil || string(data) != "first" {
+		t.Fatal(string(data), err)
 	}
 }
 func TestCancelledStage(t *testing.T) {

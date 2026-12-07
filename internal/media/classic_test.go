@@ -309,6 +309,10 @@ func TestClassicWorkflows(t *testing.T) {
 		t.Fatal(playlist, e)
 	}
 	page := srv.URL + "/video.html"
+	listing, e := r.ListFormats(t.Context(), c, page)
+	if e != nil || len(listing.Formats) == 0 || !strings.Contains(listing.Table, "EXT") || strings.Contains(listing.Table, `"formats":`) {
+		t.Fatal(listing, e)
+	}
 	thumbs, e := r.ClassicThumbnail(t.Context(), c, page)
 	if e != nil || len(thumbs) != 1 || !strings.Contains(thumbs[0], "Café captioned video") {
 		t.Fatal(thumbs, e)

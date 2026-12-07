@@ -130,10 +130,6 @@ func (d *Desktop) Chat(ctx context.Context, text string) (view, error) {
 		t.approvalID = id
 		t.answer = ch
 		d.mu.Unlock()
-		reason := ""
-		if a.Foreign {
-			reason = "This URL was absent from your messages."
-		}
 		desc := a.Name + " " + string(a.Args)
 		if a.Name == "reencode_mp4" {
 			desc += " (replaces an MP4 input)"
@@ -142,7 +138,7 @@ func (d *Desktop) Chat(ctx context.Context, text string) (view, error) {
 		if a.Risky || a.Foreign {
 			risk = "high"
 		}
-		emit(t.window, "ai-event", view{"type": "confirm_request", "requestId": id, "risk": risk, "description": desc, "reason": reason})
+		emit(t.window, "ai-event", view{"type": "confirm_request", "requestId": id, "name": a.Name, "args": a.Args, "risk": risk, "description": desc, "foreign": a.Foreign})
 		return ch
 	}, func(chunk string) {
 		if ctx.Err() == nil {
@@ -153,6 +149,8 @@ func (d *Desktop) Chat(ctx context.Context, text string) (view, error) {
 		kind := "error"
 		if ctx.Err() != nil {
 			kind = "cancelled"
+		} else if choice := new(backend.HistoryChoiceRequired); errors.As(e, &choice) {
+			kind = "settings"
 		}
 		return view{"ok": false, "error": view{"kind": kind, "message": e.Error()}}, nil
 	}
@@ -233,14 +231,16 @@ type ProviderUpdate struct {
 	settings.Config
 }
 type AIUpdate struct {
-	Mode     string          `json:"mode"`
-	Provider string          `json:"provider"`
-	Confirm  string          `json:"confirmMode"`
-	Config   *ProviderUpdate `json:"providerConfig"`
+	Mode          string          `json:"mode"`
+	Provider      string          `json:"provider"`
+	Confirm       string          `json:"confirmMode"`
+	Config        *ProviderUpdate `json:"providerConfig"`
+	HistoryMode   string          `json:"historyMode"`
+	HistoryTarget string          `json:"historyTarget"`
 }
 
 func (d *Desktop) SaveAI(change AIUpdate) (view, error) {
-	e := d.core.Preferences.Update(func(p *settings.Preferences) error {
+	update := func(p *settings.Preferences) error {
 		if change.Mode != "" {
 			p.Mode = change.Mode
 		}
@@ -254,8 +254,18 @@ func (d *Desktop) SaveAI(change AIUpdate) (view, error) {
 			p.Configs[cfg.Type] = cfg.Config
 		}
 		return nil
-	})
+	}
+	var e error
+	if change.Provider != "" || change.Config != nil || change.HistoryMode != "" {
+		e = d.core.UpdateAI(update, change.HistoryMode, change.HistoryTarget)
+	} else {
+		e = d.core.Preferences.Update(update)
+	}
 	if e != nil {
+		var choice *backend.HistoryChoiceRequired
+		if errors.As(e, &choice) {
+			return view{"historyTarget": choice.Target, "historyServer": choice.Server}, nil
+		}
 		return nil, e
 	}
 	return d.AISettings()

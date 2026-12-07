@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-
 	"regexp"
 	"slices"
 	"strconv"
@@ -120,6 +119,9 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 			if !formatCode.MatchString(o.FormatCode) {
 				return nil, errors.New("invalid format code")
 			}
+			if filter != "" {
+				return nil, ErrFormatResolutionConflict
+			}
 			selector = o.FormatCode
 		}
 		if o.Compatible {
@@ -148,18 +150,40 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 	}
 	return append(a, "--restrict-filenames", "-o", template+".%(ext)s", "--", o.URL), nil
 }
+
+var ErrFormatResolutionConflict = errors.New("choose either a resolution or an exact format code before downloading")
+
+type DownloadResult struct {
+	Files    []string `json:"files"`
+	Existing []string `json:"existing_files,omitempty"`
+}
+
 func (r *Runner) Fetch(ctx context.Context, c Context, kind string, o DownloadOptions) ([]string, error) {
+	return r.fetch(ctx, c, kind, o, nil)
+}
+
+func (r *Runner) Download(ctx context.Context, c Context, kind string, o DownloadOptions) (DownloadResult, error) {
+	var result DownloadResult
+	files, err := r.fetch(ctx, c, kind, o, &result.Existing)
+	result.Files = files
+	if o.Height > 0 && Diagnostic(err) == "requested format is not available" {
+		err = &diagnosticError{"yt-dlp", fmt.Sprintf("Exact resolution %dp is unavailable. Check available formats before choosing another resolution.", o.Height), err}
+	}
+	return result, err
+}
+
+func (r *Runner) fetch(ctx context.Context, c Context, kind string, o DownloadOptions, reused *[]string) ([]string, error) {
 	a, e := o.flags(kind, c)
 	if e != nil {
 		return nil, e
 	}
 	if kind == "download_section" {
-		return r.clip(ctx, c, o, a)
+		return r.clip(ctx, c, o, a, reused)
 	}
 	if kind == "download_subtitles" {
-		return r.saveSubtitle(ctx, c, o.Lang, a, false)
+		return r.saveSubtitle(ctx, c, o.Lang, a, false, reused)
 	}
-	return r.stage(ctx, c, func(dir string) error { _, e := r.run(ctx, "yt-dlp", dir, a); return e })
+	return r.stageDownload(ctx, c, func(dir string) error { _, e := r.run(ctx, "yt-dlp", dir, a); return e }, nil, nil, reused)
 }
 
 // Stage in the destination filesystem. Link publishes without replacing existing files.
@@ -171,6 +195,10 @@ var errNoOutput = errors.New("no file produced")
 
 // A conversion may replace its pinned MP4. Standalone sidecar actions may refresh their own file types.
 func (r *Runner) stageOutputs(ctx context.Context, c Context, work func(string) error, original *os.FileInfo, refresh func(string) bool) ([]string, error) {
+	return r.stageDownload(ctx, c, work, original, refresh, nil)
+}
+
+func (r *Runner) stageDownload(ctx context.Context, c Context, work func(string) error, original *os.FileInfo, refresh func(string) bool, reused *[]string) ([]string, error) {
 	if !r.mu.TryLock() {
 		return nil, errors.New("a media operation is already running")
 	}
@@ -198,5 +226,5 @@ func (r *Runner) stageOutputs(ctx context.Context, c Context, work func(string) 
 	if len(files) == 0 {
 		return nil, errNoOutput
 	}
-	return publishOutputs(ctx, root, dir, files, original, refresh)
+	return publishBatch(ctx, root, dir, files, original, refresh, reused)
 }
