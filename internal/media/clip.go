@@ -9,9 +9,9 @@ import (
 )
 
 var errVideoEncoder = errors.New("VideoToolbox encoder unavailable")
-var errAudioEncoder = errors.New("AudioToolbox encoder unavailable")
+var errAudioEncoder = errors.New("preferred AAC encoder unavailable")
 var videoFailure = regexp.MustCompile(`(?i)(unknown encoder ['"]?(?:h264|hevc)_videotoolbox|(?:h264|hevc)_videotoolbox @ [^\]\n]+\] (?:cannot|could not|error|failed))`)
-var audioFailure = regexp.MustCompile(`(?i)(unknown encoder ['"]?(?:aac_at|libfdk_aac)|unrecognized option ['"]?aac_at_mode|aac_at @ [^\]\n]+\].*(?:error|failed|could not))`)
+var audioFailure = regexp.MustCompile(`(?i)(unknown encoder ['"]?(?:aac_at|libfdk_aac)\b|unrecognized option ['"]?aac_at_mode\b|\b(?:aac_at|libfdk_aac) @ [^\]\n]+\].*(?:error|failed|could not|unable to initialize))`)
 
 // Retain a bounded tail only to recognize recoverable encoder errors. Never return raw diagnostics.
 type tailBuffer []byte

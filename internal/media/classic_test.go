@@ -68,6 +68,48 @@ exit 1`)
 	}
 }
 
+func TestClassicHardsubEncoderFallbacks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixtures")
+	}
+	dir := t.TempDir()
+	ffmpeg := filepath.Join(dir, "ffmpeg")
+	for tool, script := range map[string]string{
+		"ffprobe": `printf '%s\n' '{"streams":[{"width":640,"height":480}]}'`,
+		"ffmpeg": `printf '%s\n' "$*" >> "$0.args"
+case " $* " in
+  *' -c:v:0 h264_videotoolbox '*) printf '[h264_videotoolbox @ 0x1] Could not initialize encoder\n' >&2; exit 1 ;;
+esac
+case " $* " in
+  *' -c:a aac_at '*) printf 'Unknown encoder aac_at\n' >&2; exit 1 ;;
+  *' -c:a libfdk_aac '*) printf '[libfdk_aac @ 0x1] Unable to initialize the encoder\n' >&2; exit 1 ;;
+esac`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input, err := os.Create(filepath.Join(dir, "input.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	r := Runner{ToolsDir: dir}
+	if err := r.encodeClassic(t.Context(), dir, input, "output.mp4", "", "caption.vtt", "h264", "bottom"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(ffmpeg + ".args")
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts := strings.Split(strings.TrimSpace(string(data)), "\n")
+	last := attempts[len(attempts)-1]
+	if !strings.Contains(last, "-c:v:0 libx264 ") || !strings.Contains(last, "-pix_fmt:v:0 yuv420p ") ||
+		!strings.Contains(last, "-filter:v:0 pad=ceil(iw/2)*2:ceil(ih/2)*2,subtitles=caption.vtt") || !strings.Contains(last, "-c:a aac ") {
+		t.Fatal(string(data))
+	}
+}
+
 func TestClassicSubtitleRequiresSavedTrack(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses executable shell fixtures")

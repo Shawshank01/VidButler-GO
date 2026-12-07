@@ -116,7 +116,7 @@ func openInput(folder, name string) (*os.File, error) {
 	return f, nil
 }
 func inputArgs() []string {
-	return []string{"-v", "error", "-protocol_whitelist", "fd", "-format_whitelist", "mov,matroska,webm,mp3,wav,flac,ogg,aac,mpegts,avi", "-i", "fd:"}
+	return []string{"-v", "error", "-protocol_whitelist", "fd", "-format_whitelist", "mov,matroska,webm,mp3,wav,flac,ogg,aac,mpegts,avi,flv,asf", "-i", "fd:"}
 }
 func (r *Runner) Probe(ctx context.Context, c Context, name string) (json.RawMessage, error) {
 	f, e := openInput(c.Folder, name)

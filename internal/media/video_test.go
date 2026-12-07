@@ -1,13 +1,78 @@
 package media
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 )
+
+func TestClassicReencodeCoverFormats(t *testing.T) {
+	for _, tool := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("requires " + tool)
+		}
+	}
+	for _, tc := range []struct {
+		container, videoEncoder, coverExt, coverCodec string
+	}{
+		{"flv", "flv", ".webp", "mjpeg"},
+		{"wmv", "wmv2", ".png", "png"},
+		{"mp4", "libx264", ".jpeg", "mjpeg"},
+	} {
+		t.Run(tc.container, func(t *testing.T) {
+			folder := t.TempDir()
+			name := "sample." + tc.container
+			coverName := "sample" + tc.coverExt
+			ffmpeg := func(args ...string) {
+				t.Helper()
+				cmd := exec.Command("ffmpeg", append([]string{"-v", "error", "-f", "lavfi", "-i", "color=size=64x64:duration=1"}, args...)...)
+				if data, err := cmd.CombinedOutput(); err != nil {
+					t.Fatal(string(data), err)
+				}
+			}
+			ffmpeg("-c:v", tc.videoEncoder, filepath.Join(folder, name))
+			coverPath := filepath.Join(folder, coverName)
+			if tc.coverExt == ".webp" {
+				cover, err := hex.DecodeString("524946463c000000574542505650382030000000d001009d012a1000100002003425a00274ba01f80003b000fef0e8f7ff20b96175c8d7ff203fe407fc80fff8f2000000")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(coverPath, cover, 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				ffmpeg("-frames:v", "1", coverPath)
+			}
+			r := new(Runner)
+			c := Context{Folder: folder}
+			if _, err := r.Probe(t.Context(), c, name); err != nil {
+				t.Fatal(err)
+			}
+			output, cover, err := r.ClassicReencode(t.Context(), c, name)
+			if err != nil || output != "sample.mp4" || cover == nil || cover.Name() != coverName {
+				t.Fatal(output, cover, err)
+			}
+			data, err := exec.Command("ffprobe", "-v", "error", "-show_entries", "stream=codec_name:stream_disposition=attached_pic", "-of", "json", filepath.Join(folder, output)).Output()
+			var probe struct {
+				Streams []struct {
+					Codec       string `json:"codec_name"`
+					Disposition struct {
+						Attached int `json:"attached_pic"`
+					}
+				}
+			}
+			if err != nil || json.Unmarshal(data, &probe) != nil || len(probe.Streams) != 2 ||
+				probe.Streams[0].Codec != "h264" || probe.Streams[1].Codec != tc.coverCodec || probe.Streams[1].Disposition.Attached != 1 {
+				t.Fatal(string(data), err)
+			}
+		})
+	}
+}
 
 func TestProbeReencodeAndClip(t *testing.T) {
 	for _, tool := range []string{"ffmpeg", "ffprobe", "yt-dlp"} {

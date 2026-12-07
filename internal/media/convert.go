@@ -38,7 +38,6 @@ func (r *Runner) reencode(ctx context.Context, c Context, name string, replaceOu
 				return e
 			}
 		}
-		jpg := stem + ".jpg"
 		var art string
 		root, e := openFolder(c.Folder)
 		if e != nil {
@@ -51,8 +50,14 @@ func (r *Runner) reencode(ctx context.Context, c Context, name string, replaceOu
 				return e
 			}
 		}
-		if _, e = root.Lstat(jpg); e == nil {
-			src, e := openInput(c.Folder, jpg)
+		for _, ext := range []string{".jpg", ".jpeg", ".webp", ".png"} {
+			coverName := stem + ext
+			if _, e = root.Lstat(coverName); errors.Is(e, os.ErrNotExist) {
+				continue
+			} else if e != nil {
+				return e
+			}
+			src, e := openInput(c.Folder, coverName)
 			if e != nil {
 				return e
 			}
@@ -61,13 +66,12 @@ func (r *Runner) reencode(ctx context.Context, c Context, name string, replaceOu
 			if e != nil {
 				return e
 			}
-			art = filepath.Join(dir, "cover.jpg")
+			art = filepath.Join(dir, "cover"+ext)
 			if e = copyPrivate(src, art); e != nil {
 				return e
 			}
 			defer os.Remove(art)
-		} else if !errors.Is(e, os.ErrNotExist) {
-			return e
+			break
 		}
 		return r.encodeClassic(ctx, dir, input, out, art, "", "", "")
 	}, &original, nil)
@@ -291,13 +295,20 @@ func (r *Runner) encodeClassic(ctx context.Context, dir string, input *os.File, 
 	if runtime.GOOS == "darwin" {
 		audio = "aac_at"
 	}
+	coverFormat, coverEncoder := "mjpeg", "copy"
+	switch filepath.Ext(art) {
+	case ".png":
+		coverFormat = "png_pipe"
+	case ".webp":
+		coverFormat, coverEncoder = "webp_pipe", "mjpeg"
+	}
 	for {
 		if _, e = input.Seek(0, 0); e != nil {
 			return e
 		}
 		a := inputArgs()
 		if art != "" {
-			a = append(a, "-protocol_whitelist", "file", "-f", "mjpeg", "-i", art)
+			a = append(a, "-protocol_whitelist", "file", "-f", coverFormat, "-i", art)
 		}
 		a = append(a, "-map", "0:V:0", "-map", "0:a:0?")
 		if sub == "" {
@@ -314,7 +325,7 @@ func (r *Runner) encodeClassic(ctx context.Context, dir string, input *os.File, 
 			if position == "top" {
 				align = "6"
 			}
-			a = append(a, "-filter:v:0", "subtitles=caption.vtt:force_style='FontName="+font+",Alignment="+align+"'")
+			filter := "subtitles=caption.vtt:force_style='FontName=" + font + ",Alignment=" + align + "'"
 			enc, tag, br := "libx264", "avc1", clipBitrate(height)
 			if codec == "hevc" {
 				enc, tag = "libx265", "hvc1"
@@ -325,15 +336,19 @@ func (r *Runner) encodeClassic(ctx context.Context, dir string, input *os.File, 
 			if hw {
 				enc = codec + "_videotoolbox"
 				a = append(a, "-allow_sw:v:0", "1")
+			} else if enc == "libx264" {
+				// H.264 with 4:2:0 chroma needs even dimensions.
+				filter = "pad=ceil(iw/2)*2:ceil(ih/2)*2," + filter
+				a = append(a, "-pix_fmt:v:0", "yuv420p")
 			}
-			a = append(a, "-c:v:0", enc, "-tag:v:0", tag, "-b:v:0", br)
+			a = append(a, "-filter:v:0", filter, "-c:v:0", enc, "-tag:v:0", tag, "-b:v:0", br)
 		}
 		a = append(a, "-c:a", audio, "-b:a", "128k")
 		if audio == "aac_at" {
 			a = append(a, "-aac_at_mode", "cvbr")
 		}
 		if art != "" {
-			a = append(a, "-map", "1:v:0", "-c:v:1", "copy", "-disposition:v:1", "attached_pic")
+			a = append(a, "-map", "1:v:0", "-c:v:1", coverEncoder, "-disposition:v:1", "attached_pic")
 		}
 		if !filepath.IsAbs(out) {
 			out = filepath.Join(dir, out)
