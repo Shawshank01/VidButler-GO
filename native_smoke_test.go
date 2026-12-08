@@ -154,6 +154,7 @@ func nativeSmoke() error {
  $('modeAiBtn').click();await wait(()=>document.body.dataset.mode==='ai','AI mode');
  $('aiInput').value='List the downloads';$('aiSendBtn').click();await wait(()=>$('aiConfirmModal').style.display==='flex','confirmation');
  $('aiConfirmAllowBtn').click();await wait(()=>$('aiMessages').innerText.includes('Local media verified'),'final reply');
+ await wait(()=>$('aiMessages').querySelector('.ai-step-detail')?.textContent===window.UiLanguage.text('fileCount',{count:1}),'AI file-count summary');
  await wait(()=>!$('aiSendBtn').disabled,'turn completed');
  $('aiInput').value='Ask again';$('aiSendBtn').click();await wait(()=>$('aiConfirmModal').style.display==='flex','deny dialog');$('aiConfirmDenyBtn').click();await wait(()=>$('aiMessages').innerText.includes('Action denied'),'denial');
  await wait(()=>!$('aiSendBtn').disabled,'denial completed');$('aiInput').value='Wait for cancellation';$('aiSendBtn').click();

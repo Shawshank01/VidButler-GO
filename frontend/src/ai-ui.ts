@@ -550,19 +550,23 @@
         if (!result) return '';
         if (result.errorKind === 'subtitle_unavailable') return t('noSubtitles');
         if (result.error) return String(result.error);
-        if (name === 'get_video_transcript') return t('captionRange', { from: result.from, through: result.through });
-        if (Array.isArray(result.files) && result.files.length > 0) {
-            return t('savedFiles', { files: result.files.join(', ') });
+        if (name === 'get_video_transcript') {
+            const { from, through } = result;
+            return typeof from === 'string' && from && typeof through === 'string' && through
+                ? t('captionRange', { from, through }) : '';
         }
-        if (Array.isArray(result.deleted)) {
-            const skipped = Array.isArray(result.skipped) && result.skipped.length
-                ? ` (${t('skippedFiles', { count: result.skipped.length })})` : '';
-            return t('deletedFiles', { files: result.deleted.join(', ') || t('nothing') }) + skipped;
+        if (typeof result.deleted_count === 'number') {
+            const skipped = typeof result.skipped_count === 'number' && result.skipped_count > 0
+                ? ` (${t('skippedFiles', { count: result.skipped_count })})` : '';
+            return t('deletedFiles', { count: result.deleted_count }) + skipped;
         }
-        if (Array.isArray(result.subtitles)) return t('subtitleCount', { count: result.subtitles.length });
+        if (typeof result.subtitle_count === 'number') return t('subtitleCount', { count: result.subtitle_count });
         if (typeof result.total_files === 'number') return t('fileCount', { count: result.total_files });
         if (result.title) return String(result.title);
         if (result.message) return String(result.message);
+        if (Array.isArray(result.files) && result.files.length > 0) {
+            return t('savedFiles', { files: result.files.join(', ') });
+        }
         if (name === 'list_formats') return t('formatsReady');
         return '';
     }

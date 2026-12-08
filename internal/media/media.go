@@ -67,14 +67,19 @@ type File struct {
 }
 
 func List(folder string) ([]File, error) {
+	files, _, err := ListWithCount(folder)
+	return files, err
+}
+
+func ListWithCount(folder string) ([]File, int, error) {
 	root, e := openFolder(folder)
 	if e != nil {
-		return nil, e
+		return nil, 0, e
 	}
 	defer root.Close()
 	entries, e := fs.ReadDir(root.FS(), ".")
 	if e != nil {
-		return nil, e
+		return nil, 0, e
 	}
 	files := make([]File, 0)
 	for _, f := range entries {
@@ -86,8 +91,9 @@ func List(folder string) ([]File, error) {
 		}
 	}
 	sort.SliceStable(files, func(i, j int) bool { return files[i].Modified.After(files[j].Modified) })
-	return files[:min(50, len(files))], nil
+	return files[:min(50, len(files))], len(files), nil
 }
+
 func Delete(folder string, names []string) error {
 	if len(names) == 0 || len(names) > 20 {
 		return errors.New("select 1 to 20 files")
@@ -112,6 +118,44 @@ func Delete(folder string, names []string) error {
 		}
 	}
 	return nil
+}
+
+type DeleteResult struct {
+	Deleted []string `json:"deleted"`
+	Skipped []string `json:"skipped"`
+}
+
+func DeleteFiles(ctx context.Context, folder string, names []string) (DeleteResult, error) {
+	if len(names) == 0 || len(names) > 20 {
+		return DeleteResult{}, errors.New("select 1 to 20 files")
+	}
+	for _, name := range names {
+		if !validName(name) {
+			return DeleteResult{}, errors.New("invalid file name")
+		}
+	}
+	root, e := openFolder(folder)
+	if e != nil {
+		return DeleteResult{}, e
+	}
+	defer root.Close()
+	result := DeleteResult{Deleted: []string{}, Skipped: []string{}}
+	for _, name := range names {
+		if e := ctx.Err(); e != nil {
+			return result, e
+		}
+		info, e := root.Lstat(name)
+		if e != nil || !info.Mode().IsRegular() {
+			result.Skipped = append(result.Skipped, name)
+			continue
+		}
+		if e := root.Remove(name); e != nil {
+			result.Skipped = append(result.Skipped, name)
+			continue
+		}
+		result.Deleted = append(result.Deleted, name)
+	}
+	return result, nil
 }
 
 type limitedOutput struct{ data []byte }

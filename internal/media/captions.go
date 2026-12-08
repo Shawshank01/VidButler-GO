@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 type Track struct {
@@ -88,12 +89,37 @@ func (r *Runner) caption(ctx context.Context, c Context, link, lang, dir string)
 var timing = regexp.MustCompile(`^((?:\d{2,9}:)?[0-5]\d:[0-5]\d\.\d{3})[ \t]+-->[ \t]+((?:\d{2,9}:)?[0-5]\d:[0-5]\d\.\d{3})`)
 var markup = regexp.MustCompile(`<[^<>\n]*>`)
 
-func captionText(data string) string {
+type CaptionTranscript struct {
+	Text []rune
+	cues []captionCue
+}
+
+type captionCue struct {
+	end            int
+	start, through string
+}
+
+// Times reports the bounds of the cues included in a slice of Text.
+func (t CaptionTranscript) Times(start, end int) (string, string) {
+	if start < 0 || start >= end || end > len(t.Text) {
+		return "", ""
+	}
+	first := sort.Search(len(t.cues), func(i int) bool { return t.cues[i].end > start })
+	last := sort.Search(len(t.cues), func(i int) bool { return t.cues[i].end >= end })
+	if last == len(t.cues) {
+		return "", ""
+	}
+	return t.cues[first].start, t.cues[last].through
+}
+
+func parseCaptionTranscript(data string) CaptionTranscript {
 	data = strings.ReplaceAll(strings.TrimPrefix(data, "\ufeff"), "\r\n", "\n")
 	if !strings.HasPrefix(data, "WEBVTT") {
-		return ""
+		return CaptionTranscript{}
 	}
 	var out strings.Builder
+	var cues []captionCue
+	offset := 0
 	last := ""
 	for _, block := range strings.Split(data, "\n\n") {
 		lines := strings.Split(strings.TrimSpace(block), "\n")
@@ -116,37 +142,49 @@ func captionText(data string) string {
 			last = text
 		}
 		if len(words) > 0 {
+			text := strings.Join(words, " ")
 			out.WriteByte('[')
 			out.WriteString(m[1])
 			out.WriteString("] ")
-			out.WriteString(strings.Join(words, " "))
+			out.WriteString(text)
 			out.WriteByte('\n')
+			offset += len(m[1]) + 4 + utf8.RuneCountInString(text)
+			cues = append(cues, captionCue{end: offset, start: m[1], through: m[2]})
 		}
 	}
-	return out.String()
+	return CaptionTranscript{Text: []rune(out.String()), cues: cues}
 }
+func captionText(data string) string {
+	return string(parseCaptionTranscript(data).Text)
+}
+
 func (r *Runner) Transcript(ctx context.Context, c Context, link, lang string) (string, error) {
+	result, err := r.TimedTranscript(ctx, c, link, lang)
+	return string(result.Text), err
+}
+
+func (r *Runner) TimedTranscript(ctx context.Context, c Context, link, lang string) (CaptionTranscript, error) {
 	dir, e := os.MkdirTemp("", "vidbutler-transcript-")
 	if e != nil {
-		return "", e
+		return CaptionTranscript{}, e
 	}
 	defer os.RemoveAll(dir)
 	name, e := r.caption(ctx, c, link, lang, dir)
 	if e != nil {
-		return "", e
+		return CaptionTranscript{}, e
 	}
 	f, e := os.Open(filepath.Join(dir, name))
 	if e != nil {
-		return "", e
+		return CaptionTranscript{}, e
 	}
 	defer f.Close()
 	b, e := io.ReadAll(io.LimitReader(f, (4<<20)+1))
 	if e != nil || len(b) > 4<<20 {
-		return "", errors.New("caption file too large or unreadable")
+		return CaptionTranscript{}, errors.New("caption file too large or unreadable")
 	}
-	text := captionText(string(b))
-	if text == "" {
-		return "", errors.New("empty transcript")
+	transcript := parseCaptionTranscript(string(b))
+	if len(transcript.Text) == 0 {
+		return CaptionTranscript{}, errors.New("empty transcript")
 	}
-	return text, nil
+	return transcript, nil
 }

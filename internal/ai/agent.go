@@ -176,37 +176,21 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 					if allowed {
 						event(ctx, map[string]any{"type": "tool_start", "id": call.ID, "name": call.Name, "args": args, "description": call.Name})
 						result, e = action.Run(ctx)
-						payload := map[string]any{}
-						switch v := result.(type) {
-						case string:
-							if call.Name != "get_video_transcript" {
-								payload["message"] = v
-							}
-						case []string:
-							payload["files"] = v
-						case media.FormatListing:
-							payload["output"] = v.Table
-						case media.DownloadResult:
-							payload["files"] = v.Files
-							payload["existing_files"] = v.Existing
-						case media.ConversionResult:
-							if e == nil {
-								payload = map[string]any{"file": v.File, "files": v.Files, "message": v.Message,
-									"temporary_files": v.Temporary, "existing_files": v.Existing}
-							}
-						}
-						if e != nil {
+						var payload fields
+						if e == nil {
+							result, payload = splitToolResult(call.Name, result)
+						} else {
 							switch {
 							case errors.Is(e, media.ErrSubtitleUnavailable):
 								payload = map[string]any{"error": media.ErrSubtitleUnavailable.Error(), "errorKind": "subtitle_unavailable"}
 								result = payload
 							default:
-								if detail := media.Diagnostic(e); detail != "" {
-									payload = map[string]any{"error": detail}
-									result = payload
-								} else {
-									result = map[string]string{"error": "media operation failed"}
+								detail := media.Diagnostic(e)
+								if detail == "" {
+									detail = "media operation failed"
 								}
+								payload = fields{"error": detail}
+								result = payload
 							}
 						}
 						event(ctx, map[string]any{"type": "tool_result", "id": call.ID, "name": call.Name, "ok": e == nil, "cancelled": ctx.Err() != nil, "result": payload})

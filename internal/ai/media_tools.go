@@ -70,7 +70,11 @@ func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptB
 			return Action{Risky: s.risky, Run: func(ctx context.Context) (any, error) {
 				switch s.name {
 				case "get_local_media_info":
-					return r.Probe(ctx, c, v.File)
+					probe, err := r.Probe(ctx, c, v.File)
+					if err != nil {
+						return nil, err
+					}
+					return summarizedResult{probe, fields{"message": localMediaSummary(v.File, probe)}}, nil
 				case "reencode_mp4":
 					return r.ReencodeConversion(ctx, c, v.File)
 				default:
@@ -85,18 +89,23 @@ func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptB
 		}}, nil
 	}),
 		define("list_downloads", "List files in the download folder.", fields{}, nil, func(struct{}) (Action, error) {
-			return Action{Run: func(context.Context) (any, error) { return media.List(c.Folder) }}, nil
+			return Action{Run: func(context.Context) (any, error) {
+				files, count, err := media.ListWithCount(c.Folder)
+				return summarizedResult{files, fields{"total_files": count}}, err
+			}}, nil
 		}),
 		define("delete_files", "Delete exact file names in the download folder.", fields{"files": fields{"type": "array", "items": str}}, []string{"files"}, func(v struct{ Files []string }) (Action, error) {
 			if len(v.Files) == 0 {
 				return Action{}, errDeleteSelection
 			}
-			return Action{Risky: true, Run: func(context.Context) (any, error) { return "deleted", media.Delete(c.Folder, v.Files) }}, nil
+			return Action{Risky: true, Run: func(ctx context.Context) (any, error) {
+				return media.DeleteFiles(ctx, c.Folder, v.Files)
+			}}, nil
 		}))
 	cache := struct {
-		url, lang string
-		text      []rune
-		pagesRead int
+		url, lang  string
+		transcript media.CaptionTranscript
+		pagesRead  int
 	}{}
 	tools = append(tools, define("get_video_transcript", "Read timestamped caption text or notes. Set mode to summary or page.", props("url lang mode page"), []string{"url"}, func(v struct {
 		URL, Lang, Mode string
@@ -106,32 +115,41 @@ func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptB
 			return Action{}, errors.New("invalid transcript request")
 		}
 		return Action{URL: v.URL, Run: func(ctx context.Context) (any, error) {
-			if cache.text == nil || v.URL != cache.url || v.Lang != cache.lang {
-				text, e := r.Transcript(ctx, c, v.URL, v.Lang)
+			if cache.transcript.Text == nil || v.URL != cache.url || v.Lang != cache.lang {
+				transcript, e := r.TimedTranscript(ctx, c, v.URL, v.Lang)
 				if e != nil {
 					return nil, e
 				}
-				cache.url, cache.lang, cache.text = v.URL, v.Lang, []rune(text)
+				cache.url, cache.lang, cache.transcript = v.URL, v.Lang, transcript
 			}
+			text := cache.transcript.Text
 			pageSize := min(10000, transcriptBudget)
-			pages := (len(cache.text) + pageSize - 1) / pageSize
+			pages := (len(text) + pageSize - 1) / pageSize
 			page := max(1, v.Page)
 			if page > pages {
 				return nil, errors.New("page unavailable")
 			}
 			offset := (page - 1) * pageSize
+			end := len(text)
+			var data any
 			if v.Mode == "page" {
 				if cache.pagesRead >= 6 {
 					return nil, errors.New("page limit reached")
 				}
 				cache.pagesRead++
-				return fields{"page": page, "pages": pages, "content": string(cache.text[offset:min(offset+pageSize, len(cache.text))])}, nil
+				end = min(offset+pageSize, end)
+				data = fields{"page": page, "pages": pages, "content": string(text[offset:end])}
+			} else if provider == nil || end-offset <= transcriptBudget {
+				data = string(text[offset:end])
+			} else {
+				notes, err := transcriptNotes(ctx, provider, text[offset:end], transcriptBudget)
+				if err != nil {
+					return nil, err
+				}
+				data = notes
 			}
-			text := cache.text[offset:]
-			if provider == nil || len(text) <= transcriptBudget {
-				return string(text), nil
-			}
-			return transcriptNotes(ctx, provider, text, transcriptBudget)
+			from, through := cache.transcript.Times(offset, end)
+			return summarizedResult{data, fields{"from": from, "through": through}}, nil
 		}}, nil
 	}))
 	return tools
