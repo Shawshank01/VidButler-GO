@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 var errOutputConflict = errors.New("destination already exists or is inaccessible")
@@ -81,6 +82,68 @@ func publish(ctx context.Context, root *os.Root, stage, name string) (os.FileInf
 // version of each replacement until the rest of the batch has committed.
 func publishOutputs(ctx context.Context, root *os.Root, dir string, files []os.DirEntry, pinned *os.FileInfo, refresh func(string) bool) (saved []string, err error) {
 	return publishBatch(ctx, root, dir, files, pinned, refresh, nil)
+}
+
+// Publish the finished MP4 first. Leave occupied intermediate paths in place.
+func publishHardsubFiles(ctx context.Context, root *os.Root, dir string, files []os.DirEntry, finished string, existing *[]string) (_ []string, err error) {
+	names := make([]string, 0, len(files))
+	for _, file := range files {
+		if !validName(file.Name()) || !file.Type().IsRegular() {
+			return nil, errors.New("unexpected output")
+		}
+		info, e := file.Info()
+		if e != nil {
+			return nil, e
+		}
+		if info.Size() == 0 {
+			return nil, errNoOutput
+		}
+		names = append(names, file.Name())
+	}
+	finishedIndex := slices.Index(names, finished)
+	if finishedIndex < 0 {
+		return nil, errNoOutput
+	}
+	ordered := append([]string{finished}, names[:finishedIndex]...)
+	ordered = append(ordered, names[finishedIndex+1:]...)
+	created := make(map[string]os.FileInfo)
+	defer func() {
+		if err != nil {
+			for name, info := range created {
+				removeSame(root, name, info)
+			}
+		}
+	}()
+	var occupied []string
+	for _, name := range ordered {
+		info, e := publish(ctx, root, dir, name)
+		if e == nil {
+			created[name] = info
+			continue
+		}
+		if !errors.Is(e, os.ErrExist) {
+			return nil, e
+		}
+		if name == finished {
+			st, e := root.Lstat(name)
+			if e != nil || !st.Mode().IsRegular() {
+				return nil, errOutputConflict
+			}
+			same, e := matchesOutput(ctx, root, filepath.Join(filepath.Base(dir), name), name, st)
+			if e != nil {
+				return nil, e
+			}
+			if !same {
+				return nil, errOutputConflict
+			}
+		}
+		occupied = append(occupied, name)
+	}
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	*existing = occupied
+	return names, nil
 }
 
 func publishBatch(ctx context.Context, root *os.Root, dir string, files []os.DirEntry, pinned *os.FileInfo, refresh func(string) bool, reused *[]string) (saved []string, err error) {

@@ -199,6 +199,12 @@ func (r *Runner) stageOutputs(ctx context.Context, c Context, work func(string) 
 }
 
 func (r *Runner) stageDownload(ctx context.Context, c Context, work func(string) error, original *os.FileInfo, refresh func(string) bool, reused *[]string) ([]string, error) {
+	return r.stageFiles(ctx, c, work, func(root *os.Root, dir string, files []os.DirEntry) ([]string, error) {
+		return publishBatch(ctx, root, dir, files, original, refresh, reused)
+	})
+}
+
+func (r *Runner) stageFiles(ctx context.Context, c Context, work func(string) error, publishFiles func(*os.Root, string, []os.DirEntry) ([]string, error)) ([]string, error) {
 	if !r.mu.TryLock() {
 		return nil, errors.New("a media operation is already running")
 	}
@@ -226,5 +232,5 @@ func (r *Runner) stageDownload(ctx context.Context, c Context, work func(string)
 	if len(files) == 0 {
 		return nil, errNoOutput
 	}
-	return publishBatch(ctx, root, dir, files, original, refresh, reused)
+	return publishFiles(root, dir, files)
 }

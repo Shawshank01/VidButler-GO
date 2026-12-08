@@ -79,7 +79,7 @@ func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptB
 			}}, nil
 		}))
 	}
-	tools = append(tools, define("download_with_hardsub", "Download and burn subtitles into a video. Source and captions are kept.", props("url lang codec position"), []string{"url", "lang"}, func(v struct{ URL, Lang, Codec, Position string }) (Action, error) {
+	tools = append(tools, define("download_with_hardsub", "Download fresh video and captions from a URL and burn the subtitles into a finished MP4. Existing files are kept in place.", props("url lang codec position"), []string{"url", "lang"}, func(v struct{ URL, Lang, Codec, Position string }) (Action, error) {
 		return Action{URL: v.URL, Risky: true, Run: func(ctx context.Context) (any, error) {
 			return r.HardsubConversion(ctx, c, v.URL, v.Lang, v.Codec, v.Position)
 		}}, nil

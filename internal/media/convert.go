@@ -158,70 +158,79 @@ func (r *Runner) hardsubResult(ctx context.Context, c Context, link, lang, kind,
 		return ClassicFiles{}, errMissingSubtitlesFilter
 	}
 	var original os.FileInfo
-	var existing, reused []string
-	var checkReuse *[]string
-	if !replace {
-		checkReuse = &reused
+	var existing []string
+	var finished string
+	var pinned *os.FileInfo
+	if replace {
+		pinned = &original
 	}
-	files, err := r.stageDownload(ctx, c, func(dir string) error {
+	files, err := r.stageFiles(ctx, c, func(dir string) error {
 		selection, e := c.options()
 		if e != nil {
 			return e
 		}
 		selection = append(selection, "--playlist-items", "1", "-f", "bestvideo+bestaudio/best")
 		return r.forEachClassicEntry(ctx, selection, link, func(name, info string) error {
-			var pinned *os.FileInfo
-			if replace {
-				pinned = &original
-			}
-			return r.hardsubEntry(ctx, c, dir, name, info, lang, codec, position, a, pinned, &existing, output)
+			return r.hardsubEntry(ctx, c, dir, name, info, lang, codec, position, a, pinned, &existing, &finished)
 		})
-	}, &original, nil, checkReuse)
+	}, func(root *os.Root, dir string, files []os.DirEntry) ([]string, error) {
+		if replace {
+			return publishOutputs(ctx, root, dir, files, pinned, nil)
+		}
+		return publishHardsubFiles(ctx, root, dir, files, finished, &existing)
+	})
 	if err != nil {
 		return ClassicFiles{}, err
 	}
-	return ClassicFiles{Files: files, Existing: append(existing, reused...)}, nil
+	if output != nil {
+		*output = finished
+	}
+	return ClassicFiles{Files: files, Existing: existing}, nil
 }
 func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, name, info, lang, codec, position string, a []string, original *os.FileInfo, existing *[]string, output *string) error {
-	stem := strings.TrimSuffix(name, filepath.Ext(name))
-	// Reuse a pinned video directly. Only small sidecars need private copies.
-	root, e := openFolder(c.Folder)
-	if e != nil {
-		return e
-	}
-	defer root.Close()
 	var input *os.File
-	if _, err := root.Lstat(name); err == nil {
-		input, e = openInput(c.Folder, name)
+	var root *os.Root
+	if original != nil {
+		// Classic reuses a pinned video and stages private copies of local sidecars.
+		var e error
+		root, e = openFolder(c.Folder)
 		if e != nil {
 			return e
 		}
-		defer input.Close()
-		*existing = append(*existing, name)
-		a = append(a, "--skip-download")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		defer root.Close()
+		if _, err := root.Lstat(name); err == nil {
+			input, e = openInput(c.Folder, name)
+			if e != nil {
+				return e
+			}
+			defer input.Close()
+			*existing = append(*existing, name)
+			a = append(a, "--skip-download")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		stem := strings.TrimSuffix(name, filepath.Ext(name))
+		for _, n := range []string{stem + "." + lang + ".vtt", stem + ".jpg"} {
+			if _, e := root.Lstat(n); errors.Is(e, os.ErrNotExist) {
+				continue
+			} else if e != nil {
+				return e
+			}
+			src, e := openInput(c.Folder, n)
+			if e != nil {
+				return e
+			}
+			dst := filepath.Join(dir, n)
+			e = copyPrivate(src, dst)
+			src.Close()
+			if e != nil {
+				return e
+			}
+			defer os.Remove(dst)
+			*existing = append(*existing, n)
+		}
 	}
-	for _, n := range []string{stem + "." + lang + ".vtt", stem + ".jpg"} {
-		if _, e := root.Lstat(n); errors.Is(e, os.ErrNotExist) {
-			continue
-		} else if e != nil {
-			return e
-		}
-		src, e := openInput(c.Folder, n)
-		if e != nil {
-			return e
-		}
-		dst := filepath.Join(dir, n)
-		e = copyPrivate(src, dst)
-		src.Close()
-		if e != nil {
-			return e
-		}
-		defer os.Remove(dst)
-		*existing = append(*existing, n)
-	}
-	_, e = r.run(ctx, "yt-dlp", dir, append(a, "-f", "bestvideo+bestaudio/best", "--write-thumbnail", "--convert-thumbnails", "jpg", "--no-overwrites", "--load-info-json", info))
+	_, e := r.run(ctx, "yt-dlp", dir, append(a, "-f", "bestvideo+bestaudio/best", "--write-thumbnail", "--convert-thumbnails", "jpg", "--no-overwrites", "--load-info-json", info))
 	if e != nil {
 		return e
 	}
@@ -279,9 +288,7 @@ func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, name, info, l
 	if e = r.encodeClassic(ctx, scratch, input, filepath.Join(dir, out), art, "caption.vtt", codec, position); e != nil {
 		return e
 	}
-	if output != nil {
-		*output = out
-	}
+	*output = out
 	return os.Rename(alias, filepath.Join(dir, sub))
 }
 
