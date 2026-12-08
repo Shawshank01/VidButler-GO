@@ -176,3 +176,128 @@ func TestCancelledBackoff(t *testing.T) {
 		t.Fatal("cancellation stalled")
 	}
 }
+
+func TestParseGoogleRetryDelay(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  time.Duration
+		ok    bool
+	}{
+		{"5s", 5 * time.Second, true},
+		{" 1.25s ", 1250 * time.Millisecond, true},
+		{"250ms", 250 * time.Millisecond, true},
+		{"0s", 0, true},
+		{"-5s", 0, false},
+		{"5m", 0, false},
+		{"soon", 0, false},
+	} {
+		got, ok := parseGoogleRetryDelay(tc.input)
+		if ok != tc.ok || got != tc.want {
+			t.Fatalf("parseGoogleRetryDelay(%q) = (%v, %v), want (%v, %v)", tc.input, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestVertexAIRetryInfoFromBody(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(429)
+			io.WriteString(w, `[{"error":{"code":429,"message":"Resource exhausted. Please try again later.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"0.02s"},{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"RequestsPerMinutePerProject"}]}]}}]`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"Recovered"}]},"finishReason":"STOP"}]}`)
+	}))
+	defer srv.Close()
+
+	c, err := NewClient("vertex-ai", settings.Config{}, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.endpoint = srv.URL
+	c.retryBaseDelay = 60 * time.Second
+	var retries []int64
+	ctx := WithEvents(t.Context(), func(event map[string]any) {
+		if event["type"] == "retrying" {
+			if ms, ok := event["delayMs"].(int64); ok {
+				retries = append(retries, ms)
+			}
+		}
+	})
+	started := time.Now()
+	reply, err := c.Chat(ctx, []Message{{Role: "user", Text: "hello"}}, nil, nil)
+	if err != nil || reply.Text != "Recovered" || attempts.Load() != 2 || len(retries) != 1 || retries[0] != 20 {
+		t.Fatal(reply, err, attempts.Load(), retries)
+	}
+	if time.Since(started) > 5*time.Second {
+		t.Fatal("RetryInfo delay did not override retryBaseDelay")
+	}
+
+	// RetryInfo > 60s fails immediately and surfaces the wait hint.
+	longSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(429)
+		io.WriteString(w, `{"error":{"message":"Resource exhausted.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"90s"}]}}`)
+	}))
+	defer longSrv.Close()
+	c.endpoint = longSrv.URL
+	c.retryBaseDelay = time.Millisecond
+	_, err = c.Chat(t.Context(), []Message{{Role: "user", Text: "hello"}}, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "Wait 90 s") {
+		t.Fatal(err)
+	}
+}
+
+func TestTransientVertexAIRateLimitAndDailyQuota(t *testing.T) {
+	transientBody := `{"error":{"code":429,"message":"Resource exhausted. Please try again later.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateContentRequestsPerMinutePerProject"}]}]}}`
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) <= 2 {
+			w.WriteHeader(429)
+			io.WriteString(w, transientBody)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"Done"}]},"finishReason":"STOP"}]}`)
+	}))
+	defer srv.Close()
+
+	c, err := NewClient("vertex-ai", settings.Config{}, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.endpoint = srv.URL
+	c.retryBaseDelay = time.Millisecond
+	reply, err := c.Chat(t.Context(), []Message{{Role: "user", Text: "hi"}}, nil, nil)
+	if err != nil || reply.Text != "Done" || calls.Load() != 3 {
+		t.Fatal(reply, err, calls.Load())
+	}
+
+	// Exhausting all retries includes the QuotaFailure ID in the returned error.
+	var failCalls atomic.Int32
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		failCalls.Add(1)
+		w.WriteHeader(429)
+		io.WriteString(w, transientBody)
+	}))
+	defer failSrv.Close()
+	c.endpoint = failSrv.URL
+	_, err = c.Chat(t.Context(), []Message{{Role: "user", Text: "hi"}}, nil, nil)
+	if err == nil || failCalls.Load() != 3 || !strings.Contains(err.Error(), "GenerateContentRequestsPerMinutePerProject") {
+		t.Fatal(err, failCalls.Load())
+	}
+
+	// PerDay hard quota fails immediately without retrying.
+	var dailyCalls atomic.Int32
+	dailySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dailyCalls.Add(1)
+		w.WriteHeader(429)
+		io.WriteString(w, `{"error":{"code":429,"message":"Resource exhausted. Please try again later.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateContentRequestsPerDayPerProject"}]}]}}`)
+	}))
+	defer dailySrv.Close()
+	c.endpoint = dailySrv.URL
+	_, err = c.Chat(t.Context(), []Message{{Role: "user", Text: "hi"}}, nil, nil)
+	if err == nil || dailyCalls.Load() != 1 {
+		t.Fatal(err, dailyCalls.Load())
+	}
+}
