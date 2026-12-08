@@ -38,6 +38,28 @@ func TestFollowupUsesOnlyAnUnambiguousUserURL(t *testing.T) {
 	if !strings.Contains(string(args), `"format_code":"313+140"`) || !strings.Contains(string(args), `"height":1440`) {
 		t.Fatal(string(args))
 	}
+	history[1].Text = "Download 2K from the video with 313+140 views"
+	args, _ = normalizeArgs(tool, json.RawMessage(`{"format_code":"313+140"}`), history)
+	if strings.Contains(string(args), `"format_code"`) || !strings.Contains(string(args), `"height":1440`) {
+		t.Fatal(string(args))
+	}
+	if _, err := tool.Prepare(args); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreviousURLDistinguishesWrappingParentheses(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{"Read this (https://example.test/v).", "https://example.test/v"},
+		{"Read this (https://example.test/a_(b)).", "https://example.test/a_(b)"},
+		{"Read https://example.test/a)", "https://example.test/a)"},
+		{"Read [this](https://example.test/a_(b))", "https://example.test/a_(b)"},
+	} {
+		history := []Message{{Role: "user", Text: tc.text}}
+		if got := previousURL(history); got != tc.want || foreign(history, got) {
+			t.Errorf("%q resolved to %q, want %q from the user", tc.text, got, tc.want)
+		}
+	}
 }
 
 type chatFunc func(context.Context, []Message) (Message, error)
@@ -76,16 +98,27 @@ func TestInterruptedTurnKeepsCompletedToolResults(t *testing.T) {
 func TestEmptyReplyRetriesOnce(t *testing.T) {
 	var agent Agent
 	attempts := 0
-	provider := chatFunc(func(context.Context, []Message) (Message, error) {
+	provider := chatFunc(func(_ context.Context, history []Message) (Message, error) {
 		attempts++
 		if attempts == 1 {
-			return Message{}, emptyReply
+			stream := newStream("gemini", nil)
+			if err := stream.event([]byte(`{"type":"interaction.completed","interaction":{"id":"empty-interaction"}}`)); err != nil {
+				t.Fatal(err)
+			}
+			return stream.finish()
+		}
+		if len(history) != 3 || history[1].Role != "assistant" || history[1].Interaction != "empty-interaction" ||
+			history[2].Role != "user" || history[2].Text != emptyAnswerRetryPrompt {
+			t.Fatal(history)
 		}
 		return Message{Text: "Here is the answer."}, nil
 	})
 	text, err := agent.Turn(t.Context(), provider, nil, "What formats are supported?", "risky", nil, nil)
 	if err != nil || attempts != 2 || text != "Here is the answer." {
 		t.Fatal(text, attempts, err)
+	}
+	if len(agent.history) != 2 || agent.history[0].Text != "What formats are supported?" {
+		t.Fatal(agent.history)
 	}
 }
 

@@ -27,6 +27,20 @@ func ValidateFileHint(value string) error {
 	return nil
 }
 
+func ValidateLang(value string) error {
+	if !language.MatchString(value) {
+		return ValidationError(`"lang" must be a language code such as "en" or "zh-Hans".`)
+	}
+	return nil
+}
+
+func ValidateFormatCode(value string) error {
+	if !formatCode.MatchString(value) {
+		return ValidationError(`"format_code" must be a format code from list_formats, such as "137+140" or "bestaudio".`)
+	}
+	return nil
+}
+
 func ValidateTimestamp(value, name string) error {
 	if _, err := seconds(value); err != nil {
 		return ValidationError(fmt.Sprintf("%q must be a non-negative timestamp in seconds, M:SS or H:MM:SS, optionally with up to three decimal places.", name))

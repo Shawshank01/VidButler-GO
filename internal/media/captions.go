@@ -77,6 +77,10 @@ func unavailableTrack(lang string, tracks []Track) error {
 }
 
 func (r *Runner) resolveSubtitle(ctx context.Context, c Context, link, lang string) (Track, error) {
+	lang = strings.TrimSpace(lang)
+	if err := ValidateLang(lang); err != nil {
+		return Track{}, err
+	}
 	tracks, err := r.Tracks(ctx, c, link)
 	if err != nil {
 		return Track{}, err
@@ -309,6 +313,12 @@ func (r *Runner) Transcript(ctx context.Context, c Context, link, lang string) (
 }
 
 func (r *Runner) TimedTranscript(ctx context.Context, c Context, link, lang string) (CaptionTranscript, error) {
+	lang = strings.TrimSpace(lang)
+	if lang != "" {
+		if err := ValidateLang(lang); err != nil {
+			return CaptionTranscript{}, err
+		}
+	}
 	dir, e := os.MkdirTemp("", "vidbutler-transcript-")
 	if e != nil {
 		return CaptionTranscript{}, e

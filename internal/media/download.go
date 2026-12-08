@@ -120,8 +120,8 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 			selector = "bv*[vcodec^=avc]+ba[acodec^=mp4a]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
 		}
 		if o.FormatCode != "" {
-			if !formatCode.MatchString(o.FormatCode) {
-				return nil, ValidationError(`"format_code" must be a format code from list_formats, such as "137+140" or "bestaudio".`)
+			if err := ValidateFormatCode(o.FormatCode); err != nil {
+				return nil, err
 			}
 			if filter != "" {
 				return nil, ErrFormatResolutionConflict
@@ -145,8 +145,8 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 	case "download_thumbnail":
 		a = append(a, "--write-thumbnail", "--skip-download")
 	case "download_subtitles":
-		if !language.MatchString(o.Lang) {
-			return nil, ValidationError(`"lang" must be a language code such as "en" or "zh-Hans".`)
+		if err := ValidateLang(o.Lang); err != nil {
+			return nil, err
 		}
 		a = append(a, "--write-subs", "--write-auto-subs", "--sub-langs", "^"+o.Lang+"$", "--skip-download", "--convert-subs", "vtt")
 	default:
@@ -184,7 +184,7 @@ func (r *Runner) fetch(ctx context.Context, c Context, kind string, o DownloadOp
 			return nil, err
 		}
 		var err error
-		track, err = r.resolveSubtitle(ctx, c, o.URL, strings.TrimSpace(o.Lang))
+		track, err = r.resolveSubtitle(ctx, c, o.URL, o.Lang)
 		if err != nil {
 			return nil, err
 		}

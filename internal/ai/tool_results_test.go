@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -22,6 +23,7 @@ func TestMediaToolSummariesReachRenderer(t *testing.T) {
 	bin := t.TempDir()
 	for name, script := range map[string]string{
 		"yt-dlp": `case " $* " in
+  *' --dump-single-json '*' https://example.test/no-duration-string '*) printf '%s\n' '{"title":"Fallback fixture","duration":12.7}'; exit ;;
   *' --dump-single-json '*) printf '%s\n' '{"title":"Fixture video","duration":12.7,"duration_string":"0:13","subtitles":{"en":[{"name":"English"}]},"automatic_captions":{"en-orig":[{"name":"English (Original)"}]}}'; exit ;;
 esac
 printf 'WEBVTT\n\n00:01.000 --> 00:02.500\nCafé\n\n00:04.000 --> 00:06.000\nNext\n' > caption.en.vtt`,
@@ -54,14 +56,16 @@ printf 'WEBVTT\n\n00:01.000 --> 00:02.500\nCafé\n\n00:04.000 --> 00:06.000\nNex
 		{"delete", "delete_files", json.RawMessage(`{"files":["clip.mp4","missing.mp4","subdir","../outside.mp4",7]}`)},
 	}
 	expected := map[string]fields{
-		"info":       {"title": "Fixture video"},
-		"subtitles":  {"subtitle_count": 1},
-		"list":       {"total_files": 52},
-		"probe":      {"message": "640×480 · h264 · aac"},
-		"transcript": {"from": "00:01.000", "through": "00:06.000"},
-		"page":       {"from": "00:04.000", "through": "00:06.000"},
-		"delete":     {"deleted_count": 1, "skipped_count": 4},
+		"info":          {"title": "Fixture video"},
+		"info-fallback": {"title": "Fallback fixture"},
+		"subtitles":     {"subtitle_count": 1},
+		"list":          {"total_files": 52},
+		"probe":         {"message": "640×480 · h264 · aac"},
+		"transcript":    {"from": "00:01.000", "through": "00:06.000"},
+		"page":          {"from": "00:04.000", "through": "00:06.000"},
+		"delete":        {"deleted_count": 1, "skipped_count": 4},
 	}
+	calls = append(calls, Call{"info-fallback", "get_online_video_info", json.RawMessage(`{"url":"https://example.test/no-duration-string"}`)})
 	var modelResults map[string]string
 	provider := chatFunc(func(_ context.Context, history []Message) (Message, error) {
 		if history[len(history)-1].Role == "user" {
@@ -97,6 +101,7 @@ printf 'WEBVTT\n\n00:01.000 --> 00:02.500\nCafé\n\n00:04.000 --> 00:06.000\nNex
 		t.Fatal(modelResults["list"], err)
 	}
 	if !strings.Contains(modelResults["info"], `"duration":"0:13"`) ||
+		!strings.Contains(modelResults["info-fallback"], `"duration":"00:13"`) ||
 		!strings.Contains(modelResults["subtitles"], `"is_auto_generated":false`) ||
 		strings.Contains(modelResults["subtitles"], "en-orig") {
 		t.Fatal(modelResults["info"], modelResults["subtitles"])
@@ -115,5 +120,100 @@ printf 'WEBVTT\n\n00:01.000 --> 00:02.500\nCafé\n\n00:04.000 --> 00:06.000\nNex
 	if !strings.Contains(modelResults["transcript"], "Café") || !strings.Contains(modelResults["page"], "Next") ||
 		!strings.Contains(modelResults["probe"], `"duration":"00:10"`) {
 		t.Fatal(modelResults)
+	}
+}
+
+func TestMediaToolRequirementsAndEarlyValidation(t *testing.T) {
+	tools := make(map[string]Tool)
+	for _, tool := range MediaTools(&media.Runner{}, media.Context{Folder: t.TempDir()}) {
+		tools[tool.Name] = tool
+	}
+	for _, name := range []string{"get_local_media_info", "reencode_mp4", "extract_audio_from_file", "delete_files"} {
+		key := "file"
+		if name == "delete_files" {
+			key = "files"
+		}
+		if required, _ := tools[name].Parameters["required"].([]string); !slices.Equal(required, []string{key}) {
+			t.Errorf("%s required: %v", name, required)
+		}
+		action, err := tools[name].Prepare(json.RawMessage(`{}`))
+		if name == "reencode_mp4" && err == nil || name != "reencode_mp4" && err != nil {
+			t.Errorf("%s Prepare({}): %v", name, err)
+		}
+		if name == "delete_files" && action.Immediate == nil {
+			t.Error("empty delete selection did not reach its fallback")
+		}
+	}
+	const url = `"url":"https://example.test/v"`
+	for _, name := range []string{"download_subtitles", "download_with_hardsub", "get_video_transcript", "download_video"} {
+		key := "lang"
+		if name == "download_video" {
+			key = "format_code"
+		}
+		args := json.RawMessage(fmt.Sprintf(`{%s,%q:"--invalid"}`, url, key))
+		var validation media.ValidationError
+		if _, err := tools[name].Prepare(args); !errors.As(err, &validation) || !strings.Contains(string(validation), key) {
+			t.Errorf("%s: expected validation for %s, got %v", name, key, err)
+		}
+	}
+}
+
+func TestToolResultDefensiveBounds(t *testing.T) {
+	width, height := 640, 0
+	info := media.LocalInfo{File: "clip.mp4", Video: map[string]any{"width": &width, "height": &height, "codec": "h264"}}
+	if summary := localMediaSummary(info); summary != "h264" {
+		t.Fatal(summary)
+	}
+	data, _ := json.Marshal(strings.Repeat("café ", 200))
+	for _, limit := range []int{2, 20, 50, 100, 301} {
+		result := shapeResult(data, limit)
+		if len(result) > limit || !json.Valid(result) {
+			t.Errorf("limit %d: %s", limit, result)
+		}
+	}
+	if result := shapeResult(data, 0); len(result) != 0 {
+		t.Fatal(result)
+	}
+	if utf8Suffix("é", 1) != "" || utf8Suffix("é", 0) != "" || utf8Suffix("é", 10) != "é" ||
+		utf8Prefix("é", 1) != "" || utf8Prefix("é", 10) != "é" {
+		t.Fatal("UTF-8 slice crossed a rune boundary")
+	}
+}
+
+func TestTranscriptProviderFailureEndsTurnAfterToolResult(t *testing.T) {
+	for _, status := range []int{401, 429} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			original := &ProviderHTTPError{Status: status}
+			tool := Tool{Declaration: Declaration{Name: "get_video_transcript"}, Prepare: func(json.RawMessage) (Action, error) {
+				return Action{Run: func(context.Context) (any, error) {
+					return nil, fmt.Errorf("caption notes: %w", original)
+				}}, nil
+			}}
+			modelCalls := 0
+			provider := chatFunc(func(context.Context, []Message) (Message, error) {
+				modelCalls++
+				return Message{Calls: []Call{
+					{"transcript", tool.Name, json.RawMessage(`{}`)},
+					{"pending", tool.Name, json.RawMessage(`{}`)},
+				}}, nil
+			})
+			var result fields
+			ctx := WithEvents(t.Context(), func(event fields) {
+				if event["type"] == "tool_result" {
+					if event["id"] != "transcript" || event["ok"] != false {
+						t.Errorf("unexpected tool result: %v", event)
+					}
+					result, _ = event["result"].(fields)
+				}
+			})
+			var agent Agent
+			_, err := agent.Turn(ctx, provider, []Tool{tool}, "Summarize", "never", nil, nil)
+			if !errors.Is(err, original) || modelCalls != 1 || result["error"] != "Could not summarize the complete caption track." {
+				t.Fatal(err, modelCalls, result)
+			}
+			if len(agent.history) != 5 || agent.history[2].ID != "transcript" || agent.history[3].ID != "pending" {
+				t.Fatal(agent.history)
+			}
+		})
 	}
 }

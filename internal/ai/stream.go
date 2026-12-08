@@ -229,12 +229,12 @@ func (s *streamState) finish() (Message, error) {
 	if !s.done || len(s.pending) > 0 {
 		return Message{}, invalid
 	}
-	if len(s.calls) == 0 && strings.TrimSpace(s.text.String()) == "" {
-		return Message{}, emptyReply
-	}
 	m := Message{Role: "assistant", Text: s.text.String(), Interaction: s.interaction}
 	if len(s.parts) > 0 {
 		m.Native, _ = json.Marshal(s.parts)
+	}
+	if len(s.calls) == 0 && strings.TrimSpace(m.Text) == "" {
+		return m, emptyReply
 	}
 	var indices []int
 	for i := range s.calls {

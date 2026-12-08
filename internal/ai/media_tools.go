@@ -100,7 +100,7 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		{"reencode_mp4", "Re-encode to H.264/AAC. An MP4 input is replaced after successful encoding.", "file", true},
 		{"extract_audio_from_file", "Extract audio from a local file.", "file format", false},
 	} {
-		tools = append(tools, define(s.name, s.desc, props(s.fields), nil, func(v fileInput) (Action, error) {
+		tools = append(tools, define(s.name, s.desc, props(s.fields), []string{"file"}, func(v fileInput) (Action, error) {
 			if s.risky {
 				if err := media.ValidateFileHint(v.File); err != nil {
 					return Action{}, err
@@ -121,7 +121,7 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 					return summarizedResult{fields{"ok": err == nil, "file": file, "files": []string{file}, "message": file}, fields{"message": file}}, err
 				}
 			}}, nil
-		}))
+		}, "file"))
 	}
 	tools = append(tools, define("download_with_hardsub", "Download fresh video and captions from a URL and burn the subtitles into a finished MP4. Existing files are kept in place.", props("url lang codec position"), []string{"url", "lang"}, func(v struct{ URL, Lang, Codec, Position string }) (Action, error) {
 		return Action{URL: v.URL, Risky: true, Run: func(ctx context.Context) (any, error) {
@@ -134,7 +134,7 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 				return summarizedResult{media.DownloadListing{OK: err == nil, Folder: c.Folder, Total: count, Files: files}, fields{"total_files": count}}, err
 			}}, nil
 		}),
-		define("delete_files", "Delete exact file names in the download folder.", props("files"), nil, func(v struct{ Files []json.RawMessage }) (Action, error) {
+		define("delete_files", "Delete exact file names in the download folder.", props("files"), []string{"files"}, func(v struct{ Files []json.RawMessage }) (Action, error) {
 			if len(v.Files) == 0 {
 				if _, count, err := media.ListWithCount(c.Folder); err == nil && count == 0 {
 					return Action{Immediate: fields{
@@ -152,7 +152,7 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 				}
 				return media.DeleteFiles(ctx, c.Folder, names)
 			}}, nil
-		}))
+		}, "files"))
 	cache := struct {
 		url, lang  string
 		pages      []media.CaptionPage

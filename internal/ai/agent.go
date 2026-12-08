@@ -16,6 +16,7 @@ import (
 )
 
 const StoppedText = "Stopped."
+const emptyAnswerRetryPrompt = "Please answer the user's request or call the appropriate tool. Do not leave the response empty."
 
 type Call struct {
 	ID, Name string
@@ -108,16 +109,25 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 		declarations = append(declarations, t.Declaration)
 	}
 	var retriedEmpty bool
+	var retryHistory []Message
 	var cookieGuidance string
 	const maxSteps = 8
 	for step := 0; step < maxSteps; step++ {
 		if e := ctx.Err(); e != nil {
 			return "", e
 		}
-		reply, e := p.Chat(ctx, history, declarations, delta)
+		modelHistory := history
+		if retryHistory != nil {
+			modelHistory, retryHistory = retryHistory, nil
+		}
+		reply, e := p.Chat(ctx, modelHistory, declarations, delta)
 		if errors.Is(e, emptyReply) || e == nil && len(reply.Calls) == 0 && strings.TrimSpace(reply.Text) == "" {
 			if !retriedEmpty && step < maxSteps-1 {
 				retriedEmpty = true
+				// Keep the retry prompt out of the conversation used to infer tool arguments.
+				retryHistory = append(slices.Clone(history),
+					Message{Role: "assistant", Native: reply.Native, Interaction: reply.Interaction},
+					Message{Role: "user", Text: emptyAnswerRetryPrompt})
 				continue
 			}
 			reply = Message{Text: "The model returned no response. Try again or select another model."}
@@ -150,6 +160,7 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 				return "", ctx.Err()
 			}
 			result := any(map[string]string{"error": "unknown tool"})
+			var providerFailure error
 			if t, ok := registry[call.Name]; ok {
 				args, inferredDelete := normalizeArgs(t, call.Args, history)
 				history[assistantIndex].Calls[i].Args = args
@@ -188,8 +199,12 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 							result, payload = splitToolResult(call.Name, result)
 						} else {
 							detail := media.Diagnostic(e)
+							var providerHTTP *ProviderHTTPError
 							if ctx.Err() == nil {
-								if summary, guidance := macCookieGuidance(e); guidance != "" {
+								if errors.As(e, &providerHTTP) {
+									detail = "Could not summarize the complete caption track."
+									providerFailure = e
+								} else if summary, guidance := macCookieGuidance(e); guidance != "" {
 									detail, cookieGuidance = summary, guidance
 									cookieFailures++
 								}
@@ -219,6 +234,9 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 			}
 			data = shapeResult(data, limit)
 			history = append(history, Message{Role: "tool", ID: call.ID, Name: call.Name, Text: string(data)})
+			if providerFailure != nil {
+				return "", providerFailure
+			}
 		}
 		if ctx.Err() == nil && cookieFailures == len(reply.Calls) {
 			history = append(history, Message{Role: "assistant", Text: cookieGuidance})

@@ -309,8 +309,8 @@ func (r *Runner) Info(ctx context.Context, c Context, link string) (Info, error)
 	m.Info.OK = e == nil
 	if m.DurationString != "" {
 		m.Info.Duration = m.DurationString
-	} else if m.DurationSeconds != nil {
-		m.Info.Duration = displayDuration(*m.DurationSeconds)
+	} else if m.DurationSeconds != nil && *m.DurationSeconds >= 0 && *m.DurationSeconds < math.MaxInt64 {
+		m.Info.Duration = displayDuration(math.Round(*m.DurationSeconds))
 	} else {
 		m.Info.Duration = "NA"
 	}

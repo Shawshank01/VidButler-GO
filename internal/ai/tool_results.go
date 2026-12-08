@@ -45,10 +45,10 @@ func splitToolResult(name string, result any) (any, fields) {
 
 func localMediaSummary(info media.LocalInfo) string {
 	var parts []string
-	if width, _ := info.Video["width"].(*int); width != nil {
-		if height, _ := info.Video["height"].(*int); height != nil {
-			parts = append(parts, fmt.Sprintf("%d×%d", *width, *height))
-		}
+	width, _ := info.Video["width"].(*int)
+	height, _ := info.Video["height"].(*int)
+	if width != nil && *width > 0 && height != nil && *height > 0 {
+		parts = append(parts, fmt.Sprintf("%d×%d", *width, *height))
 	}
 	for _, stream := range []map[string]any{info.Video, info.Audio} {
 		if codec, _ := stream["codec"].(string); codec != "" {
@@ -65,6 +65,9 @@ func localMediaSummary(info media.LocalInfo) string {
 func shapeResult(data []byte, limit int) []byte {
 	if len(data) <= limit {
 		return data
+	}
+	if limit < 2 {
+		return nil
 	}
 	var result map[string]json.RawMessage
 	if json.Unmarshal(data, &result) == nil {
@@ -87,25 +90,30 @@ func shapeResult(data []byte, limit int) []byte {
 		partial["ok"] = ok
 	}
 	original := string(data)
-	for keep := limit - 100; ; keep = keep * 4 / 5 {
+	for keep := limit; keep > 0; keep = keep * 4 / 5 {
 		partial["partial_json"] = utf8Prefix(original, keep)
 		shaped, _ := json.Marshal(partial)
 		if len(shaped) <= limit {
 			return shaped
 		}
 	}
+	if marker := []byte(`{"truncated":true}`); len(marker) <= limit {
+		return marker
+	}
+	return []byte("{}")
 }
 
 func utf8Prefix(text string, end int) string {
-	for end < len(text) && !utf8.RuneStart(text[end]) {
+	end = max(0, min(end, len(text)))
+	for end > 0 && end < len(text) && !utf8.RuneStart(text[end]) {
 		end--
 	}
 	return text[:end]
 }
 
 func utf8Suffix(text string, length int) string {
-	start := len(text) - length
-	for !utf8.RuneStart(text[start]) {
+	start := len(text) - max(0, min(length, len(text)))
+	for start < len(text) && !utf8.RuneStart(text[start]) {
 		start++
 	}
 	return text[start:]

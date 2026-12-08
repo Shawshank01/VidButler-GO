@@ -53,8 +53,10 @@ func foreign(history []Message, value string) bool {
 	}
 	for _, m := range history {
 		if m.Role == "user" {
-			for _, u := range webURLs.FindAllString(m.Text, -1) {
-				if canonicalURL(u) == target || canonicalURL(strings.TrimRight(u, ".,;:!?)]}")) == target {
+			for _, match := range webURLs.FindAllStringIndex(m.Text, -1) {
+				u := m.Text[match[0]:match[1]]
+				if canonicalURL(u) == target || userURL(m.Text, match) == target ||
+					canonicalURL(strings.TrimRight(u, ".,;:!?)]}")) == target {
 					return false
 				}
 			}
@@ -69,9 +71,8 @@ func previousURL(history []Message) string {
 			continue
 		}
 		found := ""
-		for _, raw := range webURLs.FindAllString(history[i].Text, -1) {
-			// A closing parenthesis can be part of the address.
-			if u := canonicalURL(strings.TrimRight(raw, ".,;:!")); u != "" {
+		for _, match := range webURLs.FindAllStringIndex(history[i].Text, -1) {
+			if u := userURL(history[i].Text, match); u != "" {
 				if found != "" && found != u {
 					return ""
 				}
@@ -83,6 +84,15 @@ func previousURL(history []Message) string {
 		}
 	}
 	return ""
+}
+
+func userURL(text string, match []int) string {
+	raw := strings.TrimRight(text[match[0]:match[1]], ".,;:!")
+	if match[0] > 0 && text[match[0]-1] == '(' && strings.HasSuffix(raw, ")") &&
+		strings.Count(raw, ")") > strings.Count(raw, "(") {
+		raw = strings.TrimSuffix(raw, ")")
+	}
+	return canonicalURL(raw)
 }
 
 func previousFile(history []Message, userText string) string {
@@ -222,9 +232,9 @@ func normalizeArgs(tool Tool, raw json.RawMessage, history []Message) (json.RawM
 	if video {
 		explicitHeight := applyRequestedHeight(args, request)
 		if tool.Name == "download_video" && (explicitHeight || missingArg(args["format_code"])) {
-			code := requestedFormat(request)
+			code := requestedFormat(request, !explicitHeight)
 			if code == "" && !explicitHeight && acceptance.MatchString(strings.TrimSpace(request)) {
-				code = requestedFormat(assistantText)
+				code = requestedFormat(assistantText, true)
 			}
 			if code != "" {
 				args["format_code"] = code
@@ -488,12 +498,14 @@ func parseVideoHeight(value string) int {
 	return 0
 }
 
-func requestedFormat(text string) string {
+func requestedFormat(text string, allowPair bool) string {
 	if match := namedFormat.FindStringSubmatch(text); len(match) > 1 && strings.ContainsAny(match[1], "0123456789") && !exactHeight.MatchString(match[1]) {
 		return match[1]
 	}
-	if match := pairedFormat.FindStringSubmatch(text); len(match) > 1 {
-		return match[1]
+	if allowPair {
+		if match := pairedFormat.FindStringSubmatch(text); len(match) > 1 {
+			return match[1]
+		}
 	}
 	return ""
 }

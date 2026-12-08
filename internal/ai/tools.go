@@ -3,6 +3,7 @@ package ai
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Shawshank01/VidButler-GO/internal/media"
@@ -10,7 +11,7 @@ import (
 
 type fields = map[string]any
 
-func define[T any](name, desc string, props fields, required []string, build func(T) (Action, error)) Tool {
+func define[T any](name, desc string, props fields, required []string, build func(T) (Action, error), optionalAtRuntime ...string) Tool {
 	schema := fields{"type": "object", "properties": props}
 	if len(required) > 0 {
 		schema["required"] = required
@@ -38,7 +39,7 @@ func define[T any](name, desc string, props fields, required []string, build fun
 			clean[key] = value
 		}
 		for _, key := range required {
-			if clean[key] == nil {
+			if clean[key] == nil && !slices.Contains(optionalAtRuntime, key) {
 				return Action{}, media.ValidationError(fmt.Sprintf("%q is required.", key))
 			}
 		}
@@ -73,6 +74,12 @@ func validateArgument(key string, raw json.RawMessage, property fields) (json.Ra
 			}
 		case "start_time", "end_time":
 			err = media.ValidateTimestamp(value, key)
+		case "lang":
+			err = media.ValidateLang(value)
+		case "format_code":
+			if value != "" {
+				err = media.ValidateFormatCode(value)
+			}
 		}
 		if err != nil {
 			return nil, err

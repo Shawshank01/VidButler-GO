@@ -37,6 +37,21 @@ func TestDownloadValidation(t *testing.T) {
 	}
 }
 
+func TestInvalidLanguageIsRejectedBeforeLookingUpSubtitles(t *testing.T) {
+	r := Runner{ToolsDir: "relative-tools-dir"}
+	c := Context{}
+	const link, lang = "https://example.test/video", "en,all"
+	_, download := r.Fetch(t.Context(), c, "download_subtitles", DownloadOptions{URL: link, Lang: lang})
+	_, hardsub := r.HardsubResult(t.Context(), c, link, lang, "", "")
+	_, transcript := r.TimedTranscript(t.Context(), c, link, lang)
+	for _, err := range []error{download, hardsub, transcript} {
+		var validation ValidationError
+		if !errors.As(err, &validation) || err != ValidateLang(lang) {
+			t.Errorf("expected a language validation error, got %v", err)
+		}
+	}
+}
+
 func TestDownloadStageReusesOnlyMatchingFiles(t *testing.T) {
 	folder := t.TempDir()
 	r := new(Runner)
