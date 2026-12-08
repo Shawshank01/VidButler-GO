@@ -37,6 +37,49 @@ func TestDownloadValidation(t *testing.T) {
 	}
 }
 
+func TestDownloadOutputFlags(t *testing.T) {
+	const title = "%(title).140B [%(id).40B]"
+	const mp4Sort = "res,vcodec:h264,ext:mp4:m4a"
+	for _, tc := range []struct {
+		name, tool string
+		options    DownloadOptions
+		include    []string
+		exclude    []string
+	}{
+		{"default video", "download_video", DownloadOptions{}, []string{"--format-sort", mp4Sort, "--remux-video"}, []string{"-o"}},
+		{"compatible video", "download_video", DownloadOptions{Compatible: true}, []string{"--format-sort", mp4Sort}, []string{"-o"}},
+		{"exact height", "download_video", DownloadOptions{Height: 720}, []string{"-o", title + " [720p].%(ext)s", "mp4/mkv", mp4Sort}, nil},
+		{"height cap", "download_video", DownloadOptions{MaxHeight: 1080}, []string{"mp4/mkv", mp4Sort}, []string{"-o"}},
+		{"MP3 cover", "download_audio", DownloadOptions{Format: "mp3"}, []string{"--convert-thumbnails", "jpg", "--embed-thumbnail"}, []string{"-o"}},
+		{"M4A cover", "download_audio", DownloadOptions{Format: "m4a"}, []string{"--convert-thumbnails", "jpg", "--embed-thumbnail"}, []string{"-o"}},
+		{"best audio", "download_audio", DownloadOptions{}, nil, []string{"--embed-thumbnail", "-o"}},
+		{"WebM clip", "download_section", DownloadOptions{MediaType: "video", Container: "webm", MaxHeight: 720, Start: "1", End: "2"},
+			[]string{"--recode-video", "--no-overwrites", title + " [clip 1-2 video webm 720p-max].%(ext)s"}, []string{"--remux-video", "--embed-thumbnail"}},
+		{"MP4 clip", "download_section", DownloadOptions{MediaType: "video", Start: "1", End: "2"},
+			[]string{"--remux-video", mp4Sort, title + " [clip 1-2 video mp4].%(ext)s"}, []string{"--embed-thumbnail"}},
+		{"M4A clip", "download_section", DownloadOptions{MediaType: "audio", Format: "m4a", Start: "1", End: "2"},
+			[]string{title + " [clip 1-2 audio m4a].%(ext)s"}, []string{"--embed-thumbnail"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.options.URL = "https://example.test/video"
+			args, err := tc.options.flags(tc.tool, Context{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, flag := range tc.include {
+				if !slices.Contains(args, flag) {
+					t.Errorf("missing %q in %v", flag, args)
+				}
+			}
+			for _, flag := range append(tc.exclude, "--restrict-filenames") {
+				if slices.Contains(args, flag) {
+					t.Errorf("unexpected %q in %v", flag, args)
+				}
+			}
+		})
+	}
+}
+
 func TestInvalidLanguageIsRejectedBeforeLookingUpSubtitles(t *testing.T) {
 	r := Runner{ToolsDir: "relative-tools-dir"}
 	c := Context{}

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -53,11 +54,15 @@ func TestMediaRoundTrip(t *testing.T) {
 	}
 	data, _ := os.ReadFile(src)
 	os.WriteFile(filepath.Join(folder, "tone.wav"), data, 0600)
-	r := Runner{}
+	var progress []string
+	r := Runner{OnProgress: func(line string) { progress = append(progress, line) }}
 	c := Context{Folder: folder}
 	name, e := r.Audio(t.Context(), c, "tone.wav", "mp3")
 	if e != nil || name != "tone.mp3" {
 		t.Fatal(name, e)
+	}
+	if len(progress) == 0 || !strings.HasPrefix(progress[len(progress)-1], "[ffmpeg] 100.0%") {
+		t.Fatal(progress)
 	}
 	name, e = r.Audio(t.Context(), c, "TONE", "mp3")
 	if e != nil || name != "tone_audio.mp3" {

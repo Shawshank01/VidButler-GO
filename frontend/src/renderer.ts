@@ -553,11 +553,13 @@ window.runCommand = async function () {
 
     const isFormatList = action === 'List Formats';
     const operation = isFormatList ? 'formats' : action === 'Download Thumbnail' ? 'thumbnail' : action === 'Download & Re-encode as high quality MP4 (H.264/AAC)' ? 'download-to-reencode' : 'download';
-    const commandLine = action;
+    const actionLabel = classicElement<HTMLSelectElement>('action').selectedOptions[0]?.textContent?.trim() || action;
+    const commandLine = `${classicText('runningCommand')} yt-dlp · ${actionLabel}`;
     const outputElement = classicElement('output');
 
     progressHandler = window.vidButler.onProgress((progress) => {
-        outputElement.textContent = commandLine + '\n' + progress;
+        const status = progress === 'detectingFormat' ? classicText('detectingFormat') : progress;
+        outputElement.textContent = commandLine + '\n' + status;
         updateDownloadProgress(progress);
     });
 
@@ -583,15 +585,8 @@ window.runCommand = async function () {
         const resultOutput = res.output || '';
         const isCancelled = res.cancelled;
         const isError = !res.success && !isCancelled;
-        const cleanResult = isFormatList ? resultOutput : cleanYtDlpResult(resultOutput);
-        if (isFormatList && res.success && !isCancelled) {
-            const table = document.createElement('pre');
-            table.className = 'format-table';
-            table.textContent = cleanResult;
-            outputElement.replaceChildren(table);
-        } else {
-            outputElement.textContent = commandLine + '\n' + cleanResult;
-        }
+        const cleanResult = isFormatList ? resultOutput.trim() : cleanYtDlpResult(resultOutput);
+        outputElement.textContent = commandLine + '\n' + cleanResult;
 
         if (isFormatList) {
             handleFormatListSelection(resultOutput, isCancelled, isError);

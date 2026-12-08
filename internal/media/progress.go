@@ -21,6 +21,7 @@ type progressWriter struct {
 
 var rate = regexp.MustCompile(`^[0-9.]+(?:[KMGTPE]?i?B/s|x)$`)
 var eta = regexp.MustCompile(`^[0-9]{1,4}(?::[0-9]{2}){1,2}$`)
+var byteSize = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:[KMGTPE]i?)?B$`)
 
 func clockTime(s float64) string {
 	seconds := int(math.Round(s))
@@ -34,7 +35,15 @@ func (w *progressWriter) parse(line string) {
 			return
 		}
 		s := fmt.Sprintf("[download] %.1f%%", pct)
-		if len(cols) == 3 {
+		if len(cols) == 5 {
+			size, estimate := strings.TrimSpace(cols[3]), strings.TrimSpace(cols[4])
+			if byteSize.MatchString(size) {
+				s += " of " + size
+			} else if byteSize.MatchString(estimate) {
+				s += " of ~" + estimate
+			}
+		}
+		if len(cols) >= 3 {
 			speed := strings.TrimSpace(cols[1])
 			if rate.MatchString(speed) {
 				s += " at " + speed

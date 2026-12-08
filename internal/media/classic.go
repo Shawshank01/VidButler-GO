@@ -77,6 +77,10 @@ func (r *Runner) classicFormat(ctx context.Context, c Context, link, code string
 		}
 	}
 	r.formatMu.Unlock()
+	if r.OnProgress != nil && ctx.Err() == nil {
+		// The Classic renderer localizes this catalog key.
+		r.OnProgress("detectingFormat")
+	}
 	formats, e := r.Formats(ctx, c, link)
 	for _, f := range formats {
 		if f.Code == code {

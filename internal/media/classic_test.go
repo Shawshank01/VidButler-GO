@@ -552,8 +552,12 @@ func (w slowWriter) Write(p []byte) (int, error) {
 func TestClassicProgressAndDiagnostics(t *testing.T) {
 	var lines []string
 	w := progressWriter{emit: func(s string) { lines = append(lines, s) }, duration: 100}
-	w.Write([]byte("vidbutler-progress: 42.0%| 1.5MiB/s|00:12\nout_time_us=50000000\nspeed=2x\nprogress=continue\n"))
-	want := []string{"[download] 42.0% at 1.5MiB/s ETA 00:12", "[ffmpeg] 50.0% of ~01:40 (00:50) at 2x ETA 00:25"}
+	w.Write([]byte("vidbutler-progress: 42.0%| 1.5MiB/s|00:12| 20.25MiB|NA\n" +
+		"vidbutler-progress: 75.0%|NA|NA|NA| 2.85GiB\n" +
+		"vidbutler-progress: 80.0%|NA|NA|NA|NA\n" +
+		"out_time_us=50000000\nspeed=2x\nprogress=continue\n"))
+	want := []string{"[download] 42.0% of 20.25MiB at 1.5MiB/s ETA 00:12", "[download] 75.0% of ~2.85GiB",
+		"[download] 80.0%", "[ffmpeg] 50.0% of ~01:40 (00:50) at 2x ETA 00:25"}
 	if !slices.Equal(lines, want) {
 		t.Fatal(lines)
 	}

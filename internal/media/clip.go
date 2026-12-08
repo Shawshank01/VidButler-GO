@@ -7,6 +7,7 @@ import (
 	"math"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -216,6 +217,10 @@ func (r *Runner) clip(ctx context.Context, c Context, o DownloadOptions, base []
 	mac := runtime.GOOS == "darwin" && (mp4Video || (!video && o.Format == "m4a"))
 	vt := mac && video
 	at := mac
+	if mac && video && !slices.Contains(base, "--remux-video") {
+		// The macOS downloader writes an MP4 intermediate regardless of the source extension.
+		base = slices.Insert(base, len(base)-2, "--remux-video", "mp4")
+	}
 	for {
 		output := []string{"-abort_on", "empty_output"}
 		if mp4Video {
@@ -227,8 +232,6 @@ func (r *Runner) clip(ctx context.Context, c Context, o DownloadOptions, base []
 		if mac {
 			if vt {
 				output = append(output, "-c:v", "h264_videotoolbox", "-allow_sw", "1")
-			} else if video {
-				output = append(output, "-c:v", "libx264")
 			}
 			if at {
 				output = append(output, "-c:a", "aac_at", "-aac_at_mode", "cvbr")
@@ -242,13 +245,19 @@ func (r *Runner) clip(ctx context.Context, c Context, o DownloadOptions, base []
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		var message string
 		switch {
 		case vt && errors.Is(e, errVideoEncoder):
 			vt = false
+			message = "VideoToolbox could not encode this clip. Retrying with FFmpeg’s default encoder…"
 		case at && errors.Is(e, errAudioEncoder):
 			at = false
+			message = "AudioToolbox could not encode this clip. Retrying with FFmpeg’s native AAC encoder…"
 		default:
 			return files, e
+		}
+		if r.OnProgress != nil {
+			r.OnProgress(message)
 		}
 	}
 }

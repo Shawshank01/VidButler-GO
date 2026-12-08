@@ -375,6 +375,7 @@ func (r *Runner) encodeClassic(ctx context.Context, dir string, input *os.File, 
 				}
 			}
 			a = append(a, "-filter:v:0", filter, "-c:v:0", enc, "-tag:v:0", videoTag, "-b:v:0", bitrate)
+			a = append(a, "-abort_on", "empty_output_stream")
 		}
 		a = append(a, "-c:a", audio, "-b:a", "128k")
 		if audio == "aac_at" {

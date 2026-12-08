@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -109,4 +110,21 @@ func TestProbeReencodeAndClip(t *testing.T) {
 	if json.Unmarshal(metadata, &result) != nil || result.Format.Duration == "" {
 		t.Fatal("clip has no duration")
 	}
+	t.Run("WebM re-encodes MP4 streams", func(t *testing.T) {
+		encoders, err := exec.Command("ffmpeg", "-hide_banner", "-encoders").Output()
+		if err != nil || !strings.Contains(string(encoders), "libvpx-vp9") || !strings.Contains(string(encoders), "libopus") {
+			t.Skip("requires VP9 and Opus encoders")
+		}
+		files, err := r.Fetch(t.Context(), c, "download_section", DownloadOptions{
+			URL: srv.URL + "/sample.mp4", MediaType: "video", Container: "webm", Start: "0.2", End: "1.2",
+		})
+		if err != nil || len(files) != 1 || filepath.Ext(files[0]) != ".webm" {
+			t.Fatal(files, err)
+		}
+		info, err := r.LocalInfo(t.Context(), c, files[0])
+		video, audio := info.Video["codec"], info.Audio["codec"]
+		if err != nil || (video != "vp8" && video != "vp9" && video != "av1") || (audio != "opus" && audio != "vorbis") {
+			t.Fatal(info, err)
+		}
+	})
 }

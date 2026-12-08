@@ -71,6 +71,13 @@ for arg in "$@"; do
     exit 0
   fi
 done
+case "$*" in
+  *encoder-fallback*)
+    case "$*" in
+      *h264_videotoolbox*) printf '[h264_videotoolbox @ 0x1] Could not initialize encoder\n' >&2; exit 1 ;;
+      *aac_at*) printf 'Unknown encoder aac_at\n' >&2; exit 1 ;;
+    esac ;;
+esac
 : > clip.out
 `
 	if err := os.WriteFile(filepath.Join(toolsDir, "yt-dlp"), []byte(script), 0700); err != nil {
@@ -111,6 +118,37 @@ done
 		lines := strings.Split(strings.TrimSpace(string(logged)), "\n")
 		if len(lines) != 2 || !strings.Contains(lines[1], "-b:v 12000k") {
 			t.Fatalf("expected 12000k fallback:\n%s", logged)
+		}
+	})
+
+	t.Run("macOS encoder fallback keeps MP4 remux and reports both retries", func(t *testing.T) {
+		if runtime.GOOS != "darwin" {
+			t.Skip("exercises macOS clip encoders")
+		}
+		os.Remove(logFile)
+		var progress []string
+		r.OnProgress = func(line string) { progress = append(progress, line) }
+		defer func() { r.OnProgress = nil }()
+		files, err := r.Fetch(t.Context(), Context{Folder: t.TempDir()}, "download_section", DownloadOptions{
+			URL: "https://example.test/encoder-fallback", MediaType: "video", Height: 720, Start: "10", End: "20",
+		})
+		if err != nil || len(files) != 1 {
+			t.Fatal(files, err)
+		}
+		logged, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(logged)), "\n")
+		if len(lines) != 4 || !strings.Contains(lines[1], "-c:v h264_videotoolbox") ||
+			strings.Contains(lines[2], "-c:v ") || strings.Contains(lines[3], "-c:v ") ||
+			!strings.Contains(lines[2], "-c:a aac_at") || !strings.Contains(lines[3], "-c:a aac ") ||
+			!strings.Contains(lines[3], "--remux-video mp4 -- ") {
+			t.Fatal(string(logged))
+		}
+		if len(progress) != 2 || !strings.Contains(progress[0], "FFmpeg’s default encoder") ||
+			!strings.Contains(progress[1], "native AAC encoder") {
+			t.Fatal(progress)
 		}
 	})
 

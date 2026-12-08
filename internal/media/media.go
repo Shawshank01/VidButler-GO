@@ -3,6 +3,7 @@ package media
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -242,7 +244,7 @@ func (r *Runner) runTool(ctx context.Context, tool, dir string, args []string, i
 	}
 	if showProgress {
 		args = slices.DeleteFunc(args, func(s string) bool { return s == "--no-progress" })
-		args = append([]string{"--progress", "--newline", "--progress-template", "download:vidbutler-progress:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"}, args...)
+		args = append([]string{"--progress", "--newline", "--progress-template", "download:vidbutler-progress:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._total_bytes_str)s|%(progress._total_bytes_estimate_str)s"}, args...)
 	}
 	duration, _ := ctx.Value(encodeDuration{}).(float64)
 	encodeProgress := tool == "ffmpeg" && duration > 0 && r.OnProgress != nil
@@ -345,17 +347,35 @@ func (r *Runner) Audio(ctx context.Context, c Context, name, format string) (str
 			return e
 		}
 		defer input.Close()
-		native, e := r.run(ctx, "ffprobe", "", append(inputArgs(), "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "default=nw=1:nk=1"), input)
+		native, e := r.run(ctx, "ffprobe", "", append(inputArgs(), "-select_streams", "a:0", "-show_entries", "stream=codec_name,duration:format=duration", "-of", "json"), input)
 		if e != nil {
 			return e
+		}
+		var probe struct {
+			Streams []struct {
+				Codec    string `json:"codec_name"`
+				Duration string
+			}
+			Format struct{ Duration string }
+		}
+		if e = json.Unmarshal(native, &probe); e != nil {
+			return e
+		}
+		if len(probe.Streams) == 0 || probe.Streams[0].Codec == "" {
+			return ValidationError(fmt.Sprintf("No audio stream found in %q.", name))
+		}
+		stream := probe.Streams[0]
+		duration, _ := strconv.ParseFloat(stream.Duration, 64)
+		if !(duration > 0 && duration < math.MaxInt64) {
+			duration, _ = strconv.ParseFloat(probe.Format.Duration, 64)
+		}
+		if duration > 0 && duration < math.MaxInt64 {
+			ctx = context.WithValue(ctx, encodeDuration{}, duration)
 		}
 		if _, e = input.Seek(0, 0); e != nil {
 			return e
 		}
-		audioCodec := strings.ToLower(strings.TrimSpace(string(native)))
-		if audioCodec == "" {
-			return ValidationError(fmt.Sprintf("No audio stream found in %q.", name))
-		}
+		audioCodec := strings.ToLower(stream.Codec)
 		nativeExt := map[string]string{"aac": "m4a", "alac": "m4a", "mp3": "mp3", "opus": "opus", "flac": "flac", "vorbis": "ogg", "wav": "wav"}[audioCodec]
 		if strings.HasPrefix(audioCodec, "pcm_") {
 			nativeExt = "wav"

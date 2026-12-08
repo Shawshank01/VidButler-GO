@@ -61,8 +61,10 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 	} else {
 		a = append(a, "--playlist-items", "1")
 	}
-	template := "%(title).120B [%(id).40B]"
-	if kind == "download_section" {
+	const titleTemplate = "%(title).140B [%(id).40B]"
+	clip := kind == "download_section"
+	var template, span, variant string
+	if clip {
 		if strings.HasPrefix(c.Proxy, "socks") || o.Playlist {
 			return nil, ValidationError("Clipping is unavailable with a SOCKS proxy. Disable the proxy or use an HTTP proxy.")
 		}
@@ -77,9 +79,9 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 		if end <= start {
 			return nil, ValidationError("End time must be later than start time.")
 		}
-		span := fmt.Sprintf("%g-%g", start, end)
-		template += " [clip " + span + "]"
-		a = append(a, "--download-sections", "*"+span, "--force-keyframes-at-cuts", "--match-filters", fmt.Sprintf("duration>=?%fs", end))
+		endTime := strconv.FormatFloat(end, 'f', -1, 64)
+		span = strconv.FormatFloat(start, 'f', -1, 64) + "-" + endTime
+		a = append(a, "--no-overwrites", "--download-sections", "*"+span, "--force-keyframes-at-cuts", "--match-filters", "duration>=?"+endTime+"s")
 		if o.MediaType != "audio" && o.MediaType != "video" {
 			return nil, errors.New("invalid media type")
 		}
@@ -95,6 +97,10 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 			return nil, errors.New("invalid audio format")
 		}
 		a = append(a, "-f", "bestaudio/best", "-x", "--audio-format", format)
+		variant = "audio " + format
+		if !clip && (format == "mp3" || format == "m4a") {
+			a = append(a, "--convert-thumbnails", "jpg", "--embed-thumbnail")
+		}
 	case "download_video":
 		container := o.Container
 		if container == "" {
@@ -104,6 +110,7 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 			return nil, errors.New("invalid container")
 		}
 		filter := ""
+		variant = "video " + container
 		for _, height := range []int{o.Height, o.MaxHeight} {
 			if height != 0 && (height < 144 || height > 4320) {
 				return nil, errors.New("invalid resolution")
@@ -111,12 +118,16 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 		}
 		if o.Height > 0 {
 			filter = fmt.Sprintf("[height=%d]", o.Height)
-			template += fmt.Sprintf(" [%dp]", o.Height)
+			variant += fmt.Sprintf(" %dp", o.Height)
+			template = titleTemplate + fmt.Sprintf(" [%dp]", o.Height)
 		} else if o.MaxHeight > 0 {
 			filter = fmt.Sprintf("[height<=%d]", o.MaxHeight)
+			variant += fmt.Sprintf(" %dp-max", o.MaxHeight)
 		}
-		selector := "bv*" + filter + "+ba/b" + filter
-		if container == "mp4" && filter == "" {
+		var selector string
+		if filter != "" {
+			selector = "bv*" + filter + "+ba/b" + filter
+		} else if container == "mp4" {
 			selector = "bv*[vcodec^=avc]+ba[acodec^=mp4a]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
 		}
 		if o.FormatCode != "" {
@@ -134,12 +145,22 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 			}
 			selector = "bv*[vcodec^=avc]" + filter + "+ba[acodec^=mp4a]/b[vcodec^=avc][acodec^=mp4a]" + filter
 		}
-		if container == "mp4" && filter != "" && !o.Compatible && o.FormatCode == "" {
-			a = append(a, "-f", selector, "--merge-output-format", "mp4/mkv", "--format-sort", "res,vcodec:h264,ext:mp4:m4a")
-		} else {
-			a = append(a, "-f", selector, "--merge-output-format", container, "--remux-video", container)
+		if selector != "" {
+			a = append(a, "-f", selector)
 		}
-		if o.MediaType == "" && container != "webm" {
+		if container == "mp4" && filter != "" && !o.Compatible && o.FormatCode == "" {
+			a = append(a, "--merge-output-format", "mp4/mkv")
+		} else {
+			postprocess := "--remux-video"
+			if clip && container == "webm" {
+				postprocess = "--recode-video"
+			}
+			a = append(a, "--merge-output-format", container, postprocess, container)
+		}
+		if container == "mp4" {
+			a = append(a, "--format-sort", "res,vcodec:h264,ext:mp4:m4a")
+		}
+		if !clip && container != "webm" {
 			a = append(a, "--convert-thumbnails", "jpg", "--embed-thumbnail")
 		}
 	case "download_thumbnail":
@@ -152,7 +173,13 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 	default:
 		return nil, errors.New("unknown media operation")
 	}
-	return append(a, "--restrict-filenames", "-o", template+".%(ext)s", "--", o.URL), nil
+	if clip {
+		template = titleTemplate + " [clip " + span + " " + variant + "]"
+	}
+	if template != "" {
+		a = append(a, "-o", template+".%(ext)s")
+	}
+	return append(a, "--", o.URL), nil
 }
 
 var ErrFormatResolutionConflict = errors.New("choose either a resolution or an exact format code before downloading")
