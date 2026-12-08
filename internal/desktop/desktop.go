@@ -8,6 +8,7 @@ import (
 
 	"github.com/Shawshank01/VidButler-GO/internal/ai"
 	"github.com/Shawshank01/VidButler-GO/internal/backend"
+	"github.com/Shawshank01/VidButler-GO/internal/logging"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"net/url"
@@ -38,7 +39,10 @@ type Desktop struct {
 	packaging     packaging
 	updates       *appUpdates
 	mu            sync.Mutex
+	profileMu     sync.Mutex
 	task          *activeTask
+	queries       map[uint]*activeTask
+	clearWebData  bool
 }
 
 func window(ctx context.Context) (application.Window, error) {
@@ -49,43 +53,97 @@ func window(ctx context.Context) (application.Window, error) {
 	return w, nil
 }
 func (d *Desktop) begin(ctx context.Context, isAI bool) (context.Context, *activeTask, func(), error) {
+	return d.startTask(ctx, isAI, false)
+}
+
+func (d *Desktop) startTask(ctx context.Context, isAI, query bool) (context.Context, *activeTask, func(), error) {
 	w, e := window(ctx)
 	if e != nil {
 		return nil, nil, nil, e
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.task != nil {
+	if d.clearWebData || (d.task != nil && !(query && d.task.ai)) ||
+		(!isAI && !query && len(d.queries) > 0) || (query && d.queries[w.ID()] != nil) {
 		return nil, nil, nil, errors.New("another operation is running")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	t := &activeTask{window: w, cancel: cancel, ai: isAI}
-	d.task = t
+	if query {
+		if d.queries == nil {
+			d.queries = make(map[uint]*activeTask)
+		}
+		d.queries[w.ID()] = t
+	} else {
+		d.task = t
+	}
 	return ctx, t, func() {
 		cancel()
 		d.mu.Lock()
-		if d.task == t {
+		defer d.mu.Unlock()
+		if query {
+			delete(d.queries, w.ID())
+		} else if d.task == t {
 			d.task = nil
 		}
-		d.mu.Unlock()
 	}, nil
 }
+
 func (d *Desktop) cancelWindow(w application.Window) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if w != nil && d.cleanupOwner == w.ID() {
-		d.offered = nil
-	}
-	if w != nil && d.reusedOwner == w.ID() {
-		d.reused = nil
-	}
-	if d.task == nil || w == nil || d.task.window.ID() != w.ID() {
+	if w == nil {
 		return false
 	}
-	d.task.cancel()
-	return true
+	if d.cleanupOwner == w.ID() {
+		d.offered = nil
+	}
+	if d.reusedOwner == w.ID() {
+		d.reused = nil
+	}
+	query := d.queries[w.ID()]
+	if query != nil {
+		query.cancel()
+	}
+	if d.task != nil && d.task.window.ID() == w.ID() {
+		d.task.cancel()
+		return true
+	}
+	return query != nil
 }
-func (d *Desktop) Cancel(ctx context.Context) bool { w, _ := window(ctx); return d.cancelWindow(w) }
+
+func (d *Desktop) Cancel(ctx context.Context) bool {
+	w, err := window(ctx)
+	if err != nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.task != nil && d.task.window.ID() == w.ID() {
+		d.task.cancel()
+		return true
+	}
+	if query := d.queries[w.ID()]; query != nil {
+		query.cancel()
+		return true
+	}
+	return false
+}
+
+func (d *Desktop) CancelClassicQuery(ctx context.Context) bool {
+	w, err := window(ctx)
+	if err != nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if query := d.queries[w.ID()]; query != nil {
+		query.cancel()
+		return true
+	}
+	return false
+}
+
 func (d *Desktop) Confirm(ctx context.Context, id string, allow bool) bool {
 	w, e := window(ctx)
 	if e != nil {
@@ -158,7 +216,7 @@ func (d *Desktop) Chat(ctx context.Context, text string) (view, error) {
 }
 
 func chatFailure(err error) view {
-	detail := view{"kind": "error", "message": err.Error()}
+	detail := view{"kind": "error", "message": logging.RedactSecrets(err.Error())}
 	var contextErr *settings.ContextError
 	var historyChoice *backend.HistoryChoiceRequired
 	var configErr *ai.SettingsError
@@ -187,6 +245,18 @@ func (d *Desktop) Reset(ctx context.Context) bool {
 	d.core.Reset()
 	return true
 }
+func (d *Desktop) changeProfile(change func() error) error {
+	d.profileMu.Lock()
+	defer d.profileMu.Unlock()
+	d.mu.Lock()
+	deleted := d.clearWebData
+	d.mu.Unlock()
+	if deleted {
+		return errors.New("local data has been deleted")
+	}
+	return change()
+}
+
 func (d *Desktop) ChooseFolder(ctx context.Context) (string, error) {
 	w, e := window(ctx)
 	if e != nil {
@@ -194,7 +264,12 @@ func (d *Desktop) ChooseFolder(ctx context.Context) (string, error) {
 	}
 	dir, e := chooseDownloadFolder(w)
 	if e == nil && dir != "" {
-		e = d.core.Preferences.Update(func(p *settings.Preferences) error { p.Folder = dir; return nil })
+		if e = d.validateDownloadFolder(dir); e != nil {
+			return "", e
+		}
+		e = d.changeProfile(func() error {
+			return d.core.Preferences.Update(func(p *settings.Preferences) error { p.Folder = dir; return nil })
+		})
 	}
 	return dir, e
 }
@@ -203,25 +278,14 @@ func (d *Desktop) ClassicSettings() (view, error) {
 	if e != nil {
 		return nil, e
 	}
-	return view{"browser": p.Browser, "downloadFolder": p.Folder, "initialDownloadFolder": initialDownloadFolder(p), "subtitlePosition": p.SubtitlePosition, "proxyEnabled": p.ProxyEnabled, "proxyType": p.ProxyType, "proxyAddress": p.ProxyAddress, "uiLanguage": p.Language}, nil
+	return view{"browser": p.Browser, "downloadFolder": p.Folder, "initialDownloadFolder": initialDownloadFolder(p), "subtitlePosition": p.SubtitlePosition, "proxyEnabled": p.ProxyEnabled, "proxyType": p.ProxyType, "proxyAddress": p.ProxyAddress, "uiLanguage": p.Language, "systemLanguage": systemLanguage()}, nil
 }
 func (d *Desktop) SaveClassic(changes map[string]json.RawMessage) (view, error) {
-	e := d.core.Preferences.Update(func(p *settings.Preferences) error {
-		fields := map[string]any{"browser": &p.Browser, "subtitlePosition": &p.SubtitlePosition, "proxyEnabled": &p.ProxyEnabled, "proxyType": &p.ProxyType, "proxyAddress": &p.ProxyAddress, "uiLanguage": &p.Language}
-		for k, v := range changes {
-			if k == "downloadFolder" {
-				var dir string
-				if json.Unmarshal(v, &dir) != nil || dir != p.Folder {
-					return errors.New("choose the folder using the native picker")
-				}
-				continue
-			}
-			ptr, ok := fields[k]
-			if !ok || string(v) == "null" || json.Unmarshal(v, ptr) != nil {
-				return errors.New("invalid preference")
-			}
-		}
-		return nil
+	e := d.changeProfile(func() error {
+		return d.core.Preferences.Update(func(p *settings.Preferences) error {
+			p.ApplyClassic(changes, func(folder string) bool { return d.validateDownloadFolder(folder) == nil })
+			return nil
+		})
 	})
 	if e != nil {
 		return nil, e
@@ -246,10 +310,29 @@ func (d *Desktop) AISettings() (view, error) {
 }
 
 type ProviderUpdate struct {
-	Type string `json:"type"`
-	settings.Config
-	TranscriptInputChars *int `json:"transcriptInputChars,omitempty"`
+	Type                 string  `json:"type"`
+	Model                *string `json:"model,omitempty"`
+	BaseURL              *string `json:"baseUrl,omitempty"`
+	Thinking             *string `json:"thinkingLevel,omitempty"`
+	Reasoning            *string `json:"reasoningEffort,omitempty"`
+	TranscriptInputChars *int    `json:"transcriptInputChars,omitempty"`
 }
+
+func (update ProviderUpdate) merge(config settings.Config) settings.Config {
+	for target, value := range map[*string]*string{
+		&config.Model: update.Model, &config.BaseURL: update.BaseURL,
+		&config.Thinking: update.Thinking, &config.Reasoning: update.Reasoning,
+	} {
+		if value != nil {
+			*target = strings.TrimSpace(*value)
+		}
+	}
+	if update.Type == "gemini" {
+		config.BaseURL = ""
+	}
+	return config
+}
+
 type AIUpdate struct {
 	Mode          string          `json:"mode"`
 	Provider      string          `json:"provider"`
@@ -271,19 +354,20 @@ func (d *Desktop) SaveAI(change AIUpdate) (view, error) {
 			p.Confirm = change.Confirm
 		}
 		if cfg := change.Config; cfg != nil {
-			p.Configs[cfg.Type] = cfg.Config
+			merged := cfg.merge(p.Configs[cfg.Type])
+			p.Configs[cfg.Type] = merged
 			if limit := cfg.TranscriptInputChars; limit != nil {
-				p.SetTranscriptLimit(ai.TranscriptLimitKey(cfg.Type, cfg.Config), *limit)
+				p.SetTranscriptLimit(ai.TranscriptLimitKey(cfg.Type, merged), *limit)
 			}
 		}
 		return nil
 	}
-	var e error
-	if change.Provider != "" || change.Config != nil || change.HistoryMode != "" {
-		e = d.core.UpdateAI(update, change.HistoryMode, change.HistoryTarget)
-	} else {
-		e = d.core.Preferences.Update(update)
-	}
+	e := d.changeProfile(func() error {
+		if change.Provider != "" || change.Config != nil || change.HistoryMode != "" {
+			return d.core.UpdateAI(update, change.HistoryMode, change.HistoryTarget)
+		}
+		return d.core.Preferences.Update(update)
+	})
 	if e != nil {
 		var choice *backend.HistoryChoiceRequired
 		if errors.As(e, &choice) {
@@ -293,8 +377,19 @@ func (d *Desktop) SaveAI(change AIUpdate) (view, error) {
 	}
 	return d.AISettings()
 }
-func (d *Desktop) SaveKey(id, key string) (bool, error) { return d.core.Keys.Set(id, key) }
-func (d *Desktop) RemoveKey(id string) error            { return d.core.Keys.Remove(id) }
+func (d *Desktop) SaveKey(id, key string) (bool, error) {
+	var persisted bool
+	err := d.changeProfile(func() error {
+		var err error
+		persisted, err = d.core.Keys.Set(id, key)
+		return err
+	})
+	return persisted, err
+}
+
+func (d *Desktop) RemoveKey(id string) error {
+	return d.changeProfile(func() error { return d.core.Keys.Remove(id) })
+}
 
 type Connection struct {
 	ProviderUpdate
@@ -302,6 +397,7 @@ type Connection struct {
 }
 
 func (d *Desktop) TestConnection(ctx context.Context, o Connection) (string, error) {
+	o.APIKey = strings.TrimSpace(o.APIKey)
 	if o.APIKey == "" && o.Type != "ollama" {
 		var e error
 		o.APIKey, e = d.core.Keys.Lookup(o.Type)
@@ -309,15 +405,24 @@ func (d *Desktop) TestConnection(ctx context.Context, o Connection) (string, err
 			return "", e
 		}
 	}
-	p, e := ai.NewClient(o.Type, o.Config, o.APIKey)
+	saved, e := d.core.Preferences.Read()
 	if e != nil {
 		return "", e
 	}
-	return p.TestConnection(ctx)
+	p, e := ai.NewClient(o.Type, o.merge(saved.Configs[o.Type]), o.APIKey)
+	if e != nil {
+		return "", e
+	}
+	message, e := p.TestConnection(ctx)
+	if e != nil {
+		return "", errors.New(logging.RedactSecrets(e.Error(), o.APIKey))
+	}
+	return logging.RedactSecrets(message, o.APIKey), nil
 }
 func (d *Desktop) OpenExternal(address string) bool {
 	u, e := url.Parse(address)
 	httpURL := e == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil
-	privacy := runtime.GOOS == "darwin" && address == "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders"
+	privacy := runtime.GOOS == "darwin" && (address == "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders" ||
+		address == "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
 	return (httpURL || privacy) && application.Get().Browser.OpenURL(address) == nil
 }

@@ -21,6 +21,10 @@ export function Cancel(): $CancellablePromise<boolean> {
     return $Call.ByID(1616201503);
 }
 
+export function CancelClassicQuery(): $CancellablePromise<boolean> {
+    return $Call.ByID(1224765399);
+}
+
 export function Chat(text: string): $CancellablePromise<$models.view> {
     return $Call.ByID(1437802943, text);
 }

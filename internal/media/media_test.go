@@ -118,3 +118,26 @@ func TestCancelTree(t *testing.T) {
 		t.Fatal("descendant survived")
 	}
 }
+
+func TestProxyBypassOnlyClearedForHTTP(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses an executable shell fixture")
+	}
+	dir := t.TempDir()
+	tool := filepath.Join(dir, "yt-dlp")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\nprintf '%s|%s' \"$NO_PROXY\" \"$no_proxy\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NO_PROXY", "upper.test")
+	t.Setenv("no_proxy", "lower.test")
+	r := Runner{ToolsDir: dir}
+	for _, tc := range []struct{ proxy, want string }{
+		{"http://proxy.test:8080/", "|"},
+		{"socks5://proxy.test:1080/", "upper.test|lower.test"},
+	} {
+		got, err := r.run(t.Context(), "yt-dlp", dir, []string{"--proxy", tc.proxy, "--", "https://example.test"})
+		if err != nil || string(got) != tc.want {
+			t.Fatal(string(got), err)
+		}
+	}
+}

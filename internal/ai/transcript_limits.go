@@ -20,8 +20,8 @@ func (c *Client) transcriptBudget(ctx context.Context, request string) int {
 		// than the model's advertised maximum.
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		base := strings.TrimSuffix(c.endpoint, "/api/chat")
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/ps", nil)
+		target := endpointPath(c.endpoint, "/api/chat", "/api/ps")
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
 			return 3000
 		}

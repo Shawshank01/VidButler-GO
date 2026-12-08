@@ -452,3 +452,46 @@ func TestProviderRedirectsStayOnConfiguredOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestEditableProviderURLWithCredentialsAndQuery(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, password, ok := r.BasicAuth()
+		if !ok || user != "demo" || password != "test-password" || r.URL.Query().Get("tenant") != "example" {
+			t.Error("provider credentials or query were lost")
+		}
+		switch r.URL.Path {
+		case "/prefix/api/chat":
+			io.WriteString(w, "{\"message\":{\"content\":\"Ready.\"},\"done\":true}\n")
+		case "/prefix/api/tags":
+			io.WriteString(w, `{"models":[{"name":"demo"}]}`)
+		case "/prefix/api/ps":
+			io.WriteString(w, `{"models":[{"name":"demo","context_length":4096}]}`)
+		default:
+			t.Error("unexpected provider path", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	base := strings.Replace(server.URL, "http://", "http://demo:test-password@", 1) + "/prefix/?tenant=example#ui"
+	config := settings.Config{BaseURL: base, Model: "demo"}
+	client, err := NewClient("ollama", config, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := client.Chat(t.Context(), nil, nil, nil); err != nil || msg.Text != "Ready." {
+		t.Fatal(msg, err)
+	}
+	if message, err := client.TestConnection(t.Context()); err != nil || !strings.Contains(message, "available") {
+		t.Fatal(message, err)
+	}
+	if budget := client.transcriptBudget(t.Context(), ""); budget != 4096 {
+		t.Fatal(budget)
+	}
+	if want := server.URL + "/prefix"; ServerAddress("ollama", config) != want || strings.Contains(ServerIdentity("ollama", config), "test-password") {
+		t.Fatal("server identity exposed credentials or lost the base path")
+	}
+	if client, err := NewClient("gemini", settings.Config{BaseURL: base}, "fixture"); err != nil ||
+		!strings.HasPrefix(client.endpoint, endpoints["gemini"].base+"/") {
+		t.Fatal("Gemini did not use its fixed endpoint", err)
+	}
+}

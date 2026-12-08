@@ -4,6 +4,10 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Shawshank01/VidButler-GO/internal/logging"
 
 	"github.com/Shawshank01/VidButler-GO/internal/backend"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -15,7 +19,31 @@ func NewApp(core *backend.Backend, profile string, handler http.Handler, build B
 	executable, _ := os.Executable()
 	d := &Desktop{core: core, profile: profile, build: build}
 	d.core.Media.OnProgress = d.progress
-	app := application.New(application.Options{Name: build.Name, SingleInstance: &application.SingleInstanceOptions{UniqueID: "com.vidbutler.go"}, LogLevel: slog.LevelWarn, Logger: slog.New(slog.DiscardHandler), Services: []application.Service{application.NewService(d)}, Assets: application.AssetOptions{Handler: handler, Middleware: runtimeBoundary}, Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true}})
+	logger := logging.New(os.Stderr)
+	slog.SetDefault(logger)
+	webProfile := filepath.Join(profile, "webview-data")
+	app := application.New(application.Options{
+		Name: build.Name, SingleInstance: &application.SingleInstanceOptions{UniqueID: "com.vidbutler.go"},
+		LogLevel: slog.LevelWarn, Logger: logger, Services: []application.Service{application.NewService(d)},
+		Assets:  application.AssetOptions{Handler: handler, Middleware: runtimeBoundary},
+		Mac:     application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		Windows: application.WindowsOptions{WebviewUserDataPath: webProfile},
+		PostShutdown: func() {
+			d.mu.Lock()
+			clear := d.clearWebData
+			d.mu.Unlock()
+			if clear {
+				var err error
+				for range 5 {
+					if err = os.RemoveAll(webProfile); err == nil {
+						return
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				slog.Warn("Could not remove the closed WebView profile", "error", err)
+			}
+		},
+	})
 	d.packaging = detectPackaging(executable, !app.Env.Info().Debug)
 	installer, err := initInstaller(app.Updater, build, d.packaging)
 	if err != nil {

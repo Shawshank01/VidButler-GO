@@ -32,10 +32,6 @@ var endpoints = map[string]endpoint{
 	"openai-compatible": {"https://api.openai.com/v1", "/chat/completions", ""},
 }
 
-func ServerAddress(id string, c settings.Config) string {
-	return strings.TrimRight(canonicalURL(first(c.BaseURL, endpoints[id].base)), "/")
-}
-
 type Client struct {
 	id, model, endpoint, key string
 	config                   settings.Config
@@ -56,9 +52,7 @@ func NewClient(id string, c settings.Config, key string) (*Client, error) {
 	if ep.model == "" {
 		return nil, &SettingsError{Message: "Set a model in AI Settings."}
 	}
-	if c.BaseURL != "" {
-		ep.base = strings.TrimRight(c.BaseURL, "/")
-	}
+	ep.base = providerBase(id, c)
 	if id != "openai-compatible" && id != "ollama" && key == "" {
 		return nil, &SettingsError{Message: "Set the provider’s API key in AI Settings."}
 	}
@@ -69,7 +63,7 @@ func NewClient(id string, c settings.Config, key string) (*Client, error) {
 	if id == "ollama" {
 		timeout = 5 * time.Minute
 	}
-	return &Client{id: id, model: ep.model, endpoint: ep.base + ep.path, key: key, config: c, http: &http.Client{Timeout: timeout, CheckRedirect: providerRedirect}}, nil
+	return &Client{id: id, model: ep.model, endpoint: endpointPath(ep.base, "", ep.path), key: key, config: c, http: &http.Client{Timeout: timeout, CheckRedirect: providerRedirect}}, nil
 }
 
 // WithMediaContext binds the prompt to the same settings snapshot as the tools.
@@ -80,7 +74,7 @@ func (c Client) WithMediaContext(mediaContext media.Context) *Client {
 
 func providerRedirect(req *http.Request, via []*http.Request) error {
 	origin := via[0].URL
-	if len(via) >= 10 || req.URL.User != nil || !strings.EqualFold(origin.Host, req.URL.Host) || origin.Scheme != req.URL.Scheme {
+	if len(via) >= 10 || (req.URL.User != nil && (origin.User == nil || req.URL.User.String() != origin.User.String())) || !strings.EqualFold(origin.Host, req.URL.Host) || origin.Scheme != req.URL.Scheme {
 		return http.ErrUseLastResponse
 	}
 	return nil

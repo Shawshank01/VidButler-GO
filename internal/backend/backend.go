@@ -34,8 +34,8 @@ func (*HistoryChoiceRequired) Error() string {
 	return "Open AI Settings and choose whether to continue this chat on the new provider or start fresh."
 }
 
-func historyChoice(provider, server string) *HistoryChoiceRequired {
-	return &HistoryChoiceRequired{Target: provider + "\n" + server, Server: server}
+func historyChoice(provider string, cfg settings.Config) *HistoryChoiceRequired {
+	return &HistoryChoiceRequired{Target: provider + "\n" + ai.ServerIdentity(provider, cfg), Server: ai.ServerAddress(provider, cfg)}
 }
 
 func New(profile, bundledTools string) *Backend {
@@ -59,16 +59,11 @@ func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, del
 			return "", &settings.ContextError{Field: "folder", Message: "The selected download folder does not exist. Choose a folder again."}
 		}
 	}
-	if p.ProxyEnabled {
-		if p.ProxyAddress == "" {
-			return "", &settings.ContextError{Field: "proxy", Message: "Set the proxy address."}
-		}
-		c.Proxy = p.ProxyType + "://" + p.ProxyAddress
-	}
-	cfg := p.Configs[p.Provider]
-	server := ai.ServerAddress(p.Provider, cfg)
+	c.Proxy = p.ProxyURL()
+	cfg := settings.EffectiveConfig(p.Provider, p.Configs[p.Provider])
+	server := ai.ServerIdentity(p.Provider, cfg)
 	if b.agent.HasHistory() && (b.provider != p.Provider || b.server != server) {
-		return "", historyChoice(p.Provider, server)
+		return "", historyChoice(p.Provider, cfg)
 	}
 	var secret string
 	if p.Provider != "ollama" {
@@ -109,9 +104,9 @@ func (b *Backend) UpdateAI(change func(*settings.Preferences) error, mode, targe
 		if err := p.Validate(); err != nil {
 			return err
 		}
-		provider, cfg = p.Provider, p.Configs[p.Provider]
-		server = ai.ServerAddress(provider, cfg)
-		choice := historyChoice(provider, server)
+		provider, cfg = p.Provider, settings.EffectiveConfig(p.Provider, p.Configs[p.Provider])
+		server = ai.ServerIdentity(provider, cfg)
+		choice := historyChoice(provider, cfg)
 		if mode != "" && target != choice.Target || hasHistory && mode == "" && (provider != b.provider || server != b.server) {
 			return choice
 		}

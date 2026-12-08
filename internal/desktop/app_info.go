@@ -108,8 +108,11 @@ func bundledToolVersions(ctx context.Context, dir string) map[string]string {
 
 func toolVersion(ctx context.Context, tool, path string) (string, error) {
 	flag := "--version"
-	if tool == "ffmpeg" || tool == "ffprobe" {
+	switch tool {
+	case "ffmpeg", "ffprobe":
 		flag = "-version"
+	case "port":
+		flag = "version"
 	}
 	data, err := exec.CommandContext(ctx, path, flag).Output()
 	line, _, _ := strings.Cut(string(data), "\n")

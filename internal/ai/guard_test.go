@@ -26,7 +26,7 @@ func TestToolBoundary(t *testing.T) {
 	}
 }
 func TestLockedOrigins(t *testing.T) {
-	for _, id := range []string{"cohere", "gemini", "xai", "vertex-ai"} {
+	for _, id := range []string{"cohere", "xai", "vertex-ai"} {
 		if _, e := NewClient(id, settings.Config{BaseURL: "https://other.invalid"}, "secret"); e == nil {
 			t.Fatal(id)
 		}

@@ -37,6 +37,7 @@ export interface DesktopAPI {
     downloadWithHardsub: InvokeMethod<'download-with-hardsub'>;
     /** Resolves to true if a task was running and has been cancelled. */
     cancelCommand: InvokeMethod<'cancel-command'>;
+    cancelClassicQuery(): Promise<boolean>;
     deleteTemporaryFiles: InvokeMethod<'delete-temporary-files'>;
     getSettings: InvokeMethod<'get-settings'>;
     setSettings: InvokeMethod<'set-settings'>;

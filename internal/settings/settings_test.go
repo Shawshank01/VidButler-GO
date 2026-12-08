@@ -87,3 +87,52 @@ func TestKeys(t *testing.T) {
 		t.Fatal("key retained")
 	}
 }
+
+func TestReadRecoversInvalidSettingsIndependently(t *testing.T) {
+	store := New(t.TempDir())
+	for _, raw := range []string{"{broken", "null", "[]"} {
+		if err := os.WriteFile(store.path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		p, err := store.Read()
+		if err != nil || p.Mode != "classic" || p.Provider != "cohere" {
+			t.Fatal(p, err)
+		}
+		if data, err := os.ReadFile(store.path); err != nil || string(data) != raw {
+			t.Fatal("reading invalid preferences modified the file", err)
+		}
+	}
+	raw := `{"browser":"firefox","uiLanguage":17,"proxyEnabled":true,"proxyType":"http","proxyAddress":"server.test:8080/","aiProvider":"ollama","aiProviderConfigs":{"ollama":{"model":"demo","thinkingLevel":false},"gemini":{"baseUrl":"https://ignored.test","thinkingLevel":"medium"},"xai":42}}`
+	if err := os.WriteFile(store.path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := store.Read()
+	if err != nil || p.Browser != "firefox" || p.Language != "auto" || p.ProxyURL() != "http://server.test:8080/" ||
+		p.Provider != "ollama" || p.Configs["ollama"].Model != "demo" || p.Configs["gemini"] != (Config{Thinking: "medium"}) {
+		t.Fatal(p, err)
+	}
+	p.ProxyAddress = ""
+	if p.ProxyURL() != "" {
+		t.Fatal("enabled proxy with no address should be disabled")
+	}
+}
+
+func TestSavingBlankKeyRemovesStoredAndSessionCredentials(t *testing.T) {
+	var saved string
+	k := NewKeys()
+	k.backend = keyBackend{
+		set: func(_, _, value string) error { saved = value; return nil },
+		del: func(_, _ string) error { saved = ""; return nil },
+		get: func(_, _ string) (string, error) { return saved, nil },
+	}
+	if ok, err := k.Set("gemini", " demo-key \n"); err != nil || !ok || saved != "demo-key" {
+		t.Fatal(ok, err)
+	}
+	k.memory["gemini"] = "session-key"
+	if _, err := k.Set("gemini", " \t\r\n "); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := k.Lookup("gemini"); err != nil || key != "" || k.Volatile("gemini") {
+		t.Fatal("credential was retained", err)
+	}
+}

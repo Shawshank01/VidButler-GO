@@ -3,8 +3,10 @@ package desktop
 import (
 	"context"
 	"errors"
+	ui "github.com/Shawshank01/VidButler-GO/frontend"
 	"github.com/Shawshank01/VidButler-GO/internal/media"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -46,13 +48,12 @@ func appendCleanupCandidate(folder string, reused map[string]os.FileInfo, tmp, e
 func (d *Desktop) context() (media.Context, error) {
 	p, e := d.core.Preferences.Read()
 	c := media.Context{Folder: p.Folder, Browser: p.Browser}
-	if p.ProxyEnabled && p.ProxyAddress != "" {
-		c.Proxy = p.ProxyType + "://" + p.ProxyAddress
-	}
+	c.Proxy = p.ProxyURL()
 	return c, e
 }
 func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
-	ctx, owner, finish, e := d.begin(ctx, false)
+	readOnly := q.Action == "formats" || q.Action == "format-info" || q.Action == "subtitles"
+	ctx, owner, finish, e := d.startTask(ctx, false, readOnly)
 	if e != nil {
 		return nil, e
 	}
@@ -61,15 +62,17 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 	if e != nil {
 		return nil, e
 	}
-	d.mu.Lock()
 	var prevReused map[string]os.FileInfo
-	if q.Action == "reencode" && d.reusedOwner == owner.window.ID() && d.reusedFolder == c.Folder {
-		prevReused = d.reused
+	if !readOnly {
+		d.mu.Lock()
+		if q.Action == "reencode" && d.reusedOwner == owner.window.ID() && d.reusedFolder == c.Folder {
+			prevReused = d.reused
+		}
+		d.reused = nil
+		d.reusedFolder = ""
+		d.reusedOwner = 0
+		d.mu.Unlock()
 	}
-	d.reused = nil
-	d.reusedFolder = ""
-	d.reusedOwner = 0
-	d.mu.Unlock()
 
 	r := d.core.Media
 	var text, reencodeFile string
@@ -164,20 +167,22 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 	if e == nil && cover != nil {
 		appendCleanupCandidate(c.Folder, prevReused, &tmp, &existing, cover.Name(), cover)
 	}
-	d.mu.Lock()
-	d.offered = map[string]os.FileInfo{}
-	d.cleanupFolder = c.Folder
-	d.cleanupOwner = owner.window.ID()
-	for _, n := range slices.Concat(tmp, existing) {
-		if cover != nil && n == cover.Name() {
-			d.offered[n] = cover
-			continue
+	if !readOnly {
+		d.mu.Lock()
+		d.offered = map[string]os.FileInfo{}
+		d.cleanupFolder = c.Folder
+		d.cleanupOwner = owner.window.ID()
+		for _, n := range slices.Concat(tmp, existing) {
+			if cover != nil && n == cover.Name() {
+				d.offered[n] = cover
+				continue
+			}
+			if st, err := os.Lstat(filepath.Join(c.Folder, n)); err == nil && st.Mode().IsRegular() {
+				d.offered[n] = st
+			}
 		}
-		if st, err := os.Lstat(filepath.Join(c.Folder, n)); err == nil && st.Mode().IsRegular() {
-			d.offered[n] = st
-		}
+		d.mu.Unlock()
 	}
-	d.mu.Unlock()
 	result := view{"success": e == nil, "ok": e == nil, "output": text, "files": files, "reencodeFile": reencodeFile, "message": text, "tmpFiles": tmp, "existingFiles": existing, "cancelled": ctx.Err() != nil, "error": msg}
 	if errors.Is(e, media.ErrSubtitleUnavailable) {
 		result["errorKind"] = "subtitle_unavailable"
@@ -219,14 +224,11 @@ func (d *Desktop) Dependencies(ctx context.Context) view {
 	deps := []view{}
 	missing := []string{}
 	r := d.core.Media
-	for _, tool := range mediaTools {
+	dependency := func(tool string) view {
 		path, e := r.ToolPath(tool)
 		version := ""
 		if e == nil {
 			version, e = toolVersion(ctx, tool, path)
-		}
-		if e != nil {
-			missing = append(missing, tool)
 		}
 		dep := view{"name": tool, "installed": e == nil, "path": path, "version": version}
 		if tool == "ffmpeg" && e == nil {
@@ -234,9 +236,32 @@ func (d *Desktop) Dependencies(ctx context.Context) view {
 				dep["hasSubtitlesFilter"] = supported
 			}
 		}
+		return dep
+	}
+	for _, tool := range []string{"yt-dlp", "ffmpeg"} {
+		dep := dependency(tool)
+		if dep["installed"] != true {
+			missing = append(missing, tool)
+		}
 		deps = append(deps, dep)
 	}
-	return view{"success": true, "platform": runtime.GOOS, "allInstalled": len(missing) == 0, "missing": missing, "dependencies": deps}
+	managers := []string{"apt", "pacman", "dnf"}
+	switch runtime.GOOS {
+	case "darwin":
+		managers = []string{"port", "brew"}
+	case "windows":
+		managers = []string{"winget", "choco", "scoop"}
+	}
+	packageManagers := view{}
+	for _, tool := range managers {
+		dep := dependency(tool)
+		// Some managers, such as Scoop, are exposed as shell scripts or shims.
+		// A resolved executable still indicates availability when version probing fails.
+		dep["installed"] = dep["path"] != ""
+		packageManagers[tool] = dep
+	}
+	return view{"success": true, "platform": runtime.GOOS, "allInstalled": len(missing) == 0,
+		"missing": missing, "dependencies": deps, "packageManagers": packageManagers}
 }
 func (d *Desktop) DeleteData(ctx context.Context) (view, error) {
 	ctx, t, finish, e := d.begin(ctx, false)
@@ -244,12 +269,19 @@ func (d *Desktop) DeleteData(ctx context.Context) (view, error) {
 		return nil, e
 	}
 	defer finish()
-	dlg := application.Get().Dialog.Warning().SetTitle("Delete VidButler local data?").SetMessage("Remove this Go app's saved settings, provider keys and tool caches, then quit. Downloaded media is kept.").AttachToWindow(t.window)
+	p, e := d.core.Preferences.Read()
+	if e != nil {
+		return nil, e
+	}
+	language := ui.ResolveLanguage(p.Language, systemLanguage())
+	translate := func(key string) string { return ui.Translate(language, key) }
+	dlg := application.Get().Dialog.Warning().SetTitle(translate("deleteLocalData")).SetMessage(
+		translate("deleteLocalDataQuestion") + "\n\n" + translate("deleteLocalDataDetail")).AttachToWindow(t.window)
 	answer := make(chan bool, 2)
-	no := dlg.AddButton("Cancel").OnClick(func() { answer <- false })
+	no := dlg.AddButton(translate("cancel")).OnClick(func() { answer <- false })
 	dlg.SetDefaultButton(no)
 	dlg.SetCancelButton(no)
-	dlg.AddButton("Delete and Quit").OnClick(func() { answer <- true })
+	dlg.AddButton(translate("deleteAndQuit")).OnClick(func() { answer <- true })
 	dlg.Show()
 	select {
 	case <-ctx.Done():
@@ -259,23 +291,23 @@ func (d *Desktop) DeleteData(ctx context.Context) (view, error) {
 			return view{"ok": false, "cancelled": true}, nil
 		}
 	}
-	p, e := d.core.Preferences.Read()
+	d.profileMu.Lock()
+	defer d.profileMu.Unlock()
+	p, e = d.core.Preferences.Read()
 	if e != nil {
 		return nil, e
 	}
-	cache := filepath.Join(d.profile, "tool-data")
-	if p.Folder != "" {
-		folder, e := filepath.EvalSymlinks(p.Folder)
-		if e != nil && !errors.Is(e, os.ErrNotExist) {
-			return nil, e
-		}
-		if folder == "" {
-			folder = p.Folder
-		}
-		if rel, e := filepath.Rel(cache, folder); e == nil && (rel == "." || filepath.IsLocal(rel)) {
-			return nil, errors.New("download folder overlaps the tool cache")
-		}
+	if p.Folder != "" && d.validateDownloadFolder(p.Folder) != nil {
+		return view{"ok": false, "error": translate("moveDownloads")}, nil
 	}
+	cache := filepath.Join(d.profile, "tool-data")
+	clearCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if e = clearNativeWebData(clearCtx); e != nil {
+		slog.Warn("WebView cleanup failed", "error", e)
+		return view{"ok": false, "error": translate("deleteLocalDataFailed")}, nil
+	}
+
 	for _, id := range strings.Fields("cohere gemini vertex-ai xai ollama openai-compatible") {
 		if e = d.core.Keys.Remove(id); e != nil {
 			return nil, e
@@ -287,6 +319,9 @@ func (d *Desktop) DeleteData(ctx context.Context) (view, error) {
 	if e = os.Remove(filepath.Join(d.profile, "user-settings.json")); e != nil && !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	}
-	application.Get().Quit()
+	d.mu.Lock()
+	d.clearWebData = true
+	d.mu.Unlock()
+	application.InvokeAsync(application.Get().Quit)
 	return view{"ok": true}, nil
 }

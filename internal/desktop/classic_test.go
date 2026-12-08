@@ -1,12 +1,17 @@
 package desktop
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
+	"github.com/Shawshank01/VidButler-GO/internal/backend"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 func TestNeedsDownloadFolder(t *testing.T) {
@@ -52,5 +57,83 @@ func TestAppendCleanupCandidate(t *testing.T) {
 	}
 	if !slices.Equal(existing, []string{"pre.webm"}) {
 		t.Fatalf("existing = %v, want [pre.webm]", existing)
+	}
+}
+
+func TestManagedDownloadFoldersAndClassicSanitization(t *testing.T) {
+	parent := t.TempDir()
+	profile := filepath.Join(parent, "profile")
+	if err := os.MkdirAll(filepath.Join(profile, "tool-data"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	d := &Desktop{profile: profile, core: backend.New(profile, "")}
+	for _, folder := range []string{profile, filepath.Join(profile, "tool-data", "new")} {
+		if d.validateDownloadFolder(folder) == nil {
+			t.Fatal("allowed a managed download folder", folder)
+		}
+	}
+	alias := filepath.Join(parent, "alias")
+	if err := os.Symlink(profile, alias); err == nil && d.validateDownloadFolder(filepath.Join(alias, "future")) == nil {
+		t.Fatal("allowed a managed download folder through a symlink")
+	}
+	downloads := filepath.Join(parent, "downloads")
+	changes := map[string]json.RawMessage{
+		"downloadFolder": json.RawMessage(strconv.Quote(downloads)),
+		"browser":        json.RawMessage(`"firefox"`), "proxyType": json.RawMessage(`123`),
+		"aiProvider": json.RawMessage(`"ollama"`),
+	}
+	view, err := d.SaveClassic(changes)
+	if err != nil || view["browser"] != "firefox" || view["downloadFolder"] != downloads ||
+		view["proxyType"] != "socks5" || view["systemLanguage"] == "" {
+		t.Fatal(view, err)
+	}
+}
+
+type queryTestWindow struct {
+	application.Window
+	id uint
+}
+
+func (w queryTestWindow) ID() uint { return w.id }
+
+func TestAIAndClassicQueriesCanOverlap(t *testing.T) {
+	d := &Desktop{}
+	window := queryTestWindow{id: 1}
+	ctx := context.WithValue(t.Context(), application.WindowKey, window)
+	query, _, finishQuery, err := d.startTask(ctx, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finishQuery()
+	chat, _, finishChat, err := d.begin(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finishChat()
+	if _, _, done, err := d.begin(ctx, false); err == nil {
+		done()
+		t.Fatal("mutating Classic task overlapped chat")
+	}
+	if !d.CancelClassicQuery(ctx) || query.Err() == nil || chat.Err() != nil {
+		t.Fatal("cancelling the queued query affected the wrong task")
+	}
+}
+
+func TestProviderUpdateMergesOnlySuppliedFields(t *testing.T) {
+	model := " replacement "
+	saved := settings.Config{Model: "original", BaseURL: "https://server.example.test/api"}
+	merged := (ProviderUpdate{Type: "openai-compatible", Model: &model}).merge(saved)
+	if merged.Model != "replacement" || merged.BaseURL != saved.BaseURL {
+		t.Fatal(merged)
+	}
+	blank := ""
+	if merged := (ProviderUpdate{Type: "openai-compatible", BaseURL: &blank}).merge(saved); merged.BaseURL != "" || merged.Model != saved.Model {
+		t.Fatal(merged)
+	}
+	if merged := (ProviderUpdate{Type: "gemini", BaseURL: &model}).merge(settings.Config{Thinking: "high"}); merged.BaseURL != "" || merged.Thinking != "high" {
+		t.Fatal(merged)
+	}
+	if settings.EffectiveConfig("gemini", settings.Config{}) != settings.EffectiveConfig("gemini", settings.Config{Thinking: "low"}) {
+		t.Fatal("omitted thinking default differs from low")
 	}
 }

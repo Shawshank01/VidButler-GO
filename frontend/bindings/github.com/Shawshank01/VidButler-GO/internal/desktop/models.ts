@@ -34,20 +34,20 @@ export interface ClassicRequest {
 
 export interface Connection {
     "type": string;
-    "model"?: string;
-    "baseUrl"?: string;
-    "thinkingLevel"?: string;
-    "reasoningEffort"?: string;
+    "model"?: string | null;
+    "baseUrl"?: string | null;
+    "thinkingLevel"?: string | null;
+    "reasoningEffort"?: string | null;
     "transcriptInputChars"?: number | null;
     "apiKey": string;
 }
 
 export interface ProviderUpdate {
     "type": string;
-    "model"?: string;
-    "baseUrl"?: string;
-    "thinkingLevel"?: string;
-    "reasoningEffort"?: string;
+    "model"?: string | null;
+    "baseUrl"?: string | null;
+    "thinkingLevel"?: string | null;
+    "reasoningEffort"?: string | null;
     "transcriptInputChars"?: number | null;
 }
 

@@ -200,16 +200,15 @@ func (w *limitedOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 func (r *Runner) ToolPath(tool string) (string, error) {
-	if r.ToolsDir != "" {
-		if !filepath.IsAbs(r.ToolsDir) {
-			return "", errors.New("invalid bundled tools directory")
-		}
-		candidate := filepath.Join(r.ToolsDir, tool)
-		if p, e := exec.LookPath(candidate); e == nil {
-			return p, nil
+	if r.ToolsDir != "" && !filepath.IsAbs(r.ToolsDir) {
+		return "", errors.New("invalid bundled tools directory")
+	}
+	for _, dir := range r.toolSearchPaths() {
+		if path, err := exec.LookPath(filepath.Join(dir, tool)); err == nil {
+			return path, nil
 		}
 	}
-	return exec.LookPath(tool)
+	return "", exec.ErrNotFound
 }
 
 func (r *Runner) run(ctx context.Context, tool, dir string, args []string, input ...*os.File) ([]byte, error) {
@@ -233,7 +232,8 @@ func (r *Runner) runTool(ctx context.Context, tool, dir string, args []string, i
 	if err != nil {
 		return toolOutput{}, fmt.Errorf("%s failed: %w", tool, err)
 	}
-	hasProxy := slices.Contains(args, "--proxy")
+	proxyIndex := slices.Index(args, "--proxy")
+	httpProxy := tool == "yt-dlp" && proxyIndex >= 0 && proxyIndex+1 < len(args) && strings.HasPrefix(args[proxyIndex+1], "http://")
 	showProgress := tool == "yt-dlp" && r.OnProgress != nil && !slices.Contains(args, "--dump-single-json") && !slices.Contains(args, "--skip-download")
 	if tool == "yt-dlp" {
 		if r.CacheDir != "" {
@@ -258,10 +258,8 @@ func (r *Runner) runTool(ctx context.Context, tool, dir string, args []string, i
 	}
 	cmd.Dir = dir
 	cmd.WaitDelay = 2 * time.Second
-	if r.ToolsDir != "" {
-		cmd.Env = append(cmd.Environ(), "PATH="+r.ToolsDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	}
-	if hasProxy {
+	cmd.Env = append(cmd.Environ(), "PATH="+strings.Join(r.toolSearchPaths(), string(os.PathListSeparator)))
+	if httpProxy {
 		cmd.Env = append(cmd.Environ(), "NO_PROXY=", "no_proxy=")
 	}
 	if r.CacheDir != "" {

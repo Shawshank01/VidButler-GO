@@ -201,7 +201,7 @@
 
     function classicTaskRunning() {
         const controls = document.getElementById('cancelActionControls');
-        return Boolean(controls && controls.style.display !== 'none');
+        return Boolean(controls && controls.style.display !== 'none' && controls.dataset.readOnly !== 'true');
     }
 
     function scrollMessagesToBottom() {

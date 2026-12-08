@@ -34,17 +34,18 @@ func TestMain(m *testing.M) {
 	os.Exit(0)
 }
 func nativeSmoke() error {
-	profile, e := os.MkdirTemp("", "vidbutler-window-")
+	scratch, e := os.MkdirTemp("", "vidbutler-window-")
 	if e != nil {
 		return e
 	}
-	defer os.RemoveAll(profile)
+	defer os.RemoveAll(scratch)
+	profile := filepath.Join(scratch, "profile")
 	keyring.MockInit()
-	folder := filepath.Join(profile, "downloads")
+	folder := filepath.Join(scratch, "downloads")
 	if e = os.Mkdir(folder, 0700); e != nil {
 		return e
 	}
-	fixture := filepath.Join(profile, "fixture.wav")
+	fixture := filepath.Join(scratch, "fixture.wav")
 	if b, e := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=0.25", fixture).CombinedOutput(); e != nil {
 		return fmt.Errorf("fixture: %s: %w", b, e)
 	}
@@ -182,8 +183,8 @@ func nativeSmoke() error {
  $('url').value=` + fmt.Sprintf("%q", srv.URL+"/fixture.wav") + `;
  $('action').value='List Formats';$('runCommandBtn').click();
  await wait(()=>$('action').value==='Download (Custom Format)','format listing');
- const table=$('output').querySelector('pre');
- if(!table?.textContent.startsWith('[info] Available formats for fixture:\n')||!table.textContent.includes('RESOLUTION')||!table.textContent.includes('wav')||getComputedStyle(table).whiteSpace!=='pre')throw Error('format table: '+$('output').textContent);
+ const table=$('output');
+ if(!table.textContent.includes(window.UiLanguage.text('runningCommand'))||!table.textContent.includes('[info] Available formats for fixture:\n')||!table.textContent.includes('RESOLUTION')||!table.textContent.includes('wav')||getComputedStyle(table).whiteSpace!=='pre-wrap')throw Error('format table: '+$('output').textContent);
  $('action').value='Download Video (Best Quality)';$('action').dispatchEvent(new Event('change'));$('runCommandBtn').click();
  await wait(()=>$('output').innerText.includes('fixture')&&$('output').innerText.includes('.wav'),'classic download');
  const missingSubtitle=await window.vidButler.downloadSubtitle($('url').value,'en','manual');

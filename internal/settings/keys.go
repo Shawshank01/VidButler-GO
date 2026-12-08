@@ -26,8 +26,13 @@ func NewKeys() *Keys {
 func (k *Keys) Set(provider, secret string) (persisted bool, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if !KnownProvider(provider) || strings.TrimSpace(secret) == "" || len(secret) > 500 || strings.ContainsAny(secret, "\x00\r\n") {
+	secret = strings.TrimSpace(secret)
+	if !KnownProvider(provider) || len(secret) > 500 || strings.ContainsAny(secret, "\x00\r\n") {
 		return false, errors.New("invalid provider or API key")
+	}
+	if secret == "" {
+		err := k.remove(provider)
+		return err == nil, err
 	}
 	if k.backend.set(service, provider, secret) != nil {
 		k.memory[provider] = secret
@@ -54,11 +59,15 @@ func (k *Keys) Lookup(provider string) (string, error) {
 	if e != nil {
 		return "", errors.New("credential store unavailable")
 	}
-	return key, nil
+	return strings.TrimSpace(key), nil
 }
 func (k *Keys) Remove(provider string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	return k.remove(provider)
+}
+
+func (k *Keys) remove(provider string) error {
 	if !KnownProvider(provider) {
 		return errors.New("unknown provider")
 	}

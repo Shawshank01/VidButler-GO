@@ -272,12 +272,13 @@ function validateRunInputs(): ClassicRunInputs {
 }
 
 // Manage cancel button UI state without cloning DOM nodes
-function showCancelButton(onCancel: (() => void | Promise<void>) | null = null) {
+function showCancelButton(onCancel: (() => void | Promise<void>) | null = null, readOnly = false) {
     const cancelActionControls = document.getElementById('cancelActionControls');
     const cancelActionBtn = document.getElementById('cancelActionBtn') as HTMLButtonElement | null;
     if (!cancelActionControls || !cancelActionBtn) return;
 
     cancelActionControls.style.display = 'block';
+    cancelActionControls.dataset.readOnly = String(readOnly);
     cancelActionBtn.disabled = false;
     window.UiLanguage.label(cancelActionBtn, 'cancelAction');
 
@@ -567,7 +568,7 @@ window.runCommand = async function () {
 
 
     resetDownloadProgress();
-    showCancelButton();
+    showCancelButton(isFormatList ? async () => { await window.vidButler.cancelClassicQuery(); } : null, isFormatList);
 
     try {
         const rawResult = await window.vidButler.runCommand(operation, url, action === 'Download (Custom Format)' ? formatCode : '') as LegacyCommandReply;
@@ -1151,6 +1152,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                         } else {
                             lines.push('❌ ' + classicText('missingDependency', { name: dep.name }));
                         }
+                    }
+                    for (const manager of Object.values(res.packageManagers || {})) {
+                        if (manager?.installed) lines.push(`✅ ${manager.name}${manager.version ? `: ${manager.version}` : ''}`);
                     }
                     if (res.allInstalled) {
                         lines.push('\n🎉 ' + classicText('dependenciesOk'));

@@ -4,7 +4,7 @@ package settings
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -74,7 +74,7 @@ func (p Preferences) Validate() error {
 	}
 	if p.ProxyAddress != "" {
 		u, e := url.Parse(p.ProxyType + "://" + p.ProxyAddress)
-		if e != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		if e != nil || u.Hostname() == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || strings.Contains(p.ProxyAddress, "#") {
 			return &ContextError{Field: "proxy", Message: "invalid proxy address"}
 		}
 	}
@@ -82,9 +82,9 @@ func (p Preferences) Validate() error {
 		if !KnownProvider(id) || (c.Model != "" && !model.MatchString(c.Model)) {
 			return errors.New("invalid provider model")
 		}
-		if c.BaseURL != "" {
+		if c.BaseURL != "" && id != "gemini" {
 			u, e := url.Parse(c.BaseURL)
-			if (id != "ollama" && id != "openai-compatible") || e != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			if !EditableBaseURL(id) || e != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(c.BaseURL, "\x00\r\n\t") {
 				return errors.New("invalid provider endpoint")
 			}
 		}
@@ -127,22 +127,64 @@ func (s *Store) read() (Preferences, error) {
 	if errors.Is(e, os.ErrNotExist) {
 		return p, nil
 	}
-	if e != nil {
-		return Preferences{}, e
-	}
 	// Profiles written before AI mode existed should reopen in Classic.
 	p.Mode = "classic"
-	if e = json.Unmarshal(data, &p); e != nil {
-		return Preferences{}, fmt.Errorf("read settings: %w", e)
+	if e != nil {
+		slog.Warn("Could not read settings; using defaults")
+		return p, nil
 	}
-	if p.SubtitlePosition == "" {
-		p.SubtitlePosition = "bottom"
+	var saved map[string]json.RawMessage
+	if json.Unmarshal(data, &saved) != nil || saved == nil {
+		slog.Warn("Ignoring invalid settings file")
+		return p, nil
 	}
-	if p.Configs == nil {
-		p.Configs = map[string]Config{}
+	p.ApplyClassic(saved, nil)
+	for key, dst := range map[string]*string{"aiMode": &p.Mode, "aiProvider": &p.Provider, "aiConfirmMode": &p.Confirm} {
+		var value string
+		if decodeField(saved[key], &value) {
+			old := *dst
+			*dst = value
+			if p.Validate() != nil {
+				*dst = old
+			}
+		}
 	}
-	return p, p.Validate()
+	decodeField(saved["firstRunFolderPrompted"], &p.FolderPrompted)
+	var providers map[string]json.RawMessage
+	if decodeField(saved["aiProviderConfigs"], &providers) {
+		for id, raw := range providers {
+			var fields map[string]json.RawMessage
+			if !KnownProvider(id) || !decodeField(raw, &fields) {
+				continue
+			}
+			var cfg Config
+			for key, dst := range map[string]*string{"model": &cfg.Model, "baseUrl": &cfg.BaseURL, "thinkingLevel": &cfg.Thinking, "reasoningEffort": &cfg.Reasoning} {
+				if key == "baseUrl" && !EditableBaseURL(id) {
+					continue
+				}
+				if decodeField(fields[key], dst) {
+					*dst = strings.TrimSpace(*dst)
+					p.Configs[id] = cfg
+					if p.Validate() != nil {
+						*dst = ""
+						p.Configs[id] = cfg
+					}
+				}
+			}
+		}
+	}
+	var limits map[string]json.RawMessage
+	if decodeField(saved["aiTranscriptLimits"], &limits) {
+		for key, raw := range limits {
+			var limit int
+			if decodeField(raw, &limit) && limit >= MinTranscriptInputChars && limit <= MaxTranscriptInputChars {
+				p.SetTranscriptLimit(key, limit)
+			}
+		}
+	}
+	return p, nil
 }
+
 func (s *Store) Read() (Preferences, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.read() }
 
 // Update serializes read/modify/write and publishes only fully written preferences.

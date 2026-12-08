@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -49,6 +51,9 @@ func (d *Desktop) SetupDownloadFolder(ctx context.Context, choice string) (strin
 	}
 	switch choice {
 	case "create":
+		if err = d.validateDownloadFolder(folder); err != nil {
+			return "", err
+		}
 		if err = os.MkdirAll(folder, 0755); err != nil {
 			return "", err
 		}
@@ -62,15 +67,68 @@ func (d *Desktop) SetupDownloadFolder(ctx context.Context, choice string) (strin
 	default:
 		return "", errors.New("unknown download folder choice")
 	}
+	if folder != "" {
+		if err = d.validateDownloadFolder(folder); err != nil {
+			return "", err
+		}
+	}
 	if err = ctx.Err(); err != nil {
 		return "", err
 	}
-	err = d.core.Preferences.Update(func(p *settings.Preferences) error {
-		if folder != "" {
-			p.Folder = folder
-		}
-		p.FolderPrompted = true
-		return nil
+	err = d.changeProfile(func() error {
+		return d.core.Preferences.Update(func(p *settings.Preferences) error {
+			if folder != "" {
+				p.Folder = folder
+			}
+			p.FolderPrompted = true
+			return nil
+		})
 	})
 	return folder, err
+}
+
+// Resolve the nearest existing parent as well, so an uncreated path through a symlink is checked.
+func resolveFolderPath(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil || !errors.Is(err, os.ErrNotExist) {
+		return resolved, err
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return "", errors.New("could not resolve folder path")
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return "", err
+	}
+	resolved, err = resolveFolderPath(parent)
+	return filepath.Join(resolved, filepath.Base(path)), err
+}
+
+func (d *Desktop) validateDownloadFolder(folder string) error {
+	if !filepath.IsAbs(folder) || strings.ContainsRune(folder, 0) {
+		return errors.New("invalid download folder")
+	}
+	profile, err := resolveFolderPath(d.profile)
+	if err != nil {
+		return err
+	}
+	resolved, err := resolveFolderPath(folder)
+	if err != nil {
+		return err
+	}
+	for _, pair := range [][2]string{{d.profile, folder}, {profile, resolved}} {
+		parent, child := pair[0], pair[1]
+		if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+			parent, child = strings.ToLower(parent), strings.ToLower(child)
+		}
+		if rel, err := filepath.Rel(parent, child); err == nil && filepath.IsLocal(rel) {
+			return errors.New("download folder overlaps VidButler’s managed data")
+		}
+	}
+	if info, err := os.Stat(folder); err == nil && !info.IsDir() {
+		return errors.New("download folder must be a directory")
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }

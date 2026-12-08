@@ -36,15 +36,15 @@ func (c *Client) TestConnection(ctx context.Context) (string, error) {
 	case "cohere":
 		target = "https://api.cohere.com/v1/models/" + url.PathEscape(c.model)
 	case "vertex-ai":
-		target = strings.Split(c.endpoint, ":streamGenerateContent")[0] + ":countTokens"
+		target = endpointPath(strings.Split(c.endpoint, "?")[0], ":streamGenerateContent", ":countTokens")
 		method = "POST"
 		body = `{"contents":[{"role":"user","parts":[{"text":"Hello"}]}]}`
 	case "gemini":
-		target = strings.TrimSuffix(c.endpoint, "/interactions") + "/models/" + url.PathEscape(c.model)
+		target = endpointPath(c.endpoint, "/interactions", "/models/"+url.PathEscape(c.model))
 	case "ollama":
-		target = strings.TrimSuffix(c.endpoint, "/api/chat") + "/api/tags"
+		target = endpointPath(c.endpoint, "/api/chat", "/api/tags")
 	default:
-		target = strings.TrimSuffix(strings.TrimSuffix(c.endpoint, "/responses"), "/chat/completions") + "/models"
+		target = endpointPath(c.endpoint, endpoints[c.id].path, "/models")
 	}
 	req, e := http.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
 	if e != nil {

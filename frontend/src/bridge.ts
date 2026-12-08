@@ -40,7 +40,9 @@ const bridge: DesktopAPI = {
     downloadSubtitle: (url,lang,subtitleType) => classic({action:'subtitle',url,lang,subtitleType}),
     deleteTemporaryFiles: Native.Cleanup,
     openExternal: Native.OpenExternal,
-    openFilesAndFoldersSettings: () => Native.OpenExternal('x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders'),
+    openFilesAndFoldersSettings: async () =>
+        await Native.OpenExternal('x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders') ||
+        await Native.OpenExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders'),
     getSettings: () => result(Native.ClassicSettings()),
     setSettings: (updates) => {
         const save = pendingSettings.catch(() => {}).then(() => Native.SaveClassic(updates));
@@ -48,6 +50,7 @@ const bridge: DesktopAPI = {
         return result(save);
     },
     cancelCommand: Native.Cancel,
+    cancelClassicQuery: Native.CancelClassicQuery,
     onProgress: cb => Events.On('download-progress', event => cb(String(event.data))),
     ai: {
         getSettings: () => settingsResult(Native.AISettings()),

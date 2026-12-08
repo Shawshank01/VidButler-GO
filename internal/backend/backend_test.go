@@ -33,7 +33,7 @@ func TestSendValidatesSavedMediaContextBeforeCallingProvider(t *testing.T) {
 	}{
 		{"removed folder", filepath.Join(directory, "missing"), "folder", false},
 		{"regular file", file, "folder", false},
-		{"missing proxy address", directory, "proxy", true},
+		{"missing proxy address", directory, "", true},
 		{"empty folder for chat", "", "", false},
 		{"existing folder", directory, "", false},
 	} {
