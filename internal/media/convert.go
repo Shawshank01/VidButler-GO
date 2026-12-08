@@ -318,6 +318,12 @@ func (r *Runner) encodeClassic(ctx context.Context, dir string, input *os.File, 
 	if len(meta.Streams) > 0 {
 		height = min(meta.Streams[0].Width, meta.Streams[0].Height, 4320)
 	}
+	softwareEncoder, videoTag, bitrate := "libx264", "avc1", clipBitrate(height)
+	if codec == "hevc" {
+		softwareEncoder, videoTag = "libx265", "hvc1"
+		kb, _ := strconv.Atoi(strings.TrimSuffix(bitrate, "k"))
+		bitrate = strconv.Itoa(kb*3/5) + "k"
+	}
 	hw := sub != "" && runtime.GOOS == "darwin"
 	audio := "libfdk_aac"
 	if runtime.GOOS == "darwin" {
@@ -354,22 +360,21 @@ func (r *Runner) encodeClassic(ctx context.Context, dir string, input *os.File, 
 				align = "6"
 			}
 			filter := "subtitles=caption.vtt:force_style='FontName=" + font + ",Alignment=" + align + "'"
-			enc, tag, br := "libx264", "avc1", clipBitrate(height)
+			enc := softwareEncoder
 			if codec == "hevc" {
-				enc, tag = "libx265", "hvc1"
-				kb, _ := strconv.Atoi(strings.TrimSuffix(br, "k"))
-				br = strconv.Itoa(kb*3/5) + "k"
 				a = append(a, "-pix_fmt:v:0", "p010le")
 			}
 			if hw {
 				enc = codec + "_videotoolbox"
 				a = append(a, "-allow_sw:v:0", "1")
-			} else if enc == "libx264" {
-				// H.264 with 4:2:0 chroma needs even dimensions.
+			} else {
+				// Both software encoders need even dimensions for 4:2:0 chroma.
 				filter = "pad=ceil(iw/2)*2:ceil(ih/2)*2," + filter
-				a = append(a, "-pix_fmt:v:0", "yuv420p")
+				if enc == "libx264" {
+					a = append(a, "-pix_fmt:v:0", "yuv420p")
+				}
 			}
-			a = append(a, "-filter:v:0", filter, "-c:v:0", enc, "-tag:v:0", tag, "-b:v:0", br)
+			a = append(a, "-filter:v:0", filter, "-c:v:0", enc, "-tag:v:0", videoTag, "-b:v:0", bitrate)
 		}
 		a = append(a, "-c:a", audio, "-b:a", "128k")
 		if audio == "aac_at" {
@@ -385,6 +390,9 @@ func (r *Runner) encodeClassic(ctx context.Context, dir string, input *os.File, 
 		switch {
 		case hw && errors.Is(e, errVideoEncoder):
 			hw = false
+			if r.OnProgress != nil && ctx.Err() == nil {
+				r.OnProgress(fmt.Sprintf("VideoToolbox failed. Retrying with the software encoder %s, which may take longer.", softwareEncoder))
+			}
 		case audio != "aac" && errors.Is(e, errAudioEncoder):
 			if audio == "aac_at" {
 				audio = "libfdk_aac"

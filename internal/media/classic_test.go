@@ -75,10 +75,11 @@ func TestClassicHardsubEncoderFallbacks(t *testing.T) {
 	dir := t.TempDir()
 	ffmpeg := filepath.Join(dir, "ffmpeg")
 	for tool, script := range map[string]string{
-		"ffprobe": `printf '%s\n' '{"streams":[{"width":640,"height":480}]}'`,
+		"ffprobe": `printf '%s\n' '{"streams":[{"width":641,"height":481}]}'`,
 		"ffmpeg": `printf '%s\n' "$*" >> "$0.args"
 case " $* " in
   *' -c:v:0 h264_videotoolbox '*) printf '[h264_videotoolbox @ 0x1] Could not initialize encoder\n' >&2; exit 1 ;;
+  *' -c:v:0 hevc_videotoolbox '*) printf '[hevc_videotoolbox @ 0x1] Could not initialize encoder\n' >&2; exit 1 ;;
 esac
 case " $* " in
   *' -c:a aac_at '*) printf 'Unknown encoder aac_at\n' >&2; exit 1 ;;
@@ -94,19 +95,41 @@ esac`,
 		t.Fatal(err)
 	}
 	defer input.Close()
-	r := Runner{ToolsDir: dir}
-	if err := r.encodeClassic(t.Context(), dir, input, "output.mp4", "", "caption.vtt", "h264", "bottom"); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(ffmpeg + ".args")
-	if err != nil {
-		t.Fatal(err)
-	}
-	attempts := strings.Split(strings.TrimSpace(string(data)), "\n")
-	last := attempts[len(attempts)-1]
-	if !strings.Contains(last, "-c:v:0 libx264 ") || !strings.Contains(last, "-pix_fmt:v:0 yuv420p ") ||
-		!strings.Contains(last, "-filter:v:0 pad=ceil(iw/2)*2:ceil(ih/2)*2,subtitles=caption.vtt") || !strings.Contains(last, "-c:a aac ") {
-		t.Fatal(string(data))
+	for _, tc := range []struct{ codec, encoder, pixFmt string }{
+		{"h264", "libx264", "yuv420p"},
+		{"hevc", "libx265", "p010le"},
+	} {
+		t.Run(tc.codec, func(t *testing.T) {
+			if err := os.WriteFile(ffmpeg+".args", nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			var progress []string
+			r := Runner{ToolsDir: dir, OnProgress: func(message string) { progress = append(progress, message) }}
+			if err := r.encodeClassic(t.Context(), dir, input, "output.mp4", "", "caption.vtt", tc.codec, "bottom"); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(ffmpeg + ".args")
+			if err != nil {
+				t.Fatal(err)
+			}
+			attempts := strings.Split(strings.TrimSpace(string(data)), "\n")
+			last := attempts[len(attempts)-1]
+			const padFilter = "pad=ceil(iw/2)*2:ceil(ih/2)*2,subtitles=caption.vtt"
+			if !strings.Contains(last, "-c:v:0 "+tc.encoder+" ") || !strings.Contains(last, "-pix_fmt:v:0 "+tc.pixFmt+" ") ||
+				!strings.Contains(last, "-filter:v:0 "+padFilter) || !strings.Contains(last, "-c:a aac ") {
+				t.Fatal(string(data))
+			}
+			if runtime.GOOS == "darwin" {
+				if len(progress) != 1 || !strings.Contains(progress[0], "VideoToolbox failed") || !strings.Contains(progress[0], tc.encoder) {
+					t.Fatal(progress)
+				}
+				if !strings.Contains(attempts[0], "-c:v:0 "+tc.codec+"_videotoolbox ") || strings.Contains(attempts[0], padFilter) {
+					t.Fatal(attempts[0])
+				}
+			} else if len(progress) != 0 {
+				t.Fatal(progress)
+			}
+		})
 	}
 }
 
