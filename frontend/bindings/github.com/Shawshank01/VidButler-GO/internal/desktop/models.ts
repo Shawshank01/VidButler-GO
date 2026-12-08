@@ -10,6 +10,17 @@ export interface AIUpdate {
     "historyTarget": string;
 }
 
+export interface AppInfo {
+    "name": string;
+    "version": string;
+    "developer": string;
+    "platform": string;
+    "isPackaged": boolean;
+    "isStoreBuild": boolean;
+    "repository": string;
+    "bundledTools": { [_ in string]?: string } | null;
+}
+
 export interface ClassicRequest {
     "action": string;
     "url": string;
@@ -38,6 +49,19 @@ export interface ProviderUpdate {
     "thinkingLevel"?: string;
     "reasoningEffort"?: string;
     "transcriptInputChars"?: number | null;
+}
+
+export interface UpdateCheck {
+    "supported": boolean;
+    "installSupported": boolean;
+    "hasUpdate": boolean;
+    "currentVersion": string;
+    "version"?: string;
+    "releaseUrl": string;
+    "releaseNotes"?: string;
+    "downloaded"?: boolean;
+    "error"?: boolean;
+    "message": string;
 }
 
 export type view = { [_ in string]?: any } | null;

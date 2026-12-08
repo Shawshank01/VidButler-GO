@@ -384,30 +384,32 @@
                     <div class="app-info-section">
                         <div class="app-info-row">
                             <span class="app-info-label" data-i18n="developer">Developer</span>
-                            <span class="app-info-value">Michifumi</span>
+                            <span class="app-info-value" id="appInfoDeveloper"></span>
                         </div>
                         <div class="app-info-row">
                             <span class="app-info-label">GitHub</span>
-                            <a href="https://github.com/Shawshank01/Vidbutler" id="appInfoGithubLink"
-                                class="app-info-link" target="_blank" rel="noopener noreferrer"
-                                title="https://github.com/Shawshank01/Vidbutler">Shawshank01/Vidbutler</a>
+                            <a id="appInfoGithubLink" class="app-info-link"></a>
                         </div>
                     </div>
 
-                    <div class="app-info-section">
+                    <div class="app-info-section" id="bundledToolsSection" style="display: none;">
                         <div class="app-info-section-title" data-i18n="toolVersions">Bundled Tool Versions</div>
                         <div class="app-info-grid" id="bundledToolsGrid">
                             <div class="app-info-row">
                                 <span class="app-info-label">yt-dlp</span>
-                                <span class="app-info-value" id="toolVerYtdlp">2026.10.26</span>
+                                <span class="app-info-value" id="toolVerYtdlp"></span>
                             </div>
                             <div class="app-info-row">
                                 <span class="app-info-label">FFmpeg</span>
-                                <span class="app-info-value" id="toolVerFfmpeg">9.0.2</span>
+                                <span class="app-info-value" id="toolVerFfmpeg"></span>
+                            </div>
+                            <div class="app-info-row">
+                                <span class="app-info-label">ffprobe</span>
+                                <span class="app-info-value" id="toolVerFfprobe"></span>
                             </div>
                             <div class="app-info-row">
                                 <span class="app-info-label">Deno</span>
-                                <span class="app-info-value" id="toolVerDeno">2.9.8</span>
+                                <span class="app-info-value" id="toolVerDeno"></span>
                             </div>
                         </div>
                     </div>

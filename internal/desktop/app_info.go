@@ -1,0 +1,117 @@
+package desktop
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+const repositoryURL = "https://github.com/" + repository
+
+type BuildInfo struct {
+	Name            string `yaml:"productName"`
+	Version         string `yaml:"version"`
+	Developer       string `yaml:"companyName"`
+	UpdatePublicKey string `yaml:"-"`
+}
+
+type AppInfo struct {
+	Name         string            `json:"name"`
+	Version      string            `json:"version"`
+	Developer    string            `json:"developer"`
+	Platform     string            `json:"platform"`
+	IsPackaged   bool              `json:"isPackaged"`
+	IsStoreBuild bool              `json:"isStoreBuild"`
+	Repository   string            `json:"repository"`
+	BundledTools map[string]string `json:"bundledTools"`
+}
+
+type packaging struct {
+	installed bool
+	store     bool
+	artifact  string
+}
+
+func detectPackaging(executable string) packaging {
+	switch runtime.GOOS {
+	case "darwin":
+		dir := filepath.Dir(executable)
+		contents := filepath.Dir(dir)
+		bundle := filepath.Dir(contents)
+		if filepath.Base(dir) == "MacOS" && filepath.Base(contents) == "Contents" &&
+			strings.HasSuffix(bundle, ".app") && !strings.HasSuffix(bundle, ".dev.app") {
+			if _, err := os.Stat(filepath.Join(contents, "Info.plist")); err == nil {
+				return packaging{installed: true, artifact: ".zip"}
+			}
+		}
+	case "linux":
+		image, mount := os.Getenv("APPIMAGE"), os.Getenv("APPDIR")
+		if filepath.IsAbs(image) && filepath.IsAbs(mount) &&
+			strings.HasPrefix(executable, filepath.Clean(mount)+string(filepath.Separator)) {
+			if file, err := os.Stat(image); err == nil && file.Mode().IsRegular() {
+				return packaging{installed: true, artifact: ".appimage"}
+			}
+		}
+		return packaging{installed: productionBuild}
+	case "windows":
+		if hasPackageIdentity() {
+			return packaging{installed: true, store: true}
+		}
+		return packaging{installed: productionBuild, artifact: ".exe"}
+	}
+	return packaging{}
+}
+
+func (d *Desktop) CurrentVersion() string { return d.build.Version }
+
+func (d *Desktop) GetAppInfo(ctx context.Context) AppInfo {
+	return AppInfo{
+		Name: d.build.Name, Version: d.build.Version, Developer: d.build.Developer,
+		Platform: runtime.GOOS, IsPackaged: d.packaging.installed, IsStoreBuild: d.packaging.store,
+		Repository: repositoryURL, BundledTools: bundledToolVersions(ctx, d.core.Media.ToolsDir),
+	}
+}
+
+var mediaTools = []string{"yt-dlp", "ffmpeg", "ffprobe", "deno"}
+
+func bundledToolVersions(ctx context.Context, dir string) map[string]string {
+	versions := make(map[string]string)
+	if !filepath.IsAbs(dir) {
+		return versions
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	for _, tool := range mediaTools {
+		path, err := exec.LookPath(filepath.Join(dir, tool))
+		if err != nil {
+			continue
+		}
+		if version, err := toolVersion(ctx, tool, path); err == nil && version != "" {
+			if tool == "ffmpeg" || tool == "ffprobe" || tool == "deno" {
+				fields := strings.Fields(strings.TrimPrefix(version, tool+" "))
+				if len(fields) > 0 && fields[0] == "version" {
+					fields = fields[1:]
+				}
+				if len(fields) > 0 {
+					version = fields[0]
+				}
+			}
+			versions[tool] = version
+		}
+	}
+	return versions
+}
+
+func toolVersion(ctx context.Context, tool, path string) (string, error) {
+	flag := "--version"
+	if tool == "ffmpeg" || tool == "ffprobe" {
+		flag = "-version"
+	}
+	data, err := exec.CommandContext(ctx, path, flag).Output()
+	line, _, _ := strings.Cut(string(data), "\n")
+	return strings.TrimSpace(line), err
+}

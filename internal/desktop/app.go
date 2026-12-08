@@ -1,18 +1,39 @@
 package desktop
 
 import (
+	"log/slog"
+	"net/http"
+	"os"
+
 	"github.com/Shawshank01/VidButler-GO/internal/backend"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
-	"log/slog"
-	"net/http"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
-func NewApp(core *backend.Backend, profile string, handler http.Handler) (*application.App, *application.WebviewWindow) {
-	d := &Desktop{core: core, profile: profile}
+func NewApp(core *backend.Backend, profile string, handler http.Handler, build BuildInfo) (*application.App, *application.WebviewWindow) {
+	executable, _ := os.Executable()
+	d := &Desktop{core: core, profile: profile, build: build, packaging: detectPackaging(executable)}
 	d.core.Media.OnProgress = d.progress
-	app := application.New(application.Options{Name: "VidButler", SingleInstance: &application.SingleInstanceOptions{UniqueID: "com.vidbutler.go"}, LogLevel: slog.LevelWarn, Logger: slog.New(slog.DiscardHandler), Services: []application.Service{application.NewService(d)}, Assets: application.AssetOptions{Handler: handler, Middleware: runtimeBoundary}, Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true}})
-	win := app.Window.NewWithOptions(application.WebviewWindowOptions{Name: "vidbutler", Title: "VidButler", Width: 1080, Height: 800, URL: "/"})
+	app := application.New(application.Options{Name: build.Name, SingleInstance: &application.SingleInstanceOptions{UniqueID: "com.vidbutler.go"}, LogLevel: slog.LevelWarn, Logger: slog.New(slog.DiscardHandler), Services: []application.Service{application.NewService(d)}, Assets: application.AssetOptions{Handler: handler, Middleware: runtimeBoundary}, Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true}})
+	installer, err := initInstaller(app.Updater, build, d.packaging)
+	if err != nil {
+		slog.Warn("Automatic updates unavailable", "error", err)
+	}
+	d.updates = &appUpdates{current: build.Version, artifact: d.packaging.artifact, installer: installer, client: http.DefaultClient, endpoint: releaseAPI}
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{Name: "vidbutler", Title: build.Name, Width: 1080, Height: 800, URL: "/"})
+	if installer != nil {
+		app.OnShutdown(func() {
+			if d.updates.exitState.CompareAndSwap(updateRunning, updateQuitting) {
+				removeStagedUpdate(app.Updater)
+			}
+		})
+		app.Event.On(updater.EventDownloadProgress, func(event *application.CustomEvent) {
+			if progress, ok := event.Data.(updater.Progress); ok {
+				emit(win, "app-update-progress", progress)
+			}
+		})
+	}
 	win.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) { d.cancelWindow(win) })
 	win.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) { d.cancelWindow(win) })
 	for _, ev := range []events.WindowEventType{events.Mac.WebViewDidStartProvisionalNavigation, events.Mac.WebViewWebContentProcessDidTerminate, events.Linux.WindowLoadStarted, events.Windows.WebViewNavigationCompleted} {

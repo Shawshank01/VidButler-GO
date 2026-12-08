@@ -23,6 +23,10 @@ export interface DesktopAPI {
     onProgress: EventMethod<'download-progress'>;
     getCurrentVersion: InvokeMethod<'get-current-version'>;
     getAppInfo: InvokeMethod<'get-app-info'>;
+    checkAppUpdate: InvokeMethod<'check-app-update'>;
+    downloadAppUpdate: InvokeMethod<'download-app-update'>;
+    installAppUpdate: InvokeMethod<'install-app-update'>;
+    onUpdateProgress: EventMethod<'app-update-progress'>;
     deleteLocalData: InvokeMethod<'delete-local-data'>;
     checkDependencies: InvokeMethod<'check-dependencies'>;
     reEncodeToMp4: InvokeMethod<'re-encode-to-mp4'>;

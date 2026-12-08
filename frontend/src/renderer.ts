@@ -158,17 +158,87 @@ let updateFlowActive = false;
 
 window.checkUpdate = () => checkForAppUpdate();
 
-async function checkForAppUpdate() {
-    if (updateFlowActive) return;
+async function checkForAppUpdate(onLaunch = false) {
+    const api = window.vidButler;
+    if (!api || updateFlowActive) return;
     updateFlowActive = true;
+    const button = document.querySelector<HTMLButtonElement>('#checkUpdateBtn');
+    let update: AppUpdateCheck | undefined;
     try {
-        const open = await showUpdateModal({
-            title: 'VidButler', currentVersion: await window.vidButler.getCurrentVersion(),
-            sectionTitle: classicText('updateStatus'), status: classicText('manualUpdate'), message: classicText('manualUpdateDetail'),
-            confirmText: classicText('openReleases'), cancelText: classicText('close')
+        if (button && !onLaunch) {
+            button.disabled = true;
+            window.UiLanguage.label(button, 'checking');
+        }
+        update = await api.checkAppUpdate(onLaunch);
+        if (onLaunch && (!update.hasUpdate || !update.installSupported)) return;
+        if (update.error) throw new Error(update.message);
+        if (!update.supported) return;
+
+        const versions = { currentVersion: update.currentVersion, latestVersion: update.version };
+        if (!update.hasUpdate) {
+            await showUpdateModal({ ...versions, status: classicText('upToDate') });
+            return;
+        }
+
+        if (!update.downloaded) {
+            const choice = await showUpdateModal({
+                ...versions,
+                status: classicText('updateAvailable'),
+                notes: update.releaseNotes,
+                message: update.installSupported ? classicText('downloadUpdateQuestion') : '',
+                confirmText: classicText(update.installSupported ? 'downloadUpdate' : 'openReleases'),
+                secondaryText: update.installSupported ? classicText('openReleases') : null,
+                cancelText: classicText('later')
+            });
+            if (choice === 'secondary' || (choice === true && !update.installSupported)) {
+                await api.openExternal(update.releaseUrl);
+                return;
+            }
+            if (choice !== 'confirm' || !update.version) return;
+
+            const unsubscribe = api.onUpdateProgress(({ written, total }) => {
+                if (total <= 0) return;
+                const percent = Math.min(100, Math.floor(100 * written / total));
+                const progress = document.querySelector<HTMLProgressElement>('#updateModalProgress');
+                if (progress) progress.value = percent;
+                const status = document.getElementById('updateModalStatus');
+                if (status) status.textContent = classicText('updateProgress', { percent });
+            });
+            const download = api.downloadAppUpdate(update.version);
+            try {
+                await showUpdateModal({
+                    ...versions, status: classicText('updateProgress', { percent: 0 }), duringDownload: download
+                });
+                await download;
+            } finally {
+                unsubscribe();
+            }
+        }
+
+        const restart = await showUpdateModal({
+            ...versions, status: classicText('updateDownloaded'), message: classicText('updateRestartQuestion'),
+            confirmText: classicText('restartNow'), cancelText: classicText('later')
         });
-        if (open) await window.vidButler.openExternal('https://github.com/Shawshank01/VidButler-GO/releases');
-    } finally { updateFlowActive = false; }
+        if (restart && update.version) await api.installAppUpdate(update.version);
+    } catch (error) {
+        if (onLaunch && !update?.hasUpdate) return;
+        const open = await showUpdateModal({
+            currentVersion: update?.currentVersion,
+            status: classicText(update?.hasUpdate ? 'updateFailed' : 'updateCheckFailed'),
+            message: update?.hasUpdate
+                ? classicText('errorDetail', { detail: classicErrorMessage(error) })
+                : classicText('updateCheckError', { detail: classicErrorMessage(error) }),
+            confirmText: classicText(update?.releaseUrl ? 'openReleases' : 'close'),
+            cancelText: update?.releaseUrl ? classicText('close') : null
+        });
+        if (open && update?.releaseUrl) await api.openExternal(update.releaseUrl);
+    } finally {
+        if (button && !onLaunch) {
+            button.disabled = false;
+            window.UiLanguage.label(button, 'checkUpdates');
+        }
+        updateFlowActive = false;
+    }
 }
 
 // Validate form inputs before running any action
@@ -920,7 +990,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     window.UiLanguage.restore(saved);
-    void setupInitialDownloadFolder(saved.initialDownloadFolder);
+    const initialFolderSetup = setupInitialDownloadFolder(saved.initialDownloadFolder);
 
     // Persist settings on change
     if (browserEl) {
@@ -972,14 +1042,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const checkDependenciesBtn = document.getElementById('checkDependenciesBtn') as HTMLButtonElement | null;
     const deleteLocalDataBtn = document.getElementById('deleteLocalDataBtn') as HTMLButtonElement | null;
     const depCheckResult = document.getElementById('depCheckResult');
-    const appInfoGithubLink = document.getElementById('appInfoGithubLink');
+    const appInfoGithubLink = document.querySelector<HTMLAnchorElement>('#appInfoGithubLink');
 
     if (appInfoGithubLink) {
         appInfoGithubLink.addEventListener('click', (e) => {
             e.preventDefault();
-            const targetUrl = appInfoGithubLink.getAttribute('href') || 'https://github.com/Shawshank01/Vidbutler';
-            if (window.vidButler?.openExternal) {
-                window.vidButler.openExternal(targetUrl);
+            if (appInfoGithubLink.href && window.vidButler?.openExternal) {
+                void window.vidButler.openExternal(appInfoGithubLink.href);
             }
         });
     }
@@ -1010,15 +1079,23 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (versionBadge && info.version) versionBadge.textContent = `v${info.version}`;
                 const updateVerBadge = document.getElementById('updateModalVersion');
                 if (updateVerBadge && info.version) updateVerBadge.textContent = `v${info.version}`;
-                if (info.bundledTools) {
-                    const ytEl = document.getElementById('toolVerYtdlp');
-                    if (ytEl && info.bundledTools['yt-dlp']) ytEl.textContent = info.bundledTools['yt-dlp'];
-                    const ffmpegEl = document.getElementById('toolVerFfmpeg');
-                    if (ffmpegEl && info.bundledTools.ffmpeg) ffmpegEl.textContent = info.bundledTools.ffmpeg;
-                    const denoEl = document.getElementById('toolVerDeno');
-                    if (denoEl && info.bundledTools.deno) denoEl.textContent = info.bundledTools.deno;
+                const developer = document.getElementById('appInfoDeveloper');
+                if (developer) developer.textContent = info.developer;
+                if (appInfoGithubLink) {
+                    appInfoGithubLink.href = info.repository;
+                    appInfoGithubLink.textContent = new URL(info.repository).pathname.slice(1);
                 }
-                // Only show "Check Dependencies" when NOT packaged (i.e. dev run / pn start)
+                const bundledTools = info.bundledTools ?? {};
+                const tools = [['yt-dlp', 'toolVerYtdlp'], ['ffmpeg', 'toolVerFfmpeg'], ['ffprobe', 'toolVerFfprobe'], ['deno', 'toolVerDeno']];
+                for (const [tool, id] of tools) {
+                    const value = document.getElementById(id);
+                    const version = bundledTools[tool];
+                    if (value) value.textContent = version ?? '';
+                    const row = value?.closest<HTMLElement>('.app-info-row');
+                    if (row) row.style.display = version ? '' : 'none';
+                }
+                const section = document.getElementById('bundledToolsSection');
+                if (section) section.style.display = Object.keys(bundledTools).length ? '' : 'none';
                 if (checkDependenciesBtn) {
                     checkDependenciesBtn.style.display = info.isPackaged ? 'none' : '';
                 }
@@ -1095,6 +1172,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         });
     }
+    void initialFolderSetup.then(() => checkForAppUpdate(true));
 });
 
 function showConfirmModal(options: ConfirmModalOptions & { secondaryText: string }): Promise<boolean | 'secondary'>;

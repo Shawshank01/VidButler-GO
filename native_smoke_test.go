@@ -145,7 +145,11 @@ func nativeSmoke() error {
 		}
 		w.WriteHeader(204)
 	})
-	app, win := desktop.NewApp(core, profile, mux)
+	build, err := loadBuildInfo()
+	if err != nil {
+		return err
+	}
+	app, win := desktop.NewApp(core, profile, mux, build)
 	var once sync.Once
 	win.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
 		once.Do(func() {
@@ -154,9 +158,14 @@ func nativeSmoke() error {
  const wait=async(fn,label)=>{for(let i=0;i<300;i++){if(fn())return;await new Promise(r=>setTimeout(r,50))}throw Error(label+' '+($('output')?.innerText||'')+' '+($('aiMessages')?.innerText||''))};
  try{
  await wait(()=>!!window.vidButler,'native adapter');const settings=await window.vidButler.ai.getSettings();if(!settings.ok)throw Error('settings: '+settings.error+' '+location.origin);await wait(()=>document.body?.dataset.mode==='ai','initial mode');
+ const info=await window.vidButler.getAppInfo();
+ if(info.version!==` + fmt.Sprintf("%q", build.Version) + `||info.version!==await window.vidButler.getCurrentVersion()||info.isPackaged||Object.keys(info.bundledTools).length)throw Error('native app info: '+JSON.stringify(info));
  await wait(()=>$('confirmModal').style.display==='flex','first-run folder prompt');
  if($('confirmSecondaryBtn').hidden)throw Error('folder picker choice missing');
  $('confirmCancelBtn').click();
+ $('appInfoBtn').click();await wait(()=>$('appInfoModal').style.display==='flex','About dialog');
+ if($('appInfoVersion').textContent!=='v'+info.version||$('appInfoGithubLink').textContent!=='Shawshank01/VidButler-GO'||$('checkDependenciesBtn').style.display==='none'||$('bundledToolsSection').style.display!=='none')throw Error('About dialog metadata');
+ $('appInfoDoneBtn').click();
  for(let i=0;i<100&&(await window.vidButler.getSettings()).initialDownloadFolder;i++)await new Promise(r=>setTimeout(r,50));
  if(!(await fetch('/smoke-download-folder',{method:'POST'})).ok)throw Error('dismiss folder setup');
  $('downloadFolder').value=(await window.vidButler.getSettings()).downloadFolder;

@@ -6,7 +6,6 @@ import (
 	"github.com/Shawshank01/VidButler-GO/internal/media"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -220,17 +219,11 @@ func (d *Desktop) Dependencies(ctx context.Context) view {
 	deps := []view{}
 	missing := []string{}
 	r := d.core.Media
-	for _, tool := range []string{"yt-dlp", "ffmpeg", "ffprobe", "deno"} {
+	for _, tool := range mediaTools {
 		path, e := r.ToolPath(tool)
 		version := ""
 		if e == nil {
-			flag := "--version"
-			if tool == "ffmpeg" || tool == "ffprobe" {
-				flag = "-version"
-			}
-			data, err := exec.CommandContext(ctx, path, flag).Output()
-			e = err
-			version, _, _ = strings.Cut(string(data), "\n")
+			version, e = toolVersion(ctx, tool, path)
 		}
 		if e != nil {
 			missing = append(missing, tool)

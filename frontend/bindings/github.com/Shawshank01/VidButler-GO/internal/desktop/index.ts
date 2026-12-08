@@ -8,7 +8,9 @@ export {
 
 export type {
     AIUpdate,
+    AppInfo,
     ClassicRequest,
     Connection,
-    ProviderUpdate
+    ProviderUpdate,
+    UpdateCheck
 } from "./models.js";

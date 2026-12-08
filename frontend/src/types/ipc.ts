@@ -1,4 +1,5 @@
 import type { AiContext, AiEvent, AiSendResult, AiSettingsSnapshot, AiSettingsUpdate, AiTestConnectionOptions } from '../llm/types.js';
+import type { AppInfo, UpdateCheck } from '../../bindings/github.com/Shawshank01/VidButler-GO/internal/desktop/models';
 
 
 type MediaOperationResult =
@@ -54,46 +55,17 @@ interface DependencyInfo {
     hasSubtitlesFilter?: boolean;
 }
 
-interface UpdateCheckResult {
-    supported: boolean;
-    installSupported: boolean;
-    hasUpdate: boolean;
-    currentVersion: string;
-    releaseUrl: string;
-    message: string;
-    error?: boolean;
-    version?: string;
-    downloaded?: boolean;
-    releaseNotes?: string;
-    updateMethod?: "homebrew" | "automatic";
-    updateCommand?: string;
-}
-
-type UpdateDownloadResult =
-    | { success: true; version: string }
-    | { success: false; error: string };
-
 type UserSettings = Record<string, unknown>;
 type DeleteLocalDataResult = { ok: true } | { ok: false; cancelled?: boolean; error?: string };
 type AiSettingsResponse = { ok: true; settings: AiSettingsSnapshot } | { ok: false; error: string; historyTarget?: string; historyServer?: string };
 type AiKeyResponse = { ok: true; settings: AiSettingsSnapshot; persisted: boolean } | { ok: false; error: string };
 
-interface AppInfo {
-    name: string;
-    version: string;
-    developer: string;
-    isPackaged: boolean;
-    isStoreBuild: boolean;
-    bundledTools: Record<string, string>;
-    platform: string;
-}
-
 interface Invocations {
     'choose-folder': [[], string];
     'run-command': [[args: string[]], DownloadResult];
-    'check-app-update': [[], UpdateCheckResult];
-    'download-app-update': [[], UpdateDownloadResult];
-    'install-app-update': [[], boolean];
+    'check-app-update': [[onLaunch: boolean], UpdateCheck];
+    'download-app-update': [[version: string], void];
+    'install-app-update': [[version: string], void];
     'copy-mac-update-command': [[], boolean];
     'get-current-version': [[], string];
     'get-app-info': [[], AppInfo];
@@ -122,11 +94,8 @@ interface Invocations {
 export interface IpcEvents {
     'download-progress': string;
     'download-folder-updated': string;
-    'app-update-available': InvokeResult<'check-app-update'>;
     'app-update-progress': {
-        percent: number;
-        bytesPerSecond: number;
-        transferred: number;
+        written: number;
         total: number;
     };
     'ai-event': AiEvent;

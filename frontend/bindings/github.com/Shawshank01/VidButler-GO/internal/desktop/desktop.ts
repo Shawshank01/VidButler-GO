@@ -25,6 +25,10 @@ export function Chat(text: string): $CancellablePromise<$models.view> {
     return $Call.ByID(1437802943, text);
 }
 
+export function CheckAppUpdate(onLaunch: boolean): $CancellablePromise<$models.UpdateCheck> {
+    return $Call.ByID(3415745567, onLaunch);
+}
+
 export function ChooseFolder(): $CancellablePromise<string> {
     return $Call.ByID(1717237568);
 }
@@ -45,12 +49,28 @@ export function Confirm(id: string, allow: boolean): $CancellablePromise<boolean
     return $Call.ByID(1024240307, id, allow);
 }
 
+export function CurrentVersion(): $CancellablePromise<string> {
+    return $Call.ByID(35203714);
+}
+
 export function DeleteData(): $CancellablePromise<$models.view> {
     return $Call.ByID(3357090198);
 }
 
 export function Dependencies(): $CancellablePromise<$models.view> {
     return $Call.ByID(3956342908);
+}
+
+export function DownloadAppUpdate(version: string): $CancellablePromise<void> {
+    return $Call.ByID(1641100997, version);
+}
+
+export function GetAppInfo(): $CancellablePromise<$models.AppInfo> {
+    return $Call.ByID(1394824566);
+}
+
+export function InstallAppUpdate(version: string): $CancellablePromise<void> {
+    return $Call.ByID(204776694, version);
 }
 
 export function OpenExternal(address: string): $CancellablePromise<boolean> {

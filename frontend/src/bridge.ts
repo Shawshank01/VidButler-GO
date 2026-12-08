@@ -4,7 +4,6 @@ import type { ClassicRequest } from '../bindings/github.com/Shawshank01/VidButle
 import type { DesktopAPI } from './types/desktop';
 import type { AiSettingsSnapshot } from './llm/types';
 
-const version = '5.4.1';
 const platform = /Mac/.test(navigator.platform) ? 'darwin' : /Win/.test(navigator.platform) ? 'win32' : 'linux';
 let pendingSettings: Promise<unknown> = Promise.resolve();
 async function result<T>(call: Promise<unknown>): Promise<T> {
@@ -24,8 +23,12 @@ async function settingsResult(call: Promise<unknown>) {
 }
 const bridge: DesktopAPI = {
     platform,
-    getCurrentVersion: async () => version,
-    getAppInfo: async () => ({ name:'VidButler', version, developer:'Michifumi', platform, isPackaged:false, isStoreBuild:false, bundledTools:{} }),
+    getCurrentVersion: Native.CurrentVersion,
+    getAppInfo: Native.GetAppInfo,
+    checkAppUpdate: Native.CheckAppUpdate,
+    downloadAppUpdate: Native.DownloadAppUpdate,
+    installAppUpdate: Native.InstallAppUpdate,
+    onUpdateProgress: cb => Events.On('app-update-progress', event => cb(event.data as Parameters<typeof cb>[0])),
     deleteLocalData: () => result(Native.DeleteData()),
     checkDependencies: () => result(Native.Dependencies()),
     chooseFolder: Native.ChooseFolder,

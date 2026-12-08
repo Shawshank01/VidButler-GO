@@ -34,6 +34,9 @@ type Desktop struct {
 	reused        map[string]os.FileInfo
 	core          *backend.Backend
 	profile       string
+	build         BuildInfo
+	packaging     packaging
+	updates       *appUpdates
 	mu            sync.Mutex
 	task          *activeTask
 }
