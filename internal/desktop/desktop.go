@@ -301,17 +301,17 @@ type Connection struct {
 	APIKey string `json:"apiKey"`
 }
 
-func (d *Desktop) TestConnection(ctx context.Context, o Connection) error {
+func (d *Desktop) TestConnection(ctx context.Context, o Connection) (string, error) {
 	if o.APIKey == "" && o.Type != "ollama" {
 		var e error
 		o.APIKey, e = d.core.Keys.Lookup(o.Type)
 		if e != nil {
-			return e
+			return "", e
 		}
 	}
 	p, e := ai.NewClient(o.Type, o.Config, o.APIKey)
 	if e != nil {
-		return e
+		return "", e
 	}
 	return p.TestConnection(ctx)
 }

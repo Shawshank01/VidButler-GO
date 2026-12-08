@@ -73,7 +73,7 @@ func TestTruncationAndRetryLimits(t *testing.T) {
 		t.Fatal("accepted incomplete response")
 	}
 	for _, h := range []string{"", "61", "9999999999999999999"} {
-		if _, ok := retryDelay(429, h); ok {
+		if _, _, _, ok, _ := resolveRetryPlan(429, h, nil, 0, 0); ok {
 			t.Fatal(h)
 		}
 	}

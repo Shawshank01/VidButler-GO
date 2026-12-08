@@ -25,8 +25,8 @@ func (c *Client) authorize(req *http.Request) {
 	}
 }
 
-// TestConnection performs a metadata or countTokens request without generating a chat response.
-func (c *Client) TestConnection(ctx context.Context) error {
+// TestConnection reports what a metadata or countTokens request verified.
+func (c *Client) TestConnection(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var target string
@@ -48,7 +48,7 @@ func (c *Client) TestConnection(ctx context.Context) error {
 	}
 	req, e := http.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
 	if e != nil {
-		return errors.New("invalid provider URL")
+		return "", errors.New("invalid provider URL")
 	}
 	c.authorize(req)
 	if method == "POST" {
@@ -57,51 +57,56 @@ func (c *Client) TestConnection(ctx context.Context) error {
 	res, e := c.http.Do(req)
 	if e != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return "", ctx.Err()
 		}
-		return errors.New("provider connection failed")
+		return "", errors.New("provider connection failed")
 	}
 	defer res.Body.Close()
+	unverified := fmt.Sprintf("Server reachable. Model %q could not be verified.", c.model)
 	if res.StatusCode == 404 && (c.id == "openai-compatible" || c.id == "xai") {
-		return nil
+		return unverified, nil
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("provider HTTP %d", res.StatusCode)
+		return "", fmt.Errorf("provider HTTP %d", res.StatusCode)
 	}
 	var v object
 	if json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&v) != nil {
-		return invalid
+		return "", invalid
 	}
 	switch c.id {
 	case "cohere":
 		for _, ep := range list(v["endpoints"]) {
 			if ep == "chat" {
-				return nil
+				return fmt.Sprintf("Connected to Cohere. Model %q supports chat.", c.model), nil
 			}
 		}
-		return errors.New("model does not support chat")
+		return "", fmt.Errorf("Cohere model %q does not support chat", c.model)
+	case "gemini":
+		return fmt.Sprintf("Connected to Gemini using %s.", c.model), nil
 	case "ollama":
 		for _, m := range list(v["models"]) {
 			n := str(obj(m)["name"])
 			if n == c.model || n == c.model+":latest" {
-				return nil
+				return fmt.Sprintf("Connected to Ollama. Model %q is available.", c.model), nil
 			}
 		}
-		return errors.New("model is not installed")
+		return "", fmt.Errorf("Ollama is running, but model %q is not installed", c.model)
 	case "vertex-ai":
 		if _, ok := v["totalTokens"].(float64); !ok {
-			return invalid
+			return "", invalid
 		}
+		return fmt.Sprintf("Connected to Vertex AI Express using %s.", c.model), nil
 	case "openai-compatible", "xai":
 		models := list(v["data"])
 		for _, m := range models {
 			if obj(m)["id"] == c.model {
-				return nil
+				return fmt.Sprintf("Model %q is available.", c.model), nil
 			}
 		}
 		if len(models) > 0 {
-			return errors.New("model is absent from server's list")
+			return "", fmt.Errorf("server reachable, but model %q is absent from its model list", c.model)
 		}
+		return unverified, nil
 	}
-	return nil
+	return "", errors.New("unsupported provider")
 }

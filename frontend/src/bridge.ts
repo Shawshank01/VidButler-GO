@@ -58,7 +58,10 @@ const bridge: DesktopAPI = {
         },
         removeApiKey: async id => { try { await Native.RemoveKey(id); return settingsResult(Native.AISettings()); } catch(error) { return {ok:false,error:String(error)}; } },
         testConnection: async options => {
-            try { await Native.TestConnection({type:'',apiKey:'',...options}); return {ok:true,message:'Connected.'}; }
+            try {
+                const message = await Native.TestConnection({type:'',apiKey:'',...options});
+                return {ok:true,message};
+            }
             catch(error) { return {ok:false,message:String(error)}; }
         },
         send: async text => { await pendingSettings; return result(Native.Chat(text)); },

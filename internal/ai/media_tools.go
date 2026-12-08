@@ -109,7 +109,9 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		url, lang  string
 		pages      []media.CaptionPage
 		pagesRead  int
+		pageLimit  int
 		transcript media.CaptionTranscript
+		summaries  map[int]string
 	}{}
 	tools = append(tools, define("get_video_transcript", "Read timestamped caption text or notes. Set mode to summary or page.", props("url lang mode page"), []string{"url"}, func(v struct {
 		URL, Lang, Mode string
@@ -119,6 +121,9 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 			return Action{}, errors.New("invalid transcript request")
 		}
 		return Action{URL: v.URL, Run: func(ctx context.Context) (any, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if discover != nil {
 				transcriptBudget = discover(ctx)
 				discover = nil
@@ -128,8 +133,10 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 				if e != nil {
 					return nil, e
 				}
-				cache.url, cache.lang, cache.pages = v.URL, v.Lang, transcript.Pages(min(10000, transcriptBudget))
+				cache.pageLimit = min(10000, transcriptBudget)
+				cache.url, cache.lang, cache.pages = v.URL, v.Lang, transcript.Pages(cache.pageLimit)
 				cache.transcript = transcript
+				cache.summaries = make(map[int]string)
 			}
 			page := max(1, v.Page)
 			if page > len(cache.pages) {
@@ -144,17 +151,27 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 				data := fields{"page": page, "pages": len(cache.pages), "content": selected.Text}
 				return summarizedResult{data, fields{"from": selected.From, "through": selected.Through}}, nil
 			}
-			notes, err := transcriptNotes(ctx, writeNote, cache.pages[page-1:], transcriptBudget, request)
-			for budget := transcriptBudget; isContextLimit(err) && budget > settings.MinTranscriptInputChars && ctx.Err() == nil; {
-				budget = max(settings.MinTranscriptInputChars, budget/2)
+			summaryRange := fields{"from": selected.From, "through": cache.pages[len(cache.pages)-1].Through}
+			if notes, ok := cache.summaries[page]; ok {
+				return summarizedResult{notes, summaryRange}, nil
+			}
+			for {
+				pages := cache.pages[page-1:]
+				// Keep page numbers stable when only the summary batches need to shrink.
+				if transcriptBudget < cache.pageLimit {
+					pages = cache.transcript.PagesFrom(selected, transcriptBudget)
+				}
+				notes, err := transcriptNotes(ctx, writeNote, pages, transcriptBudget, request)
+				if err == nil {
+					cache.summaries[page] = notes
+					return summarizedResult{notes, summaryRange}, nil
+				}
+				if !isContextLimit(err) || transcriptBudget <= settings.MinTranscriptInputChars || ctx.Err() != nil {
+					return nil, err
+				}
+				transcriptBudget = max(settings.MinTranscriptInputChars, transcriptBudget/2)
 				event(ctx, fields{"type": "progress", "text": "Retrying with smaller caption batches…"})
-				pages := cache.transcript.PagesFrom(selected, min(10000, budget))
-				notes, err = transcriptNotes(ctx, writeNote, pages, budget, request)
 			}
-			if err != nil {
-				return nil, err
-			}
-			return summarizedResult{notes, fields{"from": selected.From, "through": cache.pages[len(cache.pages)-1].Through}}, nil
 		}}, nil
 	}))
 	return tools

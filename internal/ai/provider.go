@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -73,31 +75,24 @@ For follow-up requests use the last unambiguous video URL or local filename. Ask
 Use download_with_hardsub for videos identified by URL. It downloads fresh inputs. Files it reports in existing_files may contain older content.
 After download_with_hardsub or reencode_mp4 succeeds, name the finished MP4. Only offer newly created intermediate files in temporary_files that are absent from existing_files for cleanup. Keep the finished MP4 and any files the user asked to keep. Always ask the user before calling delete_files for conversion cleanup. Files listed in existing_files were already in the folder, even when re-encoding also reports them as leftovers in temporary_files. Leave pre-existing files out of cleanup suggestions. Delete them only if the user explicitly asks to remove them and approves the exact filenames.`
 
+var retryAfterSeconds = regexp.MustCompile(`^[+-]?[0-9]+(?:\.[0-9]+)?$`)
+
 func parseRetryAfterHeader(header string) (time.Duration, bool) {
+	header = strings.TrimSpace(header)
 	if header == "" {
 		return 0, false
 	}
-	if n, e := strconv.ParseUint(header, 10, 64); e == nil {
-		if n > 86400 {
-			n = 86400
+	if retryAfterSeconds.MatchString(header) {
+		n, err := strconv.ParseFloat(header, 64)
+		if err != nil || n < 0 {
+			return 0, false
 		}
-		return time.Duration(n) * time.Second, true
+		return time.Duration(math.Ceil(min(n, 86400)*1000)) * time.Millisecond, true
 	}
 	if date, e := http.ParseTime(header); e == nil {
 		return max(0, time.Until(date)), true
 	}
 	return 0, false
-}
-
-func retryDelay(status int, header string) (time.Duration, bool) {
-	if status != 0 && status != 500 && status != 502 && status != 503 && status != 504 && (status != 429 || header == "") {
-		return 0, false
-	}
-	if header == "" {
-		return 3 * time.Second, true
-	}
-	d, ok := parseRetryAfterHeader(header)
-	return d, ok && d <= time.Minute
 }
 
 func resolveRetryPlan(status int, header string, body []byte, attempt int, retryBase time.Duration) (delay time.Duration, explicitRetryAfter time.Duration, hasExplicit bool, retryable bool, quotaHint string) {
@@ -109,31 +104,29 @@ func resolveRetryPlan(status int, header string, body []byte, attempt int, retry
 		bodyInfo = parseRateLimitBody(body)
 		quotaHint = bodyInfo.quotaHint
 	}
-	if status == http.StatusTooManyRequests {
-		if header != "" {
-			d, ok := parseRetryAfterHeader(header)
-			return d, d, ok, ok && d <= time.Minute, quotaHint
-		}
-		if bodyInfo.hasRetryAfter {
-			d := bodyInfo.retryAfter
-			return d, d, true, d <= time.Minute, quotaHint
-		}
-		if bodyInfo.transient {
-			base := retryBase << attempt
-			var jitter time.Duration
-			if base >= 100*time.Millisecond {
-				jitter = time.Duration(rand.Int64N(int64(min(time.Second, base/4)) + 1))
-			}
-			return base + jitter, 0, false, true, quotaHint
-		}
+	switch status {
+	case 0, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, http.StatusTooManyRequests:
+	default:
 		return 0, 0, false, false, quotaHint
 	}
-	d, ok := retryDelay(status, header)
-	if header == "" && bodyInfo.hasRetryAfter {
-		d = bodyInfo.retryAfter
-		ok = d <= time.Minute
+	if d, ok := parseRetryAfterHeader(header); ok {
+		return d, d, true, d <= time.Minute, quotaHint
 	}
-	return d, d, header != "" || bodyInfo.hasRetryAfter, ok, quotaHint
+	if bodyInfo.hasRetryAfter {
+		d := bodyInfo.retryAfter
+		return d, d, true, d <= time.Minute, quotaHint
+	}
+	base := retryBase << attempt
+	if status != http.StatusTooManyRequests {
+		return base, 0, false, true, quotaHint
+	}
+	if !bodyInfo.transient {
+		return 0, 0, false, false, quotaHint
+	}
+	if base >= 100*time.Millisecond {
+		base += time.Duration(rand.Int64N(int64(min(time.Second, base/4)) + 1))
+	}
+	return base, 0, false, true, quotaHint
 }
 
 func (c *Client) Chat(ctx context.Context, h []Message, tools []Declaration, onText func(string)) (Message, error) {

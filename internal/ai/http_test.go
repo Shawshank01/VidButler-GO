@@ -198,10 +198,76 @@ func TestParseGoogleRetryDelay(t *testing.T) {
 	}
 }
 
+func TestRetryAfterHeaderAndFallback(t *testing.T) {
+	const bodyDelay = `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"2s"}]}}`
+	const transient = `{"error":{"status":"RESOURCE_EXHAUSTED","message":"Try again later."}}`
+	const quota = `{"error":{"message":"Exceeded your daily quota."}}`
+	for _, tc := range []struct {
+		name, header, body string
+		status             int
+		delay              time.Duration
+		explicit, retry    bool
+	}{
+		{"fractional header takes precedence", " 1.5\t", bodyDelay, 429, 1500 * time.Millisecond, true, true},
+		{"fraction rounds up", "0.0011", "", 429, 2 * time.Millisecond, true, true},
+		{"HTTP date", time.Unix(0, 0).UTC().Format(http.TimeFormat), "", 429, 0, true, true},
+		{"malformed header falls back to delay", "unknown", bodyDelay, 429, 2 * time.Second, true, true},
+		{"missing header falls back to delay", "", bodyDelay, 429, 2 * time.Second, true, true},
+		{"malformed header falls back to transient", "unknown", transient, 429, time.Millisecond, false, true},
+		{"malformed header with daily quota", "unknown", quota, 429, 0, false, false},
+		{"exponent is malformed", "1e0", bodyDelay, 429, 2 * time.Second, true, true},
+		{"negative is malformed", "-1.0", bodyDelay, 429, 2 * time.Second, true, true},
+		{"valid header exceeds auto-retry limit", "60.01", bodyDelay, 429, 60010 * time.Millisecond, true, false},
+		{"server error body fallback", "unknown", bodyDelay, 503, 2 * time.Second, true, true},
+		{"server error default fallback", "unknown", "", 503, time.Millisecond, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			delay, explicitDelay, explicit, retry, _ := resolveRetryPlan(tc.status, tc.header, []byte(tc.body), 0, time.Millisecond)
+			if delay != tc.delay || explicit != tc.explicit || retry != tc.retry ||
+				(explicit && explicitDelay != delay) || (!explicit && explicitDelay != 0) {
+				t.Fatalf("plan = %v, %v, %v, %v", delay, explicitDelay, explicit, retry)
+			}
+		})
+	}
+}
+
+func TestConnectionReportsModelVerification(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider, path, body, message string
+		status                              int
+	}{
+		{"verified OpenAI model", "openai-compatible", "/models", `{"data":[{"id":"fixture"}]}`, `Model "fixture" is available.`, 200},
+		{"no model list", "openai-compatible", "/models", "", `Server reachable. Model "fixture" could not be verified.`, 404},
+		{"empty model list", "openai-compatible", "/models", `{"data":[]}`, `Server reachable. Model "fixture" could not be verified.`, 200},
+		{"installed Ollama model", "ollama", "/api/tags", `{"models":[{"name":"fixture:latest"}]}`, `Connected to Ollama. Model "fixture" is available.`, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != tc.path {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			c, err := NewClient(tc.provider, settings.Config{BaseURL: srv.URL, Model: "fixture"}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if message, err := c.TestConnection(t.Context()); err != nil || message != tc.message {
+				t.Fatalf("connection check = %q, %v", message, err)
+			}
+		})
+	}
+}
+
 func TestVertexAIRetryInfoFromBody(t *testing.T) {
 	var attempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if attempts.Add(1) == 1 {
+			w.Header().Set("Retry-After", "unknown")
 			w.WriteHeader(429)
 			io.WriteString(w, `[{"error":{"code":429,"message":"Resource exhausted. Please try again later.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"0.02s"},{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"RequestsPerMinutePerProject"}]}]}}]`)
 			return

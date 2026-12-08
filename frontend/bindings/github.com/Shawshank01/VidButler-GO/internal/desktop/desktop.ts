@@ -101,6 +101,6 @@ export function SetupDownloadFolder(choice: string): $CancellablePromise<string>
     return $Call.ByID(581581258, choice);
 }
 
-export function TestConnection(o: $models.Connection): $CancellablePromise<void> {
+export function TestConnection(o: $models.Connection): $CancellablePromise<string> {
     return $Call.ByID(512839765, o);
 }

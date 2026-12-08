@@ -52,6 +52,8 @@ func nativeSmoke() error {
 		switch r.URL.Path {
 		case "/fixture.wav":
 			http.ServeFile(w, r, fixture)
+		case "/api/tags":
+			fmt.Fprintln(w, `{"models":[{"name":"fixture-model:latest"}]}`)
 		case "/api/chat", "/new/api/chat":
 			var q struct {
 				Messages []struct{ Role, Content string }
@@ -171,7 +173,10 @@ func nativeSmoke() error {
  $('downloadFolder').value=(await window.vidButler.getSettings()).downloadFolder;
  const deps=await window.vidButler.checkDependencies();
  if(typeof deps.dependencies?.find(d=>d.name==='ffmpeg')?.hasSubtitlesFilter!=='boolean')throw Error('missing FFmpeg subtitle filter check');
- $('aiSettingsBtn').click();await wait(()=>$('aiSettingsModal').style.display==='flex','settings');$('aiSettingsCancelBtn').click();
+ $('aiSettingsBtn').click();await wait(()=>$('aiSettingsModal').style.display==='flex','settings');
+ $('aiModelInput').value='fixture-model';$('aiTestBtn').click();
+ await wait(()=>$('aiTestResult').textContent.includes('Model "fixture-model" is available.'),'connection test details');
+ $('aiSettingsCancelBtn').click();
  $('modeClassicBtn').click();await wait(()=>document.body.dataset.mode==='classic','classic mode');
  if($('subtitlePosition').value!=='bottom'||(await window.vidButler.getSettings()).subtitlePosition!=='bottom')throw Error('default subtitle position');
  $('url').value=` + fmt.Sprintf("%q", srv.URL+"/fixture.wav") + `;

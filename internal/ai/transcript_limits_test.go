@@ -97,12 +97,13 @@ cat > caption.en.vtt <<'EOF'
 		t.Fatal(err)
 	}
 	var rejected, notes int
+	minFrom := "00:04.000"
 	write := func(_ context.Context, _, request string) (Message, error) {
 		var part struct{ Text, From string }
 		if err := json.Unmarshal([]byte(request), &part); err != nil {
 			return Message{}, err
 		}
-		if part.From < "00:04.000" || strings.Contains(part.Text, "Cue 3 ") {
+		if part.From < minFrom || (minFrom == "00:04.000" && strings.Contains(part.Text, "Cue 3 ")) {
 			t.Fatal("retried from an earlier page", part.From)
 		}
 		if len(part.Text) > 1200 {
@@ -116,13 +117,43 @@ cat > caption.en.vtt <<'EOF'
 		if tool.Name != "get_video_transcript" {
 			continue
 		}
-		action, err := tool.Prepare(json.RawMessage(`{"url":"https://example.test/video","page":2}`))
-		if err != nil {
-			t.Fatal(err)
+		run := func(args string) summarizedResult {
+			t.Helper()
+			action, err := tool.Prepare(json.RawMessage(args))
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := action.Run(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return result.(summarizedResult)
 		}
-		result, err := action.Run(t.Context())
-		if err != nil || rejected != 1 || notes != 5 {
-			t.Fatal(rejected, notes, result, err)
+		const pageTwo = `{"url":"https://example.test/video","page":2}`
+		result := run(pageTwo)
+		if rejected != 1 || notes != 5 {
+			t.Fatal(rejected, notes, result)
 		}
+		run(pageTwo)
+		if rejected != 1 || notes != 5 {
+			t.Fatal("repeated summary triggered more provider calls", rejected, notes)
+		}
+		minFrom = "00:01.000"
+		run(`{"url":"https://example.test/video","page":1}`)
+		if rejected != 1 || notes <= 5 {
+			t.Fatal("summary of a different page did not reuse the smaller batch size", rejected, notes)
+		}
+		priorNotes := notes
+		run(pageTwo)
+		if rejected != 1 || notes != priorNotes {
+			t.Fatal("summary was evicted after visiting another page", rejected, notes)
+		}
+		raw := run(`{"url":"https://example.test/video","mode":"page","page":2}`)
+		page := raw.data.(fields)
+		if page["pages"] != 3 || !strings.Contains(page["content"].(string), "Cue 4 ") {
+			t.Fatal("page numbering changed after reducing the summary batch size", raw)
+		}
+		return
 	}
+	t.Fatal("transcript tool missing")
 }
