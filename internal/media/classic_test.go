@@ -137,7 +137,11 @@ func testSubtitleRequiresSavedTrack(t *testing.T, classic bool) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tools := t.TempDir()
-			if err := os.WriteFile(filepath.Join(tools, "yt-dlp"), []byte("#!/bin/sh\n"+tc.script+"\n"), 0700); err != nil {
+			script := `case " $* " in
+  *' --dump-single-json '*) printf '%s\n' '{"subtitles":{"en":[{"name":"English"}]}}'; exit ;;
+esac
+` + tc.script
+			if err := os.WriteFile(filepath.Join(tools, "yt-dlp"), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			folder := t.TempDir()

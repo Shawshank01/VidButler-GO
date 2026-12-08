@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Shawshank01/VidButler-GO/internal/media"
 )
@@ -29,13 +30,8 @@ func splitToolResult(name string, result any) (any, fields) {
 		return result, fields{"output": v.Table}
 	case media.Info:
 		return result, fields{"title": v.Title}
-	case []media.Track:
-		languages := make(map[string]struct{}, len(v))
-		for _, track := range v {
-			code := strings.TrimSuffix(strings.ToLower(track.Code), "-orig")
-			languages[code] = struct{}{}
-		}
-		return result, fields{"subtitle_count": len(languages)}
+	case media.SubtitleListing:
+		return result, fields{"subtitle_count": len(v.Subtitles)}
 	case media.DeleteResult:
 		return result, fields{"deleted_count": len(v.Deleted), "skipped_count": len(v.Skipped)}
 	case media.DownloadResult:
@@ -47,33 +43,70 @@ func splitToolResult(name string, result any) (any, fields) {
 	return result, fields{}
 }
 
-func localMediaSummary(file string, data json.RawMessage) string {
-	var probe struct {
-		Streams []struct {
-			Codec         string `json:"codec_name"`
-			Type          string `json:"codec_type"`
-			Width, Height int
-		}
-	}
-	if json.Unmarshal(data, &probe) != nil {
-		return file
-	}
+func localMediaSummary(info media.LocalInfo) string {
 	var parts []string
-	shown := map[string]bool{}
-	for _, stream := range probe.Streams {
-		if shown[stream.Type] || (stream.Type != "video" && stream.Type != "audio") {
-			continue
+	if width, _ := info.Video["width"].(*int); width != nil {
+		if height, _ := info.Video["height"].(*int); height != nil {
+			parts = append(parts, fmt.Sprintf("%d×%d", *width, *height))
 		}
-		shown[stream.Type] = true
-		if stream.Type == "video" && stream.Width > 0 && stream.Height > 0 {
-			parts = append(parts, fmt.Sprintf("%d×%d", stream.Width, stream.Height))
-		}
-		if stream.Codec != "" {
-			parts = append(parts, stream.Codec)
+	}
+	for _, stream := range []map[string]any{info.Video, info.Audio} {
+		if codec, _ := stream["codec"].(string); codec != "" {
+			parts = append(parts, codec)
 		}
 	}
 	if len(parts) == 0 {
-		return file
+		return info.File
 	}
 	return strings.Join(parts, " · ")
+}
+
+// Preserve JSON and as much of the result as will fit in provider history.
+func shapeResult(data []byte, limit int) []byte {
+	if len(data) <= limit {
+		return data
+	}
+	var result map[string]json.RawMessage
+	if json.Unmarshal(data, &result) == nil {
+		var output string
+		if json.Unmarshal(result["output"], &output) == nil && output != "" {
+			const marker = "\n... [output truncated] ...\n"
+			keep := max(400, len(output)-(len(data)-limit)-100)
+			if keep < len(output) {
+				result["output"], _ = json.Marshal(utf8Prefix(output, keep*3/5) + marker + utf8Suffix(output, keep*2/5))
+				result["truncated"] = json.RawMessage("true")
+				shaped, _ := json.Marshal(result)
+				if len(shaped) <= limit {
+					return shaped
+				}
+			}
+		}
+	}
+	partial := fields{"truncated": true}
+	if ok := result["ok"]; ok != nil {
+		partial["ok"] = ok
+	}
+	original := string(data)
+	for keep := limit - 100; ; keep = keep * 4 / 5 {
+		partial["partial_json"] = utf8Prefix(original, keep)
+		shaped, _ := json.Marshal(partial)
+		if len(shaped) <= limit {
+			return shaped
+		}
+	}
+}
+
+func utf8Prefix(text string, end int) string {
+	for end < len(text) && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end]
+}
+
+func utf8Suffix(text string, length int) string {
+	start := len(text) - length
+	for !utf8.RuneStart(text[start]) {
+		start++
+	}
+	return text[start:]
 }

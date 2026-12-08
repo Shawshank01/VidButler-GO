@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,9 +37,10 @@ type Provider interface {
 	Chat(context.Context, []Message, []Declaration, func(string)) (Message, error)
 }
 type Action struct {
-	URL   string
-	Risky bool
-	Run   func(context.Context) (any, error)
+	URL       string
+	Risky     bool
+	Run       func(context.Context) (any, error)
+	Immediate any
 }
 type Tool struct {
 	Declaration
@@ -85,7 +89,8 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 	if mode != "always" && mode != "never" && mode != "risky" {
 		return "", errors.New("invalid confirmation mode")
 	}
-	history := append(append([]Message(nil), a.history...), Message{Role: "user", Text: prompt})
+	history := trimHistory(append([]Message(nil), a.history...))
+	history = append(history, Message{Role: "user", Text: prompt})
 	defer func() {
 		if err != nil {
 			status := "The request failed before it finished."
@@ -93,16 +98,6 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 				status = StoppedText
 			}
 			history = finishInterruptedTurn(history, status)
-		}
-		for len(history) > 40 {
-			start := 1
-			for start < len(history) && history[start].Role != "user" {
-				start++
-			}
-			if start == len(history) {
-				break
-			}
-			history = history[start:]
 		}
 		a.history = history
 	}()
@@ -114,13 +109,14 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 	}
 	var retriedEmpty bool
 	var cookieGuidance string
-	for step := 0; step < 8; step++ {
+	const maxSteps = 8
+	for step := 0; step < maxSteps; step++ {
 		if e := ctx.Err(); e != nil {
 			return "", e
 		}
 		reply, e := p.Chat(ctx, history, declarations, delta)
 		if errors.Is(e, emptyReply) || e == nil && len(reply.Calls) == 0 && strings.TrimSpace(reply.Text) == "" {
-			if !retriedEmpty && step < 7 {
+			if !retriedEmpty && step < maxSteps-1 {
 				retriedEmpty = true
 				continue
 			}
@@ -135,7 +131,9 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 			event(ctx, fields{"type": "assistant_text", "text": reply.Text})
 		}
 		reply.Role = "assistant"
-		history = append(history, reply)
+		record := reply
+		record.Calls = slices.Clone(reply.Calls)
+		history = append(history, record)
 		if len(reply.Calls) > 0 && reply.Text != "" {
 			event(ctx, map[string]any{"type": "assistant_text", "text": reply.Text})
 		}
@@ -146,23 +144,24 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 			return reply.Text, nil
 		}
 		cookieFailures := 0
-		for _, call := range reply.Calls {
+		assistantIndex := len(history) - 1
+		for i, call := range reply.Calls {
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
 			result := any(map[string]string{"error": "unknown tool"})
 			if t, ok := registry[call.Name]; ok {
 				args, inferredDelete := normalizeArgs(t, call.Args, history)
+				history[assistantIndex].Calls[i].Args = args
 				action, e := t.Prepare(args)
 				if e != nil {
 					message := media.Diagnostic(e)
-					if errors.Is(e, errDeleteSelection) {
-						message = errDeleteSelection.Error()
-					}
 					if message == "" {
 						message = "invalid arguments"
 					}
-					result = map[string]string{"error": message}
+					result = fields{"ok": false, "error": message}
+				} else if action.Immediate != nil {
+					result = action.Immediate
 				} else {
 					foreignURL := foreign(history, action.URL)
 					allowed := true
@@ -188,28 +187,24 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 						if e == nil {
 							result, payload = splitToolResult(call.Name, result)
 						} else {
-							switch {
-							case errors.Is(e, media.ErrSubtitleUnavailable):
-								payload = map[string]any{"error": media.ErrSubtitleUnavailable.Error(), "errorKind": "subtitle_unavailable"}
-								result = payload
-							default:
-								detail := media.Diagnostic(e)
-								if ctx.Err() == nil {
-									if summary, guidance := macCookieGuidance(e); guidance != "" {
-										detail, cookieGuidance = summary, guidance
-										cookieFailures++
-									}
+							detail := media.Diagnostic(e)
+							if ctx.Err() == nil {
+								if summary, guidance := macCookieGuidance(e); guidance != "" {
+									detail, cookieGuidance = summary, guidance
+									cookieFailures++
 								}
-								if detail == "" {
-									detail = "media operation failed"
-								}
-								payload = fields{"error": detail}
-								result = payload
 							}
+							payload = fields{"error": first(detail, "media operation failed")}
+							if errors.Is(e, media.ErrSubtitleUnavailable) {
+								payload["errorKind"] = "subtitle_unavailable"
+							}
+							failure := maps.Clone(payload)
+							failure["ok"] = false
+							result = failure
 						}
 						event(ctx, map[string]any{"type": "tool_result", "id": call.ID, "name": call.Name, "ok": e == nil, "cancelled": ctx.Err() != nil, "result": payload})
 					} else {
-						event(ctx, map[string]any{"type": "tool_denied", "id": call.ID, "name": call.Name, "description": call.Name})
+						event(ctx, map[string]any{"type": "tool_denied", "id": call.ID, "name": call.Name, "description": call.Name, "args": args})
 						result = map[string]string{"error": "permission denied"}
 					}
 				}
@@ -222,9 +217,7 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 			if call.Name == "get_video_transcript" {
 				limit = 2*60000 + 1024
 			}
-			if len(data) > limit {
-				data = []byte(`{"error":"tool output exceeded limit"}`)
-			}
+			data = shapeResult(data, limit)
 			history = append(history, Message{Role: "tool", ID: call.ID, Name: call.Name, Text: string(data)})
 		}
 		if ctx.Err() == nil && cookieFailures == len(reply.Calls) {
@@ -233,7 +226,30 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 			return cookieGuidance, nil
 		}
 	}
-	return "", errors.New("tool step limit reached")
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	text = fmt.Sprintf("I stopped after %d steps without finishing. Tell me if you want me to continue.", maxSteps)
+	if cookieGuidance != "" {
+		text += "\n\n" + cookieGuidance
+	}
+	history = append(history, Message{Role: "assistant", Text: text})
+	event(ctx, fields{"type": "assistant_text", "text": text})
+	return text, nil
+}
+
+func trimHistory(history []Message) []Message {
+	for len(history) > 40 {
+		start := 1
+		for start < len(history) && history[start].Role != "user" {
+			start++
+		}
+		if start == len(history) {
+			break
+		}
+		history = history[start:]
+	}
+	return history
 }
 
 func finishInterruptedTurn(history []Message, status string) []Message {

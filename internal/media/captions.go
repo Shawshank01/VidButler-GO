@@ -2,22 +2,27 @@ package media
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"html"
+	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
 type Track struct {
 	Code string `json:"code"`
-	Type string `json:"type"`
 	Name string `json:"name,omitempty"`
+	Type string `json:"type"`
+}
+
+type SubtitleListing struct {
+	OK        bool    `json:"ok"`
+	Subtitles []Track `json:"subtitles"`
+	Auto      bool    `json:"is_auto_generated"`
 }
 
 func (r *Runner) Tracks(ctx context.Context, c Context, link string) ([]Track, error) {
@@ -25,73 +30,117 @@ func (r *Runner) Tracks(ctx context.Context, c Context, link string) ([]Track, e
 	if e != nil {
 		return nil, e
 	}
-	var tracks []Track
-	for code, data := range m.Subtitles {
-		if language.MatchString(code) && code != "live_chat" {
-			tracks = append(tracks, Track{code, "manual", captionName(data)})
-		}
-	}
-	sort.Slice(tracks, func(i, j int) bool {
-		if tracks[i].Code == m.Language {
-			return true
-		}
-		return tracks[j].Code != m.Language && tracks[i].Code < tracks[j].Code
-	})
-	var auto []string
-	for code := range m.Automatic {
-		if language.MatchString(code) && (strings.HasSuffix(code, "-orig") || code == m.Language) {
-			auto = append(auto, code)
-		}
-	}
-	sort.Strings(auto)
-	for _, code := range auto {
-		tracks = append(tracks, Track{code, "auto-original", strings.TrimSpace(originalCaptionLabel.ReplaceAllString(captionName(m.Automatic[code]), ""))})
+	tracks := classicTracks(m)
+	if tracks == nil {
+		tracks = []Track{}
 	}
 	return tracks, nil
 }
 
-func captionName(data json.RawMessage) string {
-	var rows []struct{ Name string }
-	if json.Unmarshal(data, &rows) == nil && len(rows) > 0 {
-		return rows[0].Name
-	}
-	return ""
-}
-func (r *Runner) caption(ctx context.Context, c Context, link, lang, dir string) (string, error) {
-	if lang != "" && !language.MatchString(lang) {
-		return "", errors.New("invalid language")
-	}
-	tracks, e := r.Tracks(ctx, c, link)
-	if e != nil {
-		return "", e
-	}
-	for _, t := range tracks {
-		if lang != "" && t.Code != lang && strings.TrimSuffix(t.Code, "-orig") != lang {
-			continue
+func findSubtitleTrack(tracks []Track, lang string) (Track, bool) {
+	for _, track := range tracks {
+		if track.Code == lang {
+			return track, true
 		}
-		flag := "--write-subs"
-		if t.Type != "manual" {
-			flag = "--write-auto-subs"
-		}
-		a, e := c.options()
-		if e != nil {
-			return "", e
-		}
-		_, e = r.run(ctx, "yt-dlp", dir, append(a, "--playlist-items", "1", "--skip-download", flag, "--sub-langs", "^"+t.Code+"$", "--sub-format", "vtt/best", "--convert-subs", "vtt", "-o", "caption.%(ext)s", "--", link))
-		if e != nil {
-			return "", e
-		}
-		return "caption." + t.Code + ".vtt", nil
 	}
-	return "", errors.New("no matching captions")
+	var prefix Track
+	prefixCount := 0
+	for _, track := range tracks {
+		if strings.EqualFold(track.Code, lang) {
+			return track, true
+		}
+	}
+	for _, track := range tracks {
+		base, _, _ := strings.Cut(track.Name, "(")
+		if strings.EqualFold(track.Name, lang) || strings.EqualFold(strings.TrimSpace(base), lang) {
+			return track, true
+		}
+		if strings.HasPrefix(strings.ToLower(track.Code), strings.ToLower(lang)+"-") {
+			prefix, prefixCount = track, prefixCount+1
+		}
+	}
+	if prefixCount == 1 {
+		return prefix, true
+	}
+	return Track{}, false
 }
 
-var timing = regexp.MustCompile(`^((?:\d{2,9}:)?[0-5]\d:[0-5]\d\.\d{3})[ \t]+-->[ \t]+((?:\d{2,9}:)?[0-5]\d:[0-5]\d\.\d{3})`)
+func unavailableTrack(lang string, tracks []Track) error {
+	available := make([]string, 0, len(tracks))
+	for _, track := range tracks {
+		available = append(available, track.Code+" ("+track.Type+")")
+	}
+	if len(available) == 0 {
+		available = append(available, "none")
+	}
+	return fmt.Errorf("%w: %w", ErrSubtitleUnavailable, ValidationError(fmt.Sprintf("Subtitle language %q is not available for this video. Available: %s.", lang, strings.Join(available, ", "))))
+}
+
+func (r *Runner) resolveSubtitle(ctx context.Context, c Context, link, lang string) (Track, error) {
+	tracks, err := r.Tracks(ctx, c, link)
+	if err != nil {
+		return Track{}, err
+	}
+	if track, found := findSubtitleTrack(tracks, lang); found {
+		return track, nil
+	}
+	return Track{}, unavailableTrack(lang, tracks)
+}
+
+func (r *Runner) caption(ctx context.Context, c Context, link, lang, dir string) (Track, error) {
+	m, err := r.metadata(ctx, c, link)
+	if err != nil {
+		return Track{}, err
+	}
+	manual := captionTracks(m.Subtitles, "manual")
+	auto := originalTracks(m)
+	var track Track
+	if lang == "" {
+		original := strings.TrimSpace(m.Language)
+		if len(auto) > 0 && strings.HasSuffix(auto[0].Code, "-orig") {
+			original = strings.TrimSuffix(auto[0].Code, "-orig")
+		}
+		track, _ = findSubtitleTrack(manual, original)
+		if track.Code == "" && len(manual) > 0 {
+			track = manual[0]
+		}
+		if track.Code == "" && len(auto) > 0 {
+			track = auto[0]
+		}
+	} else {
+		var found bool
+		track, found = findSubtitleTrack(manual, lang)
+		if !found {
+			track, _ = findSubtitleTrack(auto, lang)
+		}
+	}
+	if track.Code == "" {
+		if len(manual)+len(auto) == 0 {
+			return Track{}, ValidationError("No subtitles or original-language automatic captions are available for this video.")
+		}
+		return Track{}, unavailableTrack(lang, append(manual, auto...))
+	}
+	args, err := subtitleArgs(c, link, track.Code, track.Type)
+	if err != nil {
+		return Track{}, err
+	}
+	_, err = r.run(ctx, "yt-dlp", dir, append(args, "--skip-download", "--sub-format", "vtt/best", "-o", "caption.%(ext)s", "--", link))
+	return track, err
+}
+
+var timing = regexp.MustCompile(`^((?:\d{2,9}:)?[0-5]\d:[0-5]\d\.\d{3})[ \t]+-->[ \t]+((?:\d{2,9}:)?[0-5]\d:[0-5]\d\.\d{3})(?:[ \t]|$)`)
 var markup = regexp.MustCompile(`<[^<>\n]*>`)
 
+var captionBreak = regexp.MustCompile(`\n[ \t]*\n(?:[ \t]*\n)*`)
+var captionHeader = regexp.MustCompile(`^WEBVTT(?:[ \t\n]|$)`)
+var captionMetadata = regexp.MustCompile(`^(?:NOTE|STYLE|REGION)(?:[ \t\n]|$)`)
+var captionEntities = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", "\"",
+	"&apos;", "'", "&nbsp;", " ", "&lrm;", "\u200e", "&rlm;", "\u200f")
+
 type CaptionTranscript struct {
-	Text []rune
-	cues []captionCue
+	Track Track
+	Text  []rune
+	cues  []captionCue
 }
 
 type CaptionPage struct {
@@ -176,50 +225,82 @@ func (t CaptionTranscript) PagesFrom(first CaptionPage, limit int) []CaptionPage
 	return pages
 }
 
-func parseCaptionTranscript(data string) CaptionTranscript {
-	data = strings.ReplaceAll(strings.TrimPrefix(data, "\ufeff"), "\r\n", "\n")
-	if !strings.HasPrefix(data, "WEBVTT") {
+func captionSeconds(value string) float64 {
+	var seconds float64
+	for component := range strings.SplitSeq(value, ":") {
+		number, _ := strconv.ParseFloat(component, 64)
+		seconds = seconds*60 + number
+	}
+	return seconds
+}
+
+func parseCaptionTranscript(data string, rolling bool) CaptionTranscript {
+	data = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(strings.TrimPrefix(data, "\ufeff"))
+	if !captionHeader.MatchString(data) {
 		return CaptionTranscript{}
 	}
 	var out strings.Builder
 	var cues []captionCue
+	var previousText, previousLine string
+	var previousEnd float64
 	offset := 0
-	last := ""
-	for _, block := range strings.Split(data, "\n\n") {
-		lines := strings.Split(strings.TrimSpace(block), "\n")
-		if len(lines) < 2 || strings.HasPrefix(lines[0], "NOTE") {
+	for _, block := range captionBreak.Split(data, -1)[1:] {
+		if captionMetadata.MatchString(block) {
 			continue
 		}
-		if !timing.MatchString(lines[0]) {
+		lines := strings.Split(block, "\n")
+		if !strings.Contains(lines[0], "-->") {
 			lines = lines[1:]
 		}
-		m := timing.FindStringSubmatch(lines[0])
-		if m == nil {
+		if len(lines) < 2 {
+			continue
+		}
+		times := timing.FindStringSubmatch(lines[0])
+		if times == nil {
+			continue
+		}
+		start, end := captionSeconds(times[1]), captionSeconds(times[2])
+		if end <= start {
 			continue
 		}
 		var words []string
 		for _, line := range lines[1:] {
-			text := strings.Join(strings.Fields(html.UnescapeString(markup.ReplaceAllString(line, ""))), " ")
-			if text != "" && text != last {
-				words = append(words, text)
+			line = captionEntities.Replace(markup.ReplaceAllString(line, ""))
+			line = strings.Join(strings.Fields(line), " ")
+			line = strings.Map(func(r rune) rune {
+				if unicode.IsControl(r) {
+					return -1
+				}
+				return r
+			}, line)
+			if line != "" {
+				words = append(words, line)
 			}
-			last = text
 		}
-		if len(words) > 0 {
-			text := strings.Join(words, " ")
-			out.WriteByte('[')
-			out.WriteString(m[1])
-			out.WriteString("] ")
-			out.WriteString(text)
-			out.WriteByte('\n')
-			offset += len(m[1]) + 4 + utf8.RuneCountInString(text)
-			cues = append(cues, captionCue{end: offset, start: m[1], through: m[2]})
+		if len(words) == 0 {
+			continue
+		}
+		fullText := strings.Join(words, " ")
+		text := fullText
+		if rolling && start <= previousEnd+1 {
+			if fullText == previousText {
+				text = ""
+			} else if words[0] == previousLine {
+				text = strings.Join(words[1:], " ")
+			}
+		}
+		previousText, previousLine, previousEnd = fullText, words[len(words)-1], end
+		if text != "" {
+			fmt.Fprintf(&out, "[%s] %s\n", times[1], text)
+			offset += len(times[1]) + 4 + utf8.RuneCountInString(text)
+			cues = append(cues, captionCue{end: offset, start: times[1], through: times[2]})
 		}
 	}
 	return CaptionTranscript{Text: []rune(out.String()), cues: cues}
 }
+
 func captionText(data string) string {
-	return string(parseCaptionTranscript(data).Text)
+	return string(parseCaptionTranscript(data, false).Text)
 }
 
 func (r *Runner) Transcript(ctx context.Context, c Context, link, lang string) (string, error) {
@@ -233,22 +314,23 @@ func (r *Runner) TimedTranscript(ctx context.Context, c Context, link, lang stri
 		return CaptionTranscript{}, e
 	}
 	defer os.RemoveAll(dir)
-	name, e := r.caption(ctx, c, link, lang, dir)
+	track, e := r.caption(ctx, c, link, lang, dir)
 	if e != nil {
 		return CaptionTranscript{}, e
 	}
-	f, e := os.Open(filepath.Join(dir, name))
+	f, e := openInput(dir, "caption."+track.Code+".vtt")
 	if e != nil {
 		return CaptionTranscript{}, e
 	}
 	defer f.Close()
 	b, e := io.ReadAll(io.LimitReader(f, (4<<20)+1))
 	if e != nil || len(b) > 4<<20 {
-		return CaptionTranscript{}, errors.New("caption file too large or unreadable")
+		return CaptionTranscript{}, ValidationError("The caption file is too large or unreadable.")
 	}
-	transcript := parseCaptionTranscript(string(b))
+	transcript := parseCaptionTranscript(string(b), track.Type == "auto-original")
 	if len(transcript.Text) == 0 {
-		return CaptionTranscript{}, errors.New("empty transcript")
+		return CaptionTranscript{}, ValidationError("The caption file did not contain any readable transcript text.")
 	}
+	transcript.Track = track
 	return transcript, nil
 }

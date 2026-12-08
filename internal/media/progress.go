@@ -112,9 +112,14 @@ func (e *diagnosticError) Unwrap() error { return e.cause }
 // Diagnostic returns only errors whose text is safe to show in chat.
 func Diagnostic(err error) string {
 	var diag *diagnosticError
+	var validation ValidationError
 	switch {
+	case errors.As(err, &validation):
+		return validation.Error()
 	case errors.As(err, &diag):
 		return diag.detail
+	case errors.Is(err, errMissingSubtitlesFilter):
+		return errMissingSubtitlesFilter.Error()
 	case errors.Is(err, errNoOutput), errors.Is(err, errOutputConflict), errors.Is(err, ErrSubtitleNotSaved), errors.Is(err, ErrSubtitleUnavailable), errors.Is(err, ErrFormatResolutionConflict):
 		return err.Error()
 	default:

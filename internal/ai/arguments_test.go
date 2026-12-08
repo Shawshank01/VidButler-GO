@@ -22,7 +22,7 @@ func TestFollowupUsesOnlyAnUnambiguousUserURL(t *testing.T) {
 	}
 	history := []Message{{Role: "user", Text: "List formats for https://EXAMPLE.test:443"}, {Role: "user", Text: "Download in 2K"}}
 	args, _ := normalizeArgs(tool, json.RawMessage(`{"format_code":"313+140","max_height":2560}`), history)
-	if string(args) != `{"height":1440,"url":"https://example.test/"}` {
+	if string(args) != `{"container":"mp4","height":1440,"url":"https://example.test/"}` {
 		t.Fatal(string(args))
 	}
 	if foreign(history, "https://example.test/") || !foreign(history, "https://example.test/?other=1") {
@@ -207,5 +207,89 @@ func TestDeletePlaceholdersRequireAnInferredSelectionAndConfirmation(t *testing.
 				}
 			}
 		})
+	}
+}
+
+func TestMediaArgumentAliasesAndInference(t *testing.T) {
+	tools := make(map[string]Tool)
+	for _, tool := range MediaTools(&media.Runner{}, media.Context{}) {
+		tools[tool.Name] = tool
+	}
+	for _, tc := range []struct {
+		tool, args, request, want string
+	}{
+		{"download_video", `{"url":null,"video":" https://example.test/clip ","maxHeight":"1080p"}`, "Save as WebM", `{"container":"webm","max_height":1080,"url":"https://example.test/clip"}`},
+		{"download_video", `{}`, "Save 1920x1080 from https://example.test/a_(b)", `{"container":"mp4","height":1080,"url":"https://example.test/a_(b)"}`},
+		{"download_video", `{}`, "Save 137+140-0 from https://example.test/clip", `{"container":"mp4","format_code":"137+140-0","url":"https://example.test/clip"}`},
+		{"extract_audio_from_file", `{"file":" ","filepath":"  Camera: clip.mp4 "}`, "Extract audio for my car stereo", `{"file":"Camera: clip.mp4","format":"mp3"}`},
+		{"download_with_hardsub", `{"lang":"","subLanguage":"  en "}`, "Burn captions at the top in H.265 from https://example.test/clip", `{"codec":"hevc","lang":"en","position":"top","url":"https://example.test/clip"}`},
+		{"download_subtitles", `{"url":" https://example.test/clip "}`, "download es-419 subtitles", `{"lang":"es-419","url":"https://example.test/clip"}`},
+	} {
+		history := []Message{{Role: "user", Text: tc.request}}
+		got, _ := normalizeArgs(tools[tc.tool], json.RawMessage(tc.args), history)
+		if string(got) != tc.want {
+			t.Errorf("%s %s: got %s, want %s", tc.tool, tc.args, got, tc.want)
+		}
+	}
+	history := []Message{{Role: "tool", Name: "list_subtitles", Text: `{"subtitles":[{"code":"en-US","name":"English (US)"}]}`}}
+	for _, requested := range []string{"", "English"} {
+		if got := knownSubtitle(history, requested, ""); got != "en-US" {
+			t.Fatal(requested, got)
+		}
+	}
+	if got := knownSubtitle([]Message{{Role: "assistant", Calls: []Call{{Name: "download_subtitles", Args: json.RawMessage(`{"lang":"fr"}`)}}}}, "", ""); got != "fr" {
+		t.Fatal(got)
+	}
+}
+
+func TestEmptyDeleteAndTranscriptValidationReachModel(t *testing.T) {
+	tools := MediaTools(&media.Runner{}, media.Context{Folder: t.TempDir()})
+	url := "https://example.test/video"
+	provider := chatFunc(func(_ context.Context, history []Message) (Message, error) {
+		if history[len(history)-1].Role == "user" {
+			return Message{Calls: []Call{
+				{"delete", "delete_files", json.RawMessage(`{}`)},
+				{"page", "get_video_transcript", json.RawMessage(`{"url":"` + url + `","page":0}`)},
+			}}, nil
+		}
+		if result := history[len(history)-2].Text; !strings.Contains(result, "no files in the download folder") {
+			t.Fatal(result)
+		}
+		if result := history[len(history)-1].Text; !strings.Contains(result, "must be an integer between 1 and") {
+			t.Fatal(result)
+		}
+		return Message{Text: "done"}, nil
+	})
+	var agent Agent
+	if _, err := agent.Turn(t.Context(), provider, tools, "Check "+url, "always", func(context.Context, Approval) <-chan bool {
+		t.Fatal("confirmation requested for a no-op or invalid action")
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStepLimitAndTruncatedToolResults(t *testing.T) {
+	tool := Tool{Declaration: Declaration{Name: "fixture"}, Prepare: func(json.RawMessage) (Action, error) {
+		return Action{Run: func(context.Context) (any, error) {
+			return fields{"ok": true, "output": "start " + strings.Repeat("café ", 10000) + " end"}, nil
+		}}, nil
+	}}
+	calls := 0
+	provider := chatFunc(func(_ context.Context, history []Message) (Message, error) {
+		if calls > 0 {
+			data := history[len(history)-1].Text
+			if len(data) > 30000 || !json.Valid([]byte(data)) || !strings.Contains(data, "start ") ||
+				!strings.Contains(data, " end") || !strings.Contains(data, `"truncated":true`) {
+				t.Fatal("expected a bounded result retaining both ends")
+			}
+		}
+		calls++
+		return Message{Calls: []Call{{"fixture", tool.Name, json.RawMessage(`{}`)}}}, nil
+	})
+	var agent Agent
+	text, err := agent.Turn(t.Context(), provider, []Tool{tool}, "Read", "never", nil, nil)
+	if err != nil || calls != 8 || !strings.Contains(text, "stopped after 8 steps") {
+		t.Fatal(text, calls, err)
 	}
 }

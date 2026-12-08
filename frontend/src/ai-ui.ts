@@ -653,7 +653,7 @@
                 clearRetryProgress();
                 const el = document.createElement('div');
                 el.className = 'ai-step denied';
-                el.textContent = '⊘ ' + t('actionDeclined', { description: event.description });
+                el.textContent = '⊘ ' + t('actionDeclined', { description: describeTool(event.name, event.args) || event.description });
                 append(el);
                 hideConfirm();
                 break;
@@ -673,7 +673,7 @@
         const url = String(args.url || t('toolVideoLabel'));
         const file = String(args.file || t('toolMediaLabel'));
         const lang = String(args.lang || t('toolSelected'));
-        const format = String(args.format || t('toolBest'));
+        const format = !args.format || args.format === 'best' ? t('toolBest') : String(args.format);
         switch (name) {
             case 'get_online_video_info': return t('toolVideoInfo', { url });
             case 'list_formats': return t('toolFormats', { url });
@@ -681,7 +681,7 @@
             case 'get_video_transcript': return t('toolTranscript', { url });
             case 'download_video': return t(args.playlist === true ? 'toolPlaylist' : 'toolVideo', { url }) +
                 (args.height ? ` (${args.height}p)` : '') + (args.max_height ? ` (${t('toolMaxHeight', { height: Number(args.max_height) })})` : '') +
-                (args.format_code ? ` (${t('toolFormatCode', { code: String(args.format_code) })})` : '') + (args.container ? ` [${args.container}]` : '');
+                (args.format_code ? ` (${t('toolFormatCode', { code: String(args.format_code) })})` : '') + (args.compatible === true ? ` (${t('toolCompatible')})` : '') + (args.container ? ` [${args.container}]` : '');
             case 'download_audio': return t('toolAudio', { url, format });
             case 'download_thumbnail': return t('toolThumbnail', { url });
             case 'download_subtitles': return t('toolDownloadSubtitles', { url, lang });
@@ -689,7 +689,7 @@
             case 'get_local_media_info': return t('toolLocalInfo', { file });
             case 'download_with_hardsub': return t('toolHardsub', { url, lang, codec: String(args.codec || 'h264'), position: t(args.position === 'top' ? 'toolPositionTop' : 'toolPositionBottom') });
             case 'reencode_mp4': return /\.mp4$/i.test(file) ? t('toolReencode', { file }) : `${t('reencode')} "${file}" → MP4 (H.264/AAC)`;
-            case 'extract_audio_from_file': return t('toolExtractAudio', { file, format });
+            case 'extract_audio_from_file': return t('toolExtractAudio', { file: String(args.file || t('toolVideoLabel')), format });
             case 'list_downloads': return t('toolFileList');
             case 'delete_files': {
                 const files = Array.isArray(args.files) ? args.files : [];

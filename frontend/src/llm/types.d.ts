@@ -91,7 +91,7 @@ export type AgentEvent =
     | ({ type: 'retrying'; provider: string } & RetryInfo)
     | (Omit<ConfirmationRequest, 'reason'> & { type: 'tool_start'; id: string })
     | { type: 'tool_result'; id: string; name: string; ok: boolean; cancelled: boolean; result: Record<string, unknown> }
-    | { type: 'tool_denied'; id: string; name: string; description: string }
+    | { type: 'tool_denied'; id: string; name: string; description: string; args?: Record<string, unknown> }
     | ({ type: 'model_call'; step: number } & ModelCallStats);
 
 export type AiEvent =

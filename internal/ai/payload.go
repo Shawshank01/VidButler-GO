@@ -140,6 +140,9 @@ func (c *Client) payload(system string, h []Message, tools []Declaration) object
 		}
 	default:
 		b["messages"] = append([]object{{"role": "system", "content": system}}, msgs...)
+		if c.id == "ollama" {
+			b["options"] = object{"temperature": 0.2}
+		}
 	}
 	return b
 }

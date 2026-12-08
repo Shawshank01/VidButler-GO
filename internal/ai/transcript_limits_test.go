@@ -150,7 +150,7 @@ cat > caption.en.vtt <<'EOF'
 		}
 		raw := run(`{"url":"https://example.test/video","mode":"page","page":2}`)
 		page := raw.data.(fields)
-		if page["pages"] != 3 || !strings.Contains(page["content"].(string), "Cue 4 ") {
+		if page["total_pages"] != 3 || !strings.Contains(page["transcript"].(string), "Cue 4 ") {
 			t.Fatal("page numbering changed after reducing the summary batch size", raw)
 		}
 		return

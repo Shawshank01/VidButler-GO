@@ -31,6 +31,7 @@ var language = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$")
 var timestamp = regexp.MustCompile(`^([0-9]+:){0,2}[0-9]+(\.[0-9]{1,3})?$`)
 
 func seconds(s string) (float64, error) {
+	s = strings.TrimSpace(s)
 	if len(s) > 20 || !timestamp.MatchString(s) {
 		return 0, errors.New("invalid timestamp")
 	}
@@ -42,14 +43,14 @@ func seconds(s string) (float64, error) {
 		}
 		total = total*60 + v
 	}
-	if total > 9e9 {
+	if total > 9007199254.740 {
 		return 0, errors.New("timestamp too large")
 	}
 	return total, nil
 }
 func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 	if !validURL(o.URL) {
-		return nil, errors.New("invalid media URL")
+		return nil, ValidateURL(o.URL)
 	}
 	a, e := c.options()
 	if e != nil {
@@ -63,15 +64,18 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 	template := "%(title).120B [%(id).40B]"
 	if kind == "download_section" {
 		if strings.HasPrefix(c.Proxy, "socks") || o.Playlist {
-			return nil, errors.New("unsupported clip settings")
+			return nil, ValidationError("Clipping is unavailable with a SOCKS proxy. Disable the proxy or use an HTTP proxy.")
 		}
 		start, e := seconds(o.Start)
 		if e != nil {
-			return nil, e
+			return nil, ValidateTimestamp(o.Start, "start_time")
 		}
 		end, e := seconds(o.End)
-		if e != nil || end <= start {
-			return nil, errors.New("invalid clip range")
+		if e != nil {
+			return nil, ValidateTimestamp(o.End, "end_time")
+		}
+		if end <= start {
+			return nil, ValidationError("End time must be later than start time.")
 		}
 		span := fmt.Sprintf("%g-%g", start, end)
 		template += " [clip " + span + "]"
@@ -117,7 +121,7 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 		}
 		if o.FormatCode != "" {
 			if !formatCode.MatchString(o.FormatCode) {
-				return nil, errors.New("invalid format code")
+				return nil, ValidationError(`"format_code" must be a format code from list_formats, such as "137+140" or "bestaudio".`)
 			}
 			if filter != "" {
 				return nil, ErrFormatResolutionConflict
@@ -126,7 +130,7 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 		}
 		if o.Compatible {
 			if container != "mp4" || o.FormatCode != "" {
-				return nil, errors.New("incompatible format options")
+				return nil, ValidationError("compatible requires MP4 and cannot be combined with format_code")
 			}
 			selector = "bv*[vcodec^=avc]" + filter + "+ba[acodec^=mp4a]/b[vcodec^=avc][acodec^=mp4a]" + filter
 		}
@@ -142,7 +146,7 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 		a = append(a, "--write-thumbnail", "--skip-download")
 	case "download_subtitles":
 		if !language.MatchString(o.Lang) {
-			return nil, errors.New("invalid caption language")
+			return nil, ValidationError(`"lang" must be a language code such as "en" or "zh-Hans".`)
 		}
 		a = append(a, "--write-subs", "--write-auto-subs", "--sub-langs", "^"+o.Lang+"$", "--skip-download", "--convert-subs", "vtt")
 	default:
@@ -173,6 +177,19 @@ func (r *Runner) Download(ctx context.Context, c Context, kind string, o Downloa
 }
 
 func (r *Runner) fetch(ctx context.Context, c Context, kind string, o DownloadOptions, reused *[]string) ([]string, error) {
+	o.URL = strings.TrimSpace(o.URL)
+	var track Track
+	if kind == "download_subtitles" {
+		if err := ValidateURL(o.URL); err != nil {
+			return nil, err
+		}
+		var err error
+		track, err = r.resolveSubtitle(ctx, c, o.URL, strings.TrimSpace(o.Lang))
+		if err != nil {
+			return nil, err
+		}
+		o.Lang = track.Code
+	}
 	a, e := o.flags(kind, c)
 	if e != nil {
 		return nil, e
@@ -181,6 +198,11 @@ func (r *Runner) fetch(ctx context.Context, c Context, kind string, o DownloadOp
 		return r.clip(ctx, c, o, a, reused)
 	}
 	if kind == "download_subtitles" {
+		unusedFlag := "--write-auto-subs"
+		if track.Type == "auto-original" {
+			unusedFlag = "--write-subs"
+		}
+		a = slices.DeleteFunc(a, func(arg string) bool { return arg == unusedFlag })
 		return r.saveSubtitle(ctx, c, o.Lang, a, false, reused)
 	}
 	return r.stageDownload(ctx, c, func(dir string) error { _, e := r.run(ctx, "yt-dlp", dir, a); return e }, nil, nil, reused)

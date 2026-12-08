@@ -85,7 +85,7 @@ func TestCaptionsAndProgress(t *testing.T) {
 }
 
 func TestCaptionPagesPreserveCuesAndSplitOnlyOversizedCues(t *testing.T) {
-	transcript := parseCaptionTranscript("WEBVTT\n\n00:01.000 --> 00:01.900\none\n\n00:02.000 --> 00:02.900\nsecond cue\n\n00:03.000 --> 00:03.900\nHi\n")
+	transcript := parseCaptionTranscript("WEBVTT\n\n00:01.000 --> 00:01.900\none\n\n00:02.000 --> 00:02.900\nsecond cue\n\n00:03.000 --> 00:03.900\nHi\n", false)
 	pages := transcript.Pages(39)
 	want := []CaptionPage{
 		{From: "00:01.000", Through: "00:02.900", Text: "[00:01.000] one\n[00:02.000] second cue\n"},
@@ -94,7 +94,7 @@ func TestCaptionPagesPreserveCuesAndSplitOnlyOversizedCues(t *testing.T) {
 	if !slices.Equal(pages, want) {
 		t.Fatal(pages)
 	}
-	transcript = parseCaptionTranscript("WEBVTT\n\n00:04.000 --> 00:05.000\n🙂🙂🙂🙂🙂🙂🙂🙂 café\n")
+	transcript = parseCaptionTranscript("WEBVTT\n\n00:04.000 --> 00:05.000\n🙂🙂🙂🙂🙂🙂🙂🙂 café\n", false)
 	want = []CaptionPage{
 		{From: "00:04.000", Through: "00:05.000", Text: "[00:04.000] 🙂🙂🙂🙂🙂🙂🙂\n"},
 		{From: "00:04.000", Through: "00:05.000", Text: "[00:04.000] 🙂 café\n", offset: 7},
@@ -104,5 +104,20 @@ func TestCaptionPagesPreserveCuesAndSplitOnlyOversizedCues(t *testing.T) {
 	}
 	if pages := transcript.PagesFrom(want[1], 40); !slices.Equal(pages, want[1:]) {
 		t.Fatal(pages)
+	}
+}
+
+func TestRollingCaptionsDeduplicateOnlyAdjacentCues(t *testing.T) {
+	const input = "WEBVTT\r\n\r\nSTYLE\r\n00:00.000 --> 00:01.000\r\nmetadata\r\n\r\n" +
+		"REGION\r\n00:00.000 --> 00:01.000\r\nmetadata\r\n\r\n" +
+		"00:01.000 --> 00:02.000\r\nfirst\r\nsecond\r\n\r\n" +
+		"00:02.000 --> 00:03.000\r\nfirst\r\nsecond\r\n \t\r\n" +
+		"00:03.000 --> 00:04.000\r\nsecond\r\nthird\r\n\r\n" +
+		"00:09.000 --> 00:10.000\r\nsecond\r\nthird\r\n"
+	if got := string(parseCaptionTranscript(input, true).Text); got != "[00:01.000] first second\n[00:03.000] third\n[00:09.000] second third\n" {
+		t.Fatal(got)
+	}
+	if got := string(parseCaptionTranscript(input, false).Text); got != "[00:01.000] first second\n[00:02.000] first second\n[00:03.000] second third\n[00:09.000] second third\n" {
+		t.Fatal(got)
 	}
 }

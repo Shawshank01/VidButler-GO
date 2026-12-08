@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
 	"io"
@@ -365,5 +366,89 @@ func TestTransientVertexAIRateLimitAndDailyQuota(t *testing.T) {
 	_, err = c.Chat(t.Context(), []Message{{Role: "user", Text: "hi"}}, nil, nil)
 	if err == nil || dailyCalls.Load() != 1 {
 		t.Fatal(err, dailyCalls.Load())
+	}
+}
+
+func TestGeminiStreamFallsBackBeforeEmittingText(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		t.Run(strconv.FormatBool(partial), func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload fields
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+				}
+				if requests.Add(1) == 1 {
+					if payload["stream"] != true {
+						t.Error("initial request must stream")
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					if partial {
+						io.WriteString(w, "data: {\"type\":\"step.delta\",\"delta\":{\"text\":\"Partial\"}}\n\n")
+					}
+					io.WriteString(w, "data: {\"type\":\"error\",\"error\":{\"code\":\"gateway_timeout\"}}\n\n")
+					return
+				}
+				if payload["stream"] != nil || payload["previous_interaction_id"] != "previous" {
+					t.Errorf("unexpected fallback payload: %v", payload)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, `{"id":"next","steps":[{"type":"function_call","id":"a","name":"list_downloads","arguments":"{"}]}`)
+			}))
+			defer server.Close()
+			client, err := NewClient("gemini", settings.Config{}, "fixture")
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.endpoint = server.URL
+			var emitted string
+			reply, err := client.Chat(t.Context(), []Message{{Role: "assistant", Interaction: "previous"}}, nil, func(delta string) {
+				emitted += delta
+			})
+			if partial {
+				if !errors.Is(err, streamInterrupted) || requests.Load() != 1 || emitted != "Partial" {
+					t.Fatal(reply, err, requests.Load(), emitted)
+				}
+			} else if err != nil || requests.Load() != 2 || len(reply.Calls) != 1 || string(reply.Calls[0].Args) != "{}" {
+				t.Fatal(reply, err, requests.Load())
+			}
+		})
+	}
+}
+
+func TestProviderRedirectsStayOnConfiguredOrigin(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("request reached a different origin")
+	}))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/chat":
+			http.Redirect(w, r, "/chat", http.StatusTemporaryRedirect)
+		case "/chat":
+			var payload fields
+			if err := json.NewDecoder(r.Body).Decode(&payload); r.Method != "POST" || err != nil ||
+				obj(payload["options"])["temperature"] != 0.2 {
+				t.Error("redirect dropped the Ollama chat payload", err)
+			}
+			io.WriteString(w, "{\"message\":{\"content\":\"hello\"},\"done\":true}\n")
+		case "/leave":
+			http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+		}
+	}))
+	defer srv.Close()
+	client, err := NewClient("ollama", settings.Config{BaseURL: srv.URL}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := client.Chat(t.Context(), nil, nil, nil)
+	if err != nil || msg.Text != "hello" {
+		t.Fatal(msg, err)
+	}
+	client.endpoint = srv.URL + "/leave"
+	var providerErr *ProviderHTTPError
+	_, err = client.Chat(t.Context(), nil, nil, nil)
+	if !errors.As(err, &providerErr) || providerErr.Status != http.StatusTemporaryRedirect {
+		t.Fatal(err)
 	}
 }

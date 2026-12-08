@@ -9,6 +9,7 @@ import (
 )
 
 var invalid = errors.New("invalid or incomplete provider response")
+var streamInterrupted = errors.New("provider stream interrupted")
 var emptyReply = errors.New("the model returned an empty response")
 
 type fragment struct{ id, name, args string }
@@ -59,10 +60,16 @@ func (s *streamState) call(i int) *fragment {
 }
 func (s *streamState) event(data []byte) error {
 	var e object
-	if err := json.Unmarshal(data, &e); err != nil || e == nil || e["error"] != nil {
+	if err := json.Unmarshal(data, &e); err != nil || e == nil {
 		return invalid
 	}
 	typ := first(str(e["event_type"]), str(e["type"]))
+	if s.id == "gemini" && typ == "error" && obj(e["error"])["code"] == "gateway_timeout" {
+		return streamInterrupted
+	}
+	if e["error"] != nil {
+		return invalid
+	}
 	d := obj(e["delta"])
 	i := idx(e["index"])
 	switch s.id {
@@ -239,8 +246,11 @@ func (s *streamState) finish() (Message, error) {
 		f := s.calls[i]
 		args := first(f.args, "{}")
 		var o object
-		if f.id == "" || seen[f.id] || f.name == "" || json.Unmarshal([]byte(args), &o) != nil || o == nil {
+		if f.id == "" || seen[f.id] || f.name == "" {
 			return Message{}, invalid
+		}
+		if json.Unmarshal([]byte(args), &o) != nil || o == nil {
+			args = "{}"
 		}
 		seen[f.id] = true
 		m.Calls = append(m.Calls, Call{f.id, f.name, json.RawMessage(args)})

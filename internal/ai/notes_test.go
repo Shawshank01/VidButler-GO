@@ -60,7 +60,8 @@ func TestNotesReduceWholeSectionsWithRequestAndProgress(t *testing.T) {
 		mergeCalls++
 		return Message{Text: strings.Join(markers.FindAllString(data.Text, -1), " ")}, nil
 	}
-	notes, err := transcriptNotes(ctx, write, pages, 3000, question)
+	result, err := transcriptNotes(ctx, write, pages, 3000, question)
+	notes, _ := result["summary_notes"].(string)
 	if err != nil || utf8.RuneCountInString(notes) > 3000 || captionCalls != 8 || mergeCalls != 2 ||
 		!slices.Equal(markers.FindAllString(notes, -1), expected) {
 		t.Fatal(captionCalls, mergeCalls, notes, err)

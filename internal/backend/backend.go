@@ -85,6 +85,7 @@ func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, del
 		b.agent.RestartSession()
 		b.provider, b.server, b.config = p.Provider, server, cfg
 	}
+	client = client.WithMediaContext(c)
 	limit := p.TranscriptLimits[ai.TranscriptLimitKey(p.Provider, cfg)]
 	return b.agent.Turn(ctx, client, client.TurnTools(b.Media, c, text, limit), text, p.Confirm, confirm, delta)
 }

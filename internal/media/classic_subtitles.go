@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-type ClassicTrack struct{ Code, Name, Type string }
+type ClassicTrack = Track
 
 var originalCaptionLabel = regexp.MustCompile(`(?i)\(original\)`)
 
@@ -33,31 +33,37 @@ func subtitleUnavailable(output toolOutput) bool {
 }
 
 func classicTracks(m metadata) []ClassicTrack {
-	rows := func(raw map[string]json.RawMessage, kind string) []ClassicTrack {
-		var rows []ClassicTrack
-		for code, data := range raw {
-			var formats []struct{ Name string }
-			if !language.MatchString(code) || code == "live_chat" || json.Unmarshal(data, &formats) != nil || len(formats) == 0 {
-				continue
-			}
-			name := formats[0].Name
-			if kind != "manual" {
-				name = strings.TrimSpace(originalCaptionLabel.ReplaceAllString(name, ""))
-			}
-			if name == "" {
-				name = strings.ToUpper(strings.TrimSuffix(code, "-orig"))
-			}
-			rows = append(rows, ClassicTrack{code, name, kind})
-		}
-		sort.Slice(rows, func(i, j int) bool { return rows[i].Code < rows[j].Code })
-		return rows
-	}
-	if manual := rows(m.Subtitles, "manual"); len(manual) > 0 {
+	if manual := captionTracks(m.Subtitles, "manual"); len(manual) > 0 {
 		return manual
 	}
-	var original, related, exact []ClassicTrack
+	return originalTracks(m)
+}
+
+func captionTracks(raw map[string]json.RawMessage, kind string) []ClassicTrack {
+	var rows []ClassicTrack
+	for code, data := range raw {
+		var formats []struct{ Name string }
+		if !language.MatchString(code) || code == "live_chat" || json.Unmarshal(data, &formats) != nil || len(formats) == 0 {
+			continue
+		}
+		name := formats[0].Name
+		if kind != "manual" {
+			name = strings.TrimSpace(originalCaptionLabel.ReplaceAllString(name, ""))
+		}
+		if name == "" {
+			name = strings.ToUpper(strings.TrimSuffix(code, "-orig"))
+		}
+		rows = append(rows, Track{Code: code, Name: name, Type: kind})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Code < rows[j].Code })
+	return rows
+}
+
+func originalTracks(m metadata) []Track {
+	m.Language = strings.TrimSpace(m.Language)
+	var original, related, exact []Track
 	primary, _, _ := strings.Cut(strings.ToLower(m.Language), "-")
-	for _, t := range rows(m.Automatic, "auto-original") {
+	for _, t := range captionTracks(m.Automatic, "auto-original") {
 		code := strings.ToLower(t.Code)
 		if code == strings.ToLower(m.Language)+"-orig" {
 			return []ClassicTrack{t}

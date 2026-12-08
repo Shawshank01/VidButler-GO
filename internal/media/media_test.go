@@ -59,8 +59,12 @@ func TestMediaRoundTrip(t *testing.T) {
 	if e != nil || name != "tone.mp3" {
 		t.Fatal(name, e)
 	}
-	if _, e = r.Audio(t.Context(), c, "tone.wav", "mp3"); e == nil {
-		t.Fatal("overwrote output")
+	name, e = r.Audio(t.Context(), c, "TONE", "mp3")
+	if e != nil || name != "tone_audio.mp3" {
+		t.Fatal(name, e)
+	}
+	if _, e := r.Audio(t.Context(), c, "tone.wav", "mp3"); !errors.Is(e, errOutputConflict) {
+		t.Fatal("expected occupied output names to be protected", e)
 	}
 	if _, e := exec.LookPath("yt-dlp"); e != nil {
 		t.Skip("requires yt-dlp")

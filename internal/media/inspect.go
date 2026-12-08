@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -55,10 +57,12 @@ func (r *Runner) ListFormats(ctx context.Context, c Context, link string) (Forma
 
 type metadata struct {
 	Info
-	Formats   []Format                   `json:"formats"`
-	Subtitles map[string]json.RawMessage `json:"subtitles"`
-	Automatic map[string]json.RawMessage `json:"automatic_captions"`
-	Language  string                     `json:"language"`
+	DurationString  string                     `json:"duration_string"`
+	DurationSeconds *float64                   `json:"duration"`
+	Formats         []Format                   `json:"formats"`
+	Subtitles       map[string]json.RawMessage `json:"subtitles"`
+	Automatic       map[string]json.RawMessage `json:"automatic_captions"`
+	Language        string                     `json:"language"`
 }
 
 func (r *Runner) metadata(ctx context.Context, c Context, link string) (metadata, error) {
@@ -130,7 +134,7 @@ func (r *Runner) FormatTable(ctx context.Context, c Context, link string) (strin
 
 func openInput(folder, name string) (*os.File, error) {
 	if !validName(name) {
-		return nil, errors.New("invalid file name")
+		return nil, ValidateFileHint(name)
 	}
 	root, e := openFolder(folder)
 	if e != nil {
@@ -139,7 +143,7 @@ func openInput(folder, name string) (*os.File, error) {
 	defer root.Close()
 	st, e := root.Lstat(name)
 	if e != nil || !st.Mode().IsRegular() {
-		return nil, errors.New("expected a regular file")
+		return nil, ValidationError(fmt.Sprintf("No regular file named %q was found in the download folder.", name))
 	}
 	f, e := root.Open(name)
 	if e != nil {
@@ -155,13 +159,62 @@ func openInput(folder, name string) (*os.File, error) {
 func inputArgs() []string {
 	return []string{"-v", "error", "-protocol_whitelist", "fd", "-format_whitelist", "mov,matroska,webm,mp3,wav,flac,ogg,aac,mpegts,avi,flv,asf", "-i", "fd:"}
 }
-func (r *Runner) Probe(ctx context.Context, c Context, name string) (json.RawMessage, error) {
+func resolveMediaFile(folder, hint string) (string, error) {
+	hint = strings.TrimSpace(hint)
+	if hint != "" {
+		if err := ValidateFileHint(hint); err != nil {
+			return "", err
+		}
+		root, err := openFolder(folder)
+		if err != nil {
+			return "", err
+		}
+		stat, err := root.Lstat(hint)
+		root.Close()
+		if err == nil && stat.Mode().IsRegular() {
+			return hint, nil
+		}
+	}
+	files, err := folderFiles(folder)
+	if err != nil {
+		return "", err
+	}
+	var fallback string
+	for _, file := range files {
+		if !strings.Contains(strings.ToLower(file.Name), strings.ToLower(hint)) {
+			continue
+		}
+		if file.IsVideo || slices.Contains(audioExtensions, strings.ToLower(filepath.Ext(file.Name))) {
+			return file.Name, nil
+		}
+		if fallback == "" {
+			fallback = file.Name
+		}
+	}
+	if hint != "" && fallback != "" {
+		return fallback, nil
+	}
+	if hint == "" {
+		return "", ValidationError("No media files were found in the download folder.")
+	}
+	return "", ValidationError(fmt.Sprintf("No matching media file found for %q in the download folder.", hint))
+}
+
+func (r *Runner) Probe(ctx context.Context, c Context, hint string) (json.RawMessage, error) {
+	name, err := resolveMediaFile(c.Folder, hint)
+	if err != nil {
+		return nil, err
+	}
+	return r.probeFile(ctx, c, name)
+}
+
+func (r *Runner) probeFile(ctx context.Context, c Context, name string) (json.RawMessage, error) {
 	f, e := openInput(c.Folder, name)
 	if e != nil {
 		return nil, e
 	}
 	defer f.Close()
-	b, e := r.run(ctx, "ffprobe", "", append(inputArgs(), "-show_entries", "stream=codec_name,codec_type,width,height,channels:format=duration,size,format_name", "-of", "json"), f)
+	b, e := r.run(ctx, "ffprobe", "", append(inputArgs(), "-show_entries", "stream=codec_name,codec_type,width,height,channels,channel_layout,sample_rate,bit_rate,avg_frame_rate,r_frame_rate,display_aspect_ratio,pix_fmt:stream_disposition=attached_pic,still_image,forced,default:stream_tags=language,title:format=duration,size,format_name,bit_rate", "-of", "json"), f)
 	if e == nil && !json.Valid(b) {
 		return nil, errors.New("invalid probe output")
 	}

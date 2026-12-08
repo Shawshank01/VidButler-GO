@@ -91,16 +91,11 @@ func (r *Runner) HardsubResult(ctx context.Context, c Context, link, lang, codec
 }
 
 func (r *Runner) hardsubTrack(ctx context.Context, c Context, link, lang, codec, position string, output *string) (ClassicFiles, error) {
-	tracks, e := r.Tracks(ctx, c, link)
-	if e != nil {
-		return ClassicFiles{}, e
+	track, err := r.resolveSubtitle(ctx, c, link, lang)
+	if err != nil {
+		return ClassicFiles{}, err
 	}
-	for _, t := range tracks {
-		if t.Code == lang || strings.TrimSuffix(t.Code, "-orig") == lang {
-			return r.hardsubResult(ctx, c, link, t.Code, t.Type, codec, position, false, output)
-		}
-	}
-	return ClassicFiles{}, ErrSubtitleUnavailable
+	return r.hardsubResult(ctx, c, link, track.Code, track.Type, codec, position, false, output)
 }
 
 func (r *Runner) FFmpegSupportsSubtitles(ctx context.Context) (bool, error) {

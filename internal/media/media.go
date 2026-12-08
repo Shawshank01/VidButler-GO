@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"net/url"
 	"os"
 	"os/exec"
@@ -51,19 +52,35 @@ func (c Context) options() ([]string, error) {
 	return a, nil
 }
 func validName(s string) bool {
-	return len(s) > 0 && len(s) <= 255 && filepath.IsLocal(s) && s != "." && !strings.ContainsAny(s, "/\\:") && strings.IndexFunc(s, unicode.IsControl) < 0
+	return len(s) > 0 && len(s) <= 255 && filepath.IsLocal(s) && s != "." && !strings.ContainsAny(s, "/\\") && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 func openFolder(path string) (*os.Root, error) {
 	if !filepath.IsAbs(path) {
-		return nil, errors.New("select an absolute download folder")
+		return nil, ValidationError("Select a download folder in the app first.")
 	}
-	return os.OpenRoot(path)
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, &diagnosticError{detail: "Cannot open the download folder.", cause: err}
+	}
+	return root, nil
 }
 
 type File struct {
 	Name     string    `json:"name"`
 	Size     int64     `json:"bytes"`
 	Modified time.Time `json:"modified"`
+	SizeMB   float64   `json:"size_mb"`
+	IsVideo  bool      `json:"is_video"`
+}
+
+var videoExtensions = []string{".mp4", ".webm", ".mkv", ".avi", ".mov", ".flv", ".wmv", ".m4v"}
+var audioExtensions = []string{".mp3", ".m4a", ".opus", ".flac", ".wav", ".aac", ".ogg", ".weba", ".wma", ".alac", ".mka"}
+
+type DownloadListing struct {
+	OK     bool   `json:"ok"`
+	Folder string `json:"folder"`
+	Total  int    `json:"total_files"`
+	Files  []File `json:"files"`
 }
 
 func List(folder string) ([]File, error) {
@@ -72,26 +89,35 @@ func List(folder string) ([]File, error) {
 }
 
 func ListWithCount(folder string) ([]File, int, error) {
+	files, err := folderFiles(folder)
+	return files[:min(50, len(files))], len(files), err
+}
+
+func folderFiles(folder string) ([]File, error) {
 	root, e := openFolder(folder)
 	if e != nil {
-		return nil, 0, e
+		return nil, e
 	}
 	defer root.Close()
 	entries, e := fs.ReadDir(root.FS(), ".")
 	if e != nil {
-		return nil, 0, e
+		return nil, &diagnosticError{detail: "Cannot read the download folder.", cause: e}
 	}
 	files := make([]File, 0)
 	for _, f := range entries {
 		if f.Type().IsRegular() && !strings.HasPrefix(f.Name(), ".") && validName(f.Name()) {
 			st, e := root.Lstat(f.Name())
 			if e == nil && st.Mode().IsRegular() {
-				files = append(files, File{f.Name(), st.Size(), st.ModTime()})
+				files = append(files, File{
+					Name: f.Name(), Size: st.Size(), Modified: st.ModTime(),
+					SizeMB:  math.Round(float64(st.Size())*10/(1<<20)) / 10,
+					IsVideo: slices.Contains(videoExtensions, strings.ToLower(filepath.Ext(f.Name()))),
+				})
 			}
 		}
 	}
 	sort.SliceStable(files, func(i, j int) bool { return files[i].Modified.After(files[j].Modified) })
-	return files[:min(50, len(files))], len(files), nil
+	return files, nil
 }
 
 func Delete(folder string, names []string) error {
@@ -121,36 +147,40 @@ func Delete(folder string, names []string) error {
 }
 
 type DeleteResult struct {
+	OK      bool     `json:"ok"`
 	Deleted []string `json:"deleted"`
 	Skipped []string `json:"skipped"`
 }
 
 func DeleteFiles(ctx context.Context, folder string, names []string) (DeleteResult, error) {
 	if len(names) == 0 || len(names) > 20 {
-		return DeleteResult{}, errors.New("select 1 to 20 files")
-	}
-	for _, name := range names {
-		if !validName(name) {
-			return DeleteResult{}, errors.New("invalid file name")
-		}
+		return DeleteResult{}, ValidationError(`"files" must be a list of 1 to 20 file names.`)
 	}
 	root, e := openFolder(folder)
 	if e != nil {
 		return DeleteResult{}, e
 	}
 	defer root.Close()
-	result := DeleteResult{Deleted: []string{}, Skipped: []string{}}
+	result := DeleteResult{OK: true, Deleted: []string{}, Skipped: []string{}}
 	for _, name := range names {
 		if e := ctx.Err(); e != nil {
 			return result, e
 		}
-		info, e := root.Lstat(name)
-		if e != nil || !info.Mode().IsRegular() {
-			result.Skipped = append(result.Skipped, name)
-			continue
+		name = strings.TrimSpace(name)
+		var reason string
+		if !validName(name) {
+			reason = "invalid file name"
+		} else if info, err := root.Lstat(name); errors.Is(err, os.ErrNotExist) {
+			reason = "not found"
+		} else if err != nil {
+			reason = "cannot inspect file"
+		} else if !info.Mode().IsRegular() {
+			reason = "not a regular file"
+		} else if err := root.Remove(name); err != nil {
+			reason = "cannot delete file"
 		}
-		if e := root.Remove(name); e != nil {
-			result.Skipped = append(result.Skipped, name)
+		if reason != "" {
+			result.Skipped = append(result.Skipped, fmt.Sprintf("%s (%s)", name, reason))
 			continue
 		}
 		result.Deleted = append(result.Deleted, name)
@@ -267,14 +297,23 @@ func (r *Runner) runTool(ctx context.Context, tool, dir string, args []string, i
 }
 
 type Info struct {
-	Title    string  `json:"title"`
-	Duration float64 `json:"duration"`
-	Uploader string  `json:"uploader"`
-	Live     bool    `json:"is_live"`
+	OK       bool   `json:"ok"`
+	Title    string `json:"title"`
+	Duration string `json:"duration"`
+	Uploader string `json:"uploader"`
+	Live     bool   `json:"is_live"`
 }
 
 func (r *Runner) Info(ctx context.Context, c Context, link string) (Info, error) {
 	m, e := r.metadata(ctx, c, link)
+	m.Info.OK = e == nil
+	if m.DurationString != "" {
+		m.Info.Duration = m.DurationString
+	} else if m.DurationSeconds != nil {
+		m.Info.Duration = displayDuration(*m.DurationSeconds)
+	} else {
+		m.Info.Duration = "NA"
+	}
 	return m.Info, e
 }
 
@@ -294,9 +333,13 @@ func (r *Runner) Audio(ctx context.Context, c Context, name, format string) (str
 	if codec == "" {
 		return "", errors.New("invalid audio format")
 	}
-	ext := format
-
-	return r.withOutput(ctx, c, func(dir string) error {
+	var outputName string
+	files, err := r.stageFiles(ctx, c, func(dir string) error {
+		ext := format
+		name, e := resolveMediaFile(c.Folder, name)
+		if e != nil {
+			return e
+		}
 		input, e := openInput(c.Folder, name)
 		if e != nil {
 			return e
@@ -309,21 +352,45 @@ func (r *Runner) Audio(ctx context.Context, c Context, name, format string) (str
 		if _, e = input.Seek(0, 0); e != nil {
 			return e
 		}
-		audioCodec := strings.TrimSpace(string(native))
-		nativeExt := map[string]string{"aac": "m4a", "alac": "m4a", "mp3": "mp3", "opus": "opus", "flac": "flac", "vorbis": "ogg"}[audioCodec]
+		audioCodec := strings.ToLower(strings.TrimSpace(string(native)))
+		if audioCodec == "" {
+			return ValidationError(fmt.Sprintf("No audio stream found in %q.", name))
+		}
+		nativeExt := map[string]string{"aac": "m4a", "alac": "m4a", "mp3": "mp3", "opus": "opus", "flac": "flac", "vorbis": "ogg", "wav": "wav"}[audioCodec]
 		if strings.HasPrefix(audioCodec, "pcm_") {
 			nativeExt = "wav"
 		}
 		if format == "best" {
 			ext = nativeExt
 			if ext == "" {
-				ext = "mka"
+				ext = "m4a"
 			}
 		} else if nativeExt == format && audioCodec != "alac" {
 			codec = "copy"
 		}
-		out := strings.TrimSuffix(name, filepath.Ext(name)) + "." + ext
-		_, e = r.run(ctx, "ffmpeg", dir, append(inputArgs(), "-map", "0:a:0", "-vn", "-c:a", codec, "-n", filepath.Join(dir, out)), input)
+		base := strings.TrimSuffix(name, filepath.Ext(name))
+		outputName = base + "." + ext
+		_, e = r.run(ctx, "ffmpeg", dir, append(inputArgs(), "-map", "0:a:0", "-vn", "-c:a", codec, "-n", filepath.Join(dir, outputName)), input)
 		return e
+	}, func(root *os.Root, dir string, entries []os.DirEntry) ([]string, error) {
+		files, err := publishOutputs(ctx, root, dir, entries, nil, nil)
+		if !(errors.Is(err, errOutputConflict) || errors.Is(err, os.ErrExist)) || len(entries) != 1 || entries[0].Name() != outputName {
+			return files, err
+		}
+		ext := filepath.Ext(outputName)
+		alternate := strings.TrimSuffix(outputName, ext) + "_audio" + ext
+		stage := filepath.Base(dir)
+		if err := root.Rename(filepath.Join(stage, outputName), filepath.Join(stage, alternate)); err != nil {
+			return nil, err
+		}
+		entries, err = os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		return publishOutputs(ctx, root, dir, entries, nil, nil)
 	})
+	if err != nil {
+		return "", err
+	}
+	return files[0], nil
 }

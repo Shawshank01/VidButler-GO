@@ -2,7 +2,9 @@ package ai
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
+	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/Shawshank01/VidButler-GO/internal/media"
@@ -17,16 +19,42 @@ type fileInput struct {
 	Format string `json:"format"`
 }
 
-var errDeleteSelection = errors.New("Please specify the exact filenames to delete (for example, from list_downloads).")
+var errDeleteSelection = media.ValidationError("Please specify the exact filenames to delete (for example, from list_downloads).")
 
 func MediaTools(r *media.Runner, c media.Context) []Tool {
 	return mediaTools(r, c, nil, nil, 60000, "")
 }
 func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, discover func(context.Context) int, transcriptBudget int, request string) []Tool {
-	str := fields{"type": "string"}
-	num := fields{"type": "integer"}
-	flag := fields{"type": "boolean"}
-	schema := fields{"url": str, "file": str, "format": str, "container": str, "lang": str, "codec": str, "position": str, "height": num, "max_height": num, "compatible": flag, "playlist": flag, "format_code": str, "media_type": str, "start_time": str, "end_time": str, "mode": str, "page": num}
+	stringProperty := func(description string, allowed ...string) fields {
+		property := fields{"type": "string", "description": description}
+		if len(allowed) > 0 {
+			property["enum"] = allowed
+		}
+		return property
+	}
+	integerProperty := func(description string, min, max int64) fields {
+		return fields{"type": "integer", "description": description, "minimum": min, "maximum": max}
+	}
+	schema := fields{
+		"url":         stringProperty("The HTTP(S) URL of the video or page, exactly as given by the user."),
+		"file":        stringProperty("The local filename from list_downloads or a recent download result."),
+		"format":      stringProperty("Audio output format. Best preserves the original audio stream. Use MP3 for legacy playback compatibility.", "best", "m4a", "mp3", "opus", "flac", "wav"),
+		"container":   stringProperty("Output video container. Defaults to MP4, which may fall back to MKV when a resolution is requested.", "mp4", "mkv", "webm"),
+		"lang":        stringProperty("Subtitle language code from list_subtitles, such as en or zh-Hans."),
+		"codec":       stringProperty("Video codec for burned-in subtitles. Defaults to H.264.", "h264", "hevc"),
+		"position":    stringProperty("Placement of burned-in subtitles. Defaults to bottom.", "bottom", "top"),
+		"height":      integerProperty("Exact vertical resolution in pixels, such as 720 for 720p or 1440 for QHD.", 144, 4320),
+		"max_height":  integerProperty("Maximum vertical resolution in pixels. Use only for an explicit cap.", 144, 4320),
+		"compatible":  fields{"type": "boolean", "description": "Choose an H.264/AAC MP4 download for playback compatibility."},
+		"playlist":    fields{"type": "boolean", "description": "Set true only when the user explicitly requests a whole playlist."},
+		"format_code": stringProperty("Exact yt-dlp stream ID or ID combination from list_formats, such as 137+140-0."),
+		"media_type":  stringProperty("Whether the clip should contain video or audio only.", "video", "audio"),
+		"start_time":  stringProperty("Clip start in seconds, M:SS or H:MM:SS, optionally with up to three decimals."),
+		"end_time":    stringProperty("Clip end in seconds, M:SS or H:MM:SS, optionally with up to three decimals."),
+		"mode":        stringProperty("Summarize the full transcript or read one page. Defaults to summary.", "summary", "page"),
+		"page":        integerProperty("One-based page number. Defaults to 1.", 1, 9007199254740991),
+		"files":       fields{"type": "array", "items": fields{"type": "string"}, "description": "Up to 20 exact file names from list_downloads or another tool result."},
+	}
 	props := func(names string) fields {
 		p := fields{}
 		for _, n := range strings.Fields(names) {
@@ -41,7 +69,10 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 	}{
 		{"get_online_video_info", "Read the title, duration, uploader and live status.", func(ctx context.Context, c media.Context, u string) (any, error) { return r.Info(ctx, c, u) }},
 		{"list_formats", "List available audio and video formats and their exact stream IDs.", func(ctx context.Context, c media.Context, u string) (any, error) { return r.ListFormats(ctx, c, u) }},
-		{"list_subtitles", "List manual and original-language automatic subtitle tracks.", func(ctx context.Context, c media.Context, u string) (any, error) { return r.Tracks(ctx, c, u) }},
+		{"list_subtitles", "List manual subtitles, or the original-language automatic track if there are no manual subtitles.", func(ctx context.Context, c media.Context, u string) (any, error) {
+			tracks, err := r.Tracks(ctx, c, u)
+			return media.SubtitleListing{OK: err == nil, Subtitles: tracks, Auto: len(tracks) > 0 && tracks[0].Type == "auto-original"}, err
+		}},
 	} {
 		tools = append(tools, define(s.name, s.desc, props("url"), []string{"url"}, func(v urlInput) (Action, error) {
 			return Action{URL: v.URL, Run: func(ctx context.Context) (any, error) { return s.run(ctx, c, v.URL) }}, nil
@@ -69,19 +100,25 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		{"reencode_mp4", "Re-encode to H.264/AAC. An MP4 input is replaced after successful encoding.", "file", true},
 		{"extract_audio_from_file", "Extract audio from a local file.", "file format", false},
 	} {
-		tools = append(tools, define(s.name, s.desc, props(s.fields), []string{"file"}, func(v fileInput) (Action, error) {
+		tools = append(tools, define(s.name, s.desc, props(s.fields), nil, func(v fileInput) (Action, error) {
+			if s.risky {
+				if err := media.ValidateFileHint(v.File); err != nil {
+					return Action{}, err
+				}
+			}
 			return Action{Risky: s.risky, Run: func(ctx context.Context) (any, error) {
 				switch s.name {
 				case "get_local_media_info":
-					probe, err := r.Probe(ctx, c, v.File)
+					probe, err := r.LocalInfo(ctx, c, v.File)
 					if err != nil {
 						return nil, err
 					}
-					return summarizedResult{probe, fields{"message": localMediaSummary(v.File, probe)}}, nil
+					return summarizedResult{probe, fields{"message": localMediaSummary(probe)}}, nil
 				case "reencode_mp4":
 					return r.ReencodeConversion(ctx, c, v.File)
 				default:
-					return r.Audio(ctx, c, v.File, v.Format)
+					file, err := r.Audio(ctx, c, v.File, v.Format)
+					return summarizedResult{fields{"ok": err == nil, "file": file, "files": []string{file}, "message": file}, fields{"message": file}}, err
 				}
 			}}, nil
 		}))
@@ -94,15 +131,26 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		define("list_downloads", "List files in the download folder.", fields{}, nil, func(struct{}) (Action, error) {
 			return Action{Run: func(context.Context) (any, error) {
 				files, count, err := media.ListWithCount(c.Folder)
-				return summarizedResult{files, fields{"total_files": count}}, err
+				return summarizedResult{media.DownloadListing{OK: err == nil, Folder: c.Folder, Total: count, Files: files}, fields{"total_files": count}}, err
 			}}, nil
 		}),
-		define("delete_files", "Delete exact file names in the download folder.", fields{"files": fields{"type": "array", "items": str}}, []string{"files"}, func(v struct{ Files []string }) (Action, error) {
+		define("delete_files", "Delete exact file names in the download folder.", props("files"), nil, func(v struct{ Files []json.RawMessage }) (Action, error) {
 			if len(v.Files) == 0 {
+				if _, count, err := media.ListWithCount(c.Folder); err == nil && count == 0 {
+					return Action{Immediate: fields{
+						"ok": true, "message": "There are no files in the download folder to delete.",
+						"deleted": []string{}, "skipped": []string{},
+					}}, nil
+				}
 				return Action{}, errDeleteSelection
 			}
 			return Action{Risky: true, Run: func(ctx context.Context) (any, error) {
-				return media.DeleteFiles(ctx, c.Folder, v.Files)
+				names := make([]string, len(v.Files))
+				for i, entry := range v.Files {
+					// Non-string entries leave an empty name and are skipped.
+					_ = json.Unmarshal(entry, &names[i])
+				}
+				return media.DeleteFiles(ctx, c.Folder, names)
 			}}, nil
 		}))
 	cache := struct {
@@ -111,24 +159,24 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		pagesRead  int
 		pageLimit  int
 		transcript media.CaptionTranscript
-		summaries  map[int]string
+		summaries  map[int]fields
 	}{}
 	tools = append(tools, define("get_video_transcript", "Read timestamped caption text or notes. Set mode to summary or page.", props("url lang mode page"), []string{"url"}, func(v struct {
 		URL, Lang, Mode string
 		Page            int
 	}) (Action, error) {
-		if (v.Mode != "" && v.Mode != "page" && v.Mode != "summary") || v.Page < 0 {
-			return Action{}, errors.New("invalid transcript request")
-		}
 		return Action{URL: v.URL, Run: func(ctx context.Context) (any, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
+			}
+			if v.Mode == "page" && cache.pagesRead >= 6 {
+				return nil, media.ValidationError("The transcript page read limit was reached. Use summary mode to cover the full transcript.")
 			}
 			if discover != nil {
 				transcriptBudget = discover(ctx)
 				discover = nil
 			}
-			if cache.pages == nil || v.URL != cache.url || v.Lang != cache.lang {
+			if cache.pages == nil || v.URL != cache.url || (v.Lang != cache.lang && v.Lang != cache.transcript.Track.Code) {
 				transcript, e := r.TimedTranscript(ctx, c, v.URL, v.Lang)
 				if e != nil {
 					return nil, e
@@ -136,24 +184,29 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 				cache.pageLimit = min(10000, transcriptBudget)
 				cache.url, cache.lang, cache.pages = v.URL, v.Lang, transcript.Pages(cache.pageLimit)
 				cache.transcript = transcript
-				cache.summaries = make(map[int]string)
+				cache.summaries = make(map[int]fields)
 			}
 			page := max(1, v.Page)
 			if page > len(cache.pages) {
-				return nil, errors.New("page unavailable")
+				return nil, media.ValidationError(fmt.Sprintf("Transcript page is unavailable. The transcript has %d pages.", len(cache.pages)))
 			}
 			selected := cache.pages[page-1]
+			data := fields{"ok": true, "page": page, "total_pages": len(cache.pages),
+				"language": cache.transcript.Track.Code, "is_auto_generated": cache.transcript.Track.Type == "auto-original",
+				"from": selected.From, "next_page": nil}
 			if v.Mode == "page" {
-				if cache.pagesRead >= 6 {
-					return nil, errors.New("page limit reached")
-				}
 				cache.pagesRead++
-				data := fields{"page": page, "pages": len(cache.pages), "content": selected.Text}
+				data["transcript"], data["last_page"], data["through"] = selected.Text, page, selected.Through
+				if page < len(cache.pages) {
+					data["next_page"] = page + 1
+				}
 				return summarizedResult{data, fields{"from": selected.From, "through": selected.Through}}, nil
 			}
 			summaryRange := fields{"from": selected.From, "through": cache.pages[len(cache.pages)-1].Through}
+			data["last_page"], data["through"] = len(cache.pages), summaryRange["through"]
 			if notes, ok := cache.summaries[page]; ok {
-				return summarizedResult{notes, summaryRange}, nil
+				maps.Copy(data, notes)
+				return summarizedResult{data, summaryRange}, nil
 			}
 			for {
 				pages := cache.pages[page-1:]
@@ -164,7 +217,8 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 				notes, err := transcriptNotes(ctx, writeNote, pages, transcriptBudget, request)
 				if err == nil {
 					cache.summaries[page] = notes
-					return summarizedResult{notes, summaryRange}, nil
+					maps.Copy(data, notes)
+					return summarizedResult{data, summaryRange}, nil
 				}
 				if !isContextLimit(err) || transcriptBudget <= settings.MinTranscriptInputChars || ctx.Err() != nil {
 					return nil, err

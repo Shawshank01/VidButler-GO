@@ -46,14 +46,14 @@ func groupCaptionPages(pages []media.CaptionPage, limit int) []media.CaptionPage
 }
 
 // Reduce whole caption pages, then whole notes, in chronological groups.
-func transcriptNotes(ctx context.Context, write captionNoteWriter, pages []media.CaptionPage, budget int, request string) (string, error) {
+func transcriptNotes(ctx context.Context, write captionNoteWriter, pages []media.CaptionPage, budget int, request string) (fields, error) {
 	limit := budget
 	if write == nil {
 		limit = 0
 	}
 	groups := groupCaptionPages(pages, limit)
 	if len(groups) == 0 {
-		return "", errors.New("empty transcript")
+		return nil, errors.New("empty transcript")
 	}
 	source, progress := "captions", "Summarizing captions"
 	maxNote := budget / 4
@@ -62,21 +62,25 @@ func transcriptNotes(ctx context.Context, write captionNoteWriter, pages []media
 		notes := make([]media.CaptionPage, 0, len(groups))
 		for i, section := range groups {
 			if err := ctx.Err(); err != nil {
-				return "", err
+				return nil, err
 			}
 			event(ctx, fields{"type": "progress", "text": fmt.Sprintf("%s (%d/%d)…", progress, i+1, len(groups))})
 			label := "[" + section.From + "–" + section.Through + "]\n"
 			maxChars := maxNote - utf8.RuneCountInString(label) - 1
 			note, err := writeTranscriptNote(ctx, write, section, source, request, min(target, maxChars), maxChars)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			notes = append(notes, media.CaptionPage{From: section.From, Through: section.Through, Text: label + note + "\n"})
 		}
 		groups = groupCaptionPages(notes, budget)
 		source, progress = "notes", "Combining caption notes"
 	}
-	return groups[0].Text, nil
+	key := "transcript"
+	if source == "notes" {
+		key = "summary_notes"
+	}
+	return fields{key: groups[0].Text}, nil
 }
 
 func writeTranscriptNote(ctx context.Context, write captionNoteWriter, page media.CaptionPage, source, request string, target, maxChars int) (string, error) {
