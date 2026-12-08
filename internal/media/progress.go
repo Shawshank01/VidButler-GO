@@ -103,6 +103,7 @@ var httpStatus = regexp.MustCompile(`(?i)HTTP (?:Error |status(?: code)? )?([1-5
 type diagnosticError struct {
 	tool, detail string
 	cause        error
+	cookies      CookieAccess
 }
 
 func (e *diagnosticError) Error() string { return fmt.Sprintf("%s: %s: %v", e.tool, e.detail, e.cause) }

@@ -167,7 +167,7 @@ func (r *Runner) Download(ctx context.Context, c Context, kind string, o Downloa
 	files, err := r.fetch(ctx, c, kind, o, &result.Existing)
 	result.Files = files
 	if o.Height > 0 && Diagnostic(err) == "requested format is not available" {
-		err = &diagnosticError{"yt-dlp", fmt.Sprintf("Exact resolution %dp is unavailable. Check available formats before choosing another resolution.", o.Height), err}
+		err = &diagnosticError{tool: "yt-dlp", detail: fmt.Sprintf("Exact resolution %dp is unavailable. Check available formats before choosing another resolution.", o.Height), cause: err}
 	}
 	return result, err
 }

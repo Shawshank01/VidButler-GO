@@ -72,8 +72,16 @@ func nativeSmoke() error {
 				return
 			}
 			if last.Role == "user" && last.Content == "Wait for cancellation" {
+				fmt.Fprintln(w, `{"message":{"content":"Unfinished response"},"done":false}`)
+				w.(http.Flusher).Flush()
 				<-r.Context().Done()
 				return
+			}
+			if last.Role == "user" {
+				if status := map[string]int{"Check provider 401": 401, "Check provider 404": 404, "Check provider 429": 429}[last.Content]; status != 0 {
+					w.WriteHeader(status)
+					return
+				}
 			}
 			if last.Role == "user" {
 				fmt.Fprintln(w, `{"message":{"tool_calls":[{"function":{"name":"list_downloads","arguments":{}}}]},"done":true}`)
@@ -111,6 +119,20 @@ func nativeSmoke() error {
 		})
 		if e != nil {
 			http.Error(w, e.Error(), http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /smoke-folder-state", func(w http.ResponseWriter, r *http.Request) {
+		err := core.Preferences.Update(func(p *settings.Preferences) error {
+			p.Folder = folder
+			if r.URL.Query().Get("available") != "yes" {
+				p.Folder = filepath.Join(profile, "missing")
+			}
+			return nil
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -158,7 +180,25 @@ func nativeSmoke() error {
  await wait(()=>!$('aiSendBtn').disabled,'turn completed');
  $('aiInput').value='Ask again';$('aiSendBtn').click();await wait(()=>$('aiConfirmModal').style.display==='flex','deny dialog');$('aiConfirmDenyBtn').click();await wait(()=>$('aiMessages').innerText.includes('Action denied'),'denial');
  await wait(()=>!$('aiSendBtn').disabled,'denial completed');$('aiInput').value='Wait for cancellation';$('aiSendBtn').click();
- await wait(()=>$('aiStopBtn').style.display!=='none','stop available');$('aiStopBtn').click();await wait(()=>!$('aiSendBtn').disabled,'turn cancelled');
+ await wait(()=>$('aiMessages').innerText.includes('Unfinished response'),'streaming before cancellation');
+ $('aiStopBtn').click();await wait(()=>!$('aiSendBtn').disabled,'turn cancelled');
+ if($('aiMessages').lastElementChild?.textContent!==window.UiLanguage.text('aiStopped')||$('aiMessages').querySelector('.ai-msg.error')||$('aiMessages').innerText.includes('Unfinished response'))throw Error('cancellation summary');
+ const errorBubbles=()=>$('aiMessages').querySelectorAll('.ai-msg.error');
+ const checkError=async(ask,label,button)=>{
+  const count=errorBubbles().length;
+  $('aiInput').value=ask;$('aiSendBtn').click();
+  await wait(()=>errorBubbles().length===count+1&&!$('aiSendBtn').disabled,ask);
+  const bubble=errorBubbles()[count];
+  if(!bubble.textContent.includes(label)||button&&bubble.querySelector('button')?.textContent!==button)throw Error('unexpected error banner '+bubble.textContent);
+  return bubble;
+ };
+ if(!(await fetch('/smoke-folder-state',{method:'POST'})).ok)throw Error('set missing folder');
+ await checkError('Check missing folder',window.UiLanguage.text('missingAiFolder'),window.UiLanguage.text('chooseDownloadFolder'));
+ if(!(await fetch('/smoke-folder-state?available=yes',{method:'POST'})).ok)throw Error('restore folder');
+ const auth=await checkError('Check provider 401','HTTP 401',window.UiLanguage.text('openAiSettings'));
+ auth.querySelector('button').click();await wait(()=>$('aiSettingsModal').style.display==='flex','error opens settings');$('aiSettingsCancelBtn').click();
+ await checkError('Check provider 404','HTTP 404',window.UiLanguage.text('openAiSettings'));
+ await checkError('Check provider 429',window.UiLanguage.text('classicTip'));
  const openAiSettings=async()=>{ $('aiSettingsBtn').click();await wait(()=>$('aiSettingsModal').style.display==='flex','open provider settings'); };
  const chooseHistory=(value)=>$('aiHistorySwitch').querySelector('[value="'+value+'"]').click();
  const server=` + fmt.Sprintf("%q", srv.URL) + `;

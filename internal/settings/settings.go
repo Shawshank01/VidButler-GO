@@ -44,15 +44,25 @@ func defaults() Preferences {
 
 var model = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$")
 
+type ContextError struct{ Field, Message string }
+
+func (e *ContextError) Error() string { return e.Message }
+
 func (p Preferences) Validate() error {
 	if !KnownProvider(p.Provider) || !slices.Contains([]string{"ai", "classic"}, p.Mode) || !slices.Contains([]string{"always", "risky", "never"}, p.Confirm) {
 		return errors.New("invalid AI preferences")
 	}
-	if !slices.Contains([]string{"", "chrome", "brave", "firefox", "safari"}, p.Browser) || !slices.Contains([]string{"", "bottom", "top"}, p.SubtitlePosition) || !slices.Contains([]string{"http", "socks5"}, p.ProxyType) {
+	if !slices.Contains([]string{"", "chrome", "brave", "firefox", "safari"}, p.Browser) {
+		return &ContextError{Field: "browser", Message: "invalid media preferences"}
+	}
+	if !slices.Contains([]string{"", "bottom", "top"}, p.SubtitlePosition) {
 		return errors.New("invalid media preferences")
 	}
+	if !slices.Contains([]string{"http", "socks5"}, p.ProxyType) {
+		return &ContextError{Field: "proxy", Message: "invalid media preferences"}
+	}
 	if p.Folder != "" && (!filepath.IsAbs(p.Folder) || strings.ContainsRune(p.Folder, 0)) {
-		return errors.New("invalid download folder")
+		return &ContextError{Field: "folder", Message: "invalid download folder"}
 	}
 	if !slices.Contains(strings.Fields("auto en de es fr it nl pl pt zh-Hans zh-Hant ja ru uk"), p.Language) {
 		return errors.New("invalid language")
@@ -60,7 +70,7 @@ func (p Preferences) Validate() error {
 	if p.ProxyAddress != "" {
 		u, e := url.Parse(p.ProxyType + "://" + p.ProxyAddress)
 		if e != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-			return errors.New("invalid proxy address")
+			return &ContextError{Field: "proxy", Message: "invalid proxy address"}
 		}
 	}
 	for id, c := range p.Configs {

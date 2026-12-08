@@ -498,6 +498,13 @@
                     streamingText = '';
                 }
                 addError(res.error);
+            } else if (res.stoppedBecause === 'aborted') {
+                if (streamingBubble) {
+                    streamingBubble.remove();
+                    streamingBubble = null;
+                    streamingText = '';
+                }
+                addMessage('assistant', t('aiStopped'));
             } else {
                 const answerText = (res.text || '').trim();
                 if (streamingBubble) {
@@ -622,7 +629,7 @@
                 const failed = !event.ok || event.cancelled;
                 step.el.className = `ai-step ${failed ? 'fail' : 'ok'}`;
                 step.title.textContent = `${event.cancelled ? '⏹' : failed ? '✗' : '✓'} ${step.description}`;
-                const summary = summarizeResult(event.name, event.result);
+                const summary = event.cancelled ? '' : summarizeResult(event.name, event.result);
                 step.detail.textContent = summary.length > 300 ? `${summary.slice(0, 300)}…` : summary;
 
                 if (event.name === 'list_formats' && event.result && typeof event.result.output === 'string' && event.result.output.trim()) {

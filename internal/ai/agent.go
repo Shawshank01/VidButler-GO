@@ -12,6 +12,8 @@ import (
 	"github.com/Shawshank01/VidButler-GO/internal/media"
 )
 
+const StoppedText = "Stopped."
+
 type Call struct {
 	ID, Name string
 	Args     json.RawMessage
@@ -87,8 +89,8 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 	defer func() {
 		if err != nil {
 			status := "The request failed before it finished."
-			if ctx.Err() != nil {
-				status = "The request was stopped."
+			if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+				status = StoppedText
 			}
 			history = finishInterruptedTurn(history, status)
 		}
@@ -111,6 +113,7 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 		declarations = append(declarations, t.Declaration)
 	}
 	var retriedEmpty bool
+	var cookieGuidance string
 	for step := 0; step < 8; step++ {
 		if e := ctx.Err(); e != nil {
 			return "", e
@@ -127,6 +130,10 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 		if e != nil {
 			return "", e
 		}
+		if len(reply.Calls) == 0 && ctx.Err() == nil && cookieGuidance != "" {
+			reply.Text += "\n\n" + cookieGuidance
+			event(ctx, fields{"type": "assistant_text", "text": reply.Text})
+		}
 		reply.Role = "assistant"
 		history = append(history, reply)
 		if len(reply.Calls) > 0 && reply.Text != "" {
@@ -138,6 +145,7 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 			}
 			return reply.Text, nil
 		}
+		cookieFailures := 0
 		for _, call := range reply.Calls {
 			if ctx.Err() != nil {
 				return "", ctx.Err()
@@ -186,6 +194,12 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 								result = payload
 							default:
 								detail := media.Diagnostic(e)
+								if ctx.Err() == nil {
+									if summary, guidance := macCookieGuidance(e); guidance != "" {
+										detail, cookieGuidance = summary, guidance
+										cookieFailures++
+									}
+								}
 								if detail == "" {
 									detail = "media operation failed"
 								}
@@ -212,6 +226,11 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 				data = []byte(`{"error":"tool output exceeded limit"}`)
 			}
 			history = append(history, Message{Role: "tool", ID: call.ID, Name: call.Name, Text: string(data)})
+		}
+		if ctx.Err() == nil && cookieFailures == len(reply.Calls) {
+			history = append(history, Message{Role: "assistant", Text: cookieGuidance})
+			event(ctx, fields{"type": "assistant_text", "text": cookieGuidance})
+			return cookieGuidance, nil
 		}
 	}
 	return "", errors.New("tool step limit reached")

@@ -2,14 +2,47 @@ package ai
 
 import (
 	"context"
+	"errors"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestProviderErrorRouting(t *testing.T) {
+	for _, tc := range []struct {
+		status     int
+		body, kind string
+	}{
+		{401, "private-key", "auth"},
+		{403, "private-key", "auth"},
+		{400, `{"error":{"code":"API_KEY_INVALID","message":"private-key"}}`, "auth"},
+		{404, "private-key", "not_found"},
+		{429, "private-key", "rate_limit"},
+	} {
+		t.Run(tc.kind+" "+strconv.Itoa(tc.status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			c, err := NewClient("ollama", settings.Config{BaseURL: srv.URL}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = c.Chat(t.Context(), nil, nil, nil)
+			var failure *ProviderHTTPError
+			if !errors.As(err, &failure) || failure.Status != tc.status || failure.Kind() != tc.kind ||
+				strings.Contains(failure.Error(), "private-key") {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestThinkingFallback(t *testing.T) {
 	count := 0

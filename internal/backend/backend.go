@@ -5,6 +5,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -51,6 +52,19 @@ func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, del
 	if e != nil {
 		return "", e
 	}
+	c := media.Context{Folder: p.Folder, Browser: p.Browser}
+	if c.Folder != "" {
+		info, err := os.Stat(c.Folder)
+		if err != nil || !info.IsDir() {
+			return "", &settings.ContextError{Field: "folder", Message: "The selected download folder does not exist. Choose a folder again."}
+		}
+	}
+	if p.ProxyEnabled {
+		if p.ProxyAddress == "" {
+			return "", &settings.ContextError{Field: "proxy", Message: "Set the proxy address."}
+		}
+		c.Proxy = p.ProxyType + "://" + p.ProxyAddress
+	}
 	cfg := p.Configs[p.Provider]
 	server := ai.ServerAddress(p.Provider, cfg)
 	if b.agent.HasHistory() && (b.provider != p.Provider || b.server != server) {
@@ -60,19 +74,12 @@ func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, del
 	if p.Provider != "ollama" {
 		secret, e = b.Keys.Lookup(p.Provider)
 		if e != nil {
-			return "", e
+			return "", &ai.SettingsError{Message: "Could not read the provider’s API key. Check your credentials in AI Settings."}
 		}
 	}
 	client, e := ai.NewClient(p.Provider, cfg, secret)
 	if e != nil {
 		return "", e
-	}
-	c := media.Context{Folder: p.Folder, Browser: p.Browser}
-	if p.ProxyEnabled {
-		if p.ProxyAddress == "" {
-			return "", errors.New("set the proxy address")
-		}
-		c.Proxy = p.ProxyType + "://" + p.ProxyAddress
 	}
 	if b.config != cfg || b.provider != p.Provider || b.server != server {
 		b.agent.RestartSession()

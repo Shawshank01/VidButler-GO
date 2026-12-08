@@ -15,6 +15,53 @@ import (
 	"testing"
 )
 
+func TestSendValidatesSavedMediaContextBeforeCallingProvider(t *testing.T) {
+	requests := make(chan struct{}, 10)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests <- struct{}{}
+		io.WriteString(w, `{"message":{"content":"Ready."},"done":true}`)
+	}))
+	defer server.Close()
+	directory := t.TempDir()
+	file := filepath.Join(directory, "file.mp4")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, folder, field string
+		proxy               bool
+	}{
+		{"removed folder", filepath.Join(directory, "missing"), "folder", false},
+		{"regular file", file, "folder", false},
+		{"missing proxy address", directory, "proxy", true},
+		{"empty folder for chat", "", "", false},
+		{"existing folder", directory, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := New(t.TempDir(), "")
+			if err := b.Preferences.Update(func(p *settings.Preferences) error {
+				p.Provider = "ollama"
+				p.Configs["ollama"] = settings.Config{BaseURL: server.URL}
+				p.Folder, p.ProxyEnabled = tc.folder, tc.proxy
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			reply, err := b.Send(t.Context(), "Hello", nil, nil)
+			if tc.field != "" {
+				var invalid *settings.ContextError
+				if !errors.As(err, &invalid) || invalid.Field != tc.field || len(requests) != 0 {
+					t.Fatal(reply, err)
+				}
+			} else if err != nil || reply != "Ready." || len(requests) != 1 {
+				t.Fatal(reply, err)
+			} else {
+				<-requests
+			}
+		})
+	}
+}
+
 func TestChatSwitchRetainsCompletedWorkOnlyWithTheRightDestination(t *testing.T) {
 	b := New(t.TempDir(), "")
 	folder := t.TempDir()

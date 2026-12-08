@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
 	"io"
 	"net/http"
@@ -40,20 +39,20 @@ type Client struct {
 func NewClient(id string, c settings.Config, key string) (*Client, error) {
 	s := settings.Preferences{Provider: id, Configs: map[string]settings.Config{id: c}, Mode: "ai", Confirm: "risky", ProxyType: "socks5", Language: "auto"}
 	if e := s.Validate(); e != nil {
-		return nil, e
+		return nil, &SettingsError{Message: e.Error()}
 	}
 	ep := endpoints[id]
 	if c.Model != "" {
 		ep.model = c.Model
 	}
 	if ep.model == "" {
-		return nil, errors.New("set a provider model")
+		return nil, &SettingsError{Message: "Set a model in AI Settings."}
 	}
 	if c.BaseURL != "" {
 		ep.base = strings.TrimRight(c.BaseURL, "/")
 	}
 	if id != "openai-compatible" && id != "ollama" && key == "" {
-		return nil, errors.New("set a provider key")
+		return nil, &SettingsError{Message: "Set the provider’s API key in AI Settings."}
 	}
 	if id == "vertex-ai" {
 		ep.path = "/publishers/google/models/" + url.PathEscape(ep.model) + ":streamGenerateContent?alt=sse"
@@ -108,6 +107,7 @@ func (c *Client) Chat(ctx context.Context, h []Message, tools []Declaration, onT
 		res, e := c.http.Do(req)
 		status := 0
 		after := ""
+		invalidKey := false
 		if e == nil {
 			status = res.StatusCode
 			if status >= 200 && status < 300 {
@@ -117,9 +117,11 @@ func (c *Client) Chat(ctx context.Context, h []Message, tools []Declaration, onT
 				}
 				return c.stream(res.Body, onText)
 			}
-			if status == 400 && (payload["generation_config"] != nil || payload["generationConfig"] != nil) {
+			if status == http.StatusBadRequest {
 				data, _ := io.ReadAll(io.LimitReader(res.Body, 8192))
-				if bytes.Contains(bytes.ToLower(data), []byte("thinking")) {
+				detail := bytes.ToLower(data)
+				invalidKey = bytes.Contains(detail, []byte("api_key_invalid")) || bytes.Contains(detail, []byte("api key not valid"))
+				if !invalidKey && (payload["generation_config"] != nil || payload["generationConfig"] != nil) && bytes.Contains(detail, []byte("thinking")) {
 					res.Body.Close()
 					delete(payload, "generation_config")
 					delete(payload, "generationConfig")
@@ -144,7 +146,7 @@ func (c *Client) Chat(ctx context.Context, h []Message, tools []Declaration, onT
 			if status == 0 {
 				return Message{}, errors.New("provider connection failed")
 			}
-			return Message{}, fmt.Errorf("provider HTTP %d", status)
+			return Message{}, &ProviderHTTPError{Status: status, invalidKey: invalidKey}
 		}
 		event(ctx, map[string]any{"type": "retrying", "provider": c.id, "delayMs": delay.Milliseconds(), "attempt": 1, "retries": 1, "reason": "temporary provider failure"})
 		select {

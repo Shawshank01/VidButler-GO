@@ -255,7 +255,11 @@ func (r *Runner) runTool(ctx context.Context, tool, dir string, args []string, i
 			return output, errAudioEncoder
 		}
 		if detail := safeDiagnostic(diagnostics); detail != "" {
-			return output, &diagnosticError{tool, detail, e}
+			diagnostic := &diagnosticError{tool: tool, detail: detail, cause: e}
+			if tool == "yt-dlp" {
+				diagnostic.cookies = classifyCookieAccess(args, diagnostics)
+			}
+			return output, diagnostic
 		}
 		return output, fmt.Errorf("%s failed: %w", tool, e)
 	}

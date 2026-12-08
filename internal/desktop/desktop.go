@@ -145,17 +145,33 @@ func (d *Desktop) Chat(ctx context.Context, text string) (view, error) {
 			emit(t.window, "ai-event", view{"type": "assistant_delta", "text": chunk})
 		}
 	})
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(e, context.Canceled) {
+		return view{"ok": true, "text": ai.StoppedText, "stoppedBecause": "aborted"}, nil
+	}
 	if e != nil {
-		kind := "error"
-		if ctx.Err() != nil {
-			kind = "cancelled"
-		} else if choice := new(backend.HistoryChoiceRequired); errors.As(e, &choice) {
-			kind = "settings"
-		}
-		return view{"ok": false, "error": view{"kind": kind, "message": e.Error()}}, nil
+		return view{"ok": false, "error": chatFailure(e)}, nil
 	}
 	return view{"ok": true, "text": result, "stoppedBecause": "done"}, nil
 }
+
+func chatFailure(err error) view {
+	detail := view{"kind": "error", "message": err.Error()}
+	var contextErr *settings.ContextError
+	var historyChoice *backend.HistoryChoiceRequired
+	var configErr *ai.SettingsError
+	var providerErr *ai.ProviderHTTPError
+	switch {
+	case errors.As(err, &contextErr):
+		detail["kind"] = "settings"
+		detail["contextField"] = contextErr.Field
+	case errors.As(err, &historyChoice), errors.As(err, &configErr):
+		detail["kind"] = "settings"
+	case errors.As(err, &providerErr):
+		detail["kind"] = providerErr.Kind()
+	}
+	return detail
+}
+
 func (d *Desktop) Reset(ctx context.Context) bool {
 	if _, e := window(ctx); e != nil {
 		return false
