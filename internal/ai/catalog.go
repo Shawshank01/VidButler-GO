@@ -2,6 +2,10 @@ package ai
 
 import "github.com/Shawshank01/VidButler-GO/internal/settings"
 
+func TranscriptLimitKey(id string, c settings.Config) string {
+	return id + "\n" + ServerAddress(id, c) + "\n" + first(c.Model, endpoints[id].model)
+}
+
 func ProviderView(id string, c settings.Config, hasKey bool) map[string]any {
 	ep := endpoints[id]
 	local := id == "ollama" || id == "openai-compatible"

@@ -1,8 +1,10 @@
 package ai
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 )
 
 type SettingsError struct{ Message string }
@@ -11,8 +13,16 @@ func (e *SettingsError) Error() string { return e.Message }
 
 // ProviderHTTPError preserves the HTTP status without exposing the response body.
 type ProviderHTTPError struct {
-	Status     int
-	invalidKey bool
+	Status       int
+	invalidKey   bool
+	contextLimit bool
+}
+
+var contextLimitMessage = regexp.MustCompile(`(?i)context_length_exceeded|maximum context length|context (?:window|length|size).{0,80}(?:exceed|too (?:long|large))|(?:prompt|input) (?:is )?too long|too many (?:input|prompt) tokens`)
+
+func isContextLimit(err error) bool {
+	var provider *ProviderHTTPError
+	return errors.As(err, &provider) && provider.contextLimit
 }
 
 func (e *ProviderHTTPError) Kind() string {

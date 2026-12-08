@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Shawshank01/VidButler-GO/internal/media"
+	"github.com/Shawshank01/VidButler-GO/internal/settings"
 )
 
 type urlInput struct {
@@ -18,8 +19,10 @@ type fileInput struct {
 
 var errDeleteSelection = errors.New("Please specify the exact filenames to delete (for example, from list_downloads).")
 
-func MediaTools(r *media.Runner, c media.Context) []Tool { return mediaTools(r, c, nil, 60000) }
-func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptBudget int) []Tool {
+func MediaTools(r *media.Runner, c media.Context) []Tool {
+	return mediaTools(r, c, nil, nil, 60000, "")
+}
+func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, discover func(context.Context) int, transcriptBudget int, request string) []Tool {
 	str := fields{"type": "string"}
 	num := fields{"type": "integer"}
 	flag := fields{"type": "boolean"}
@@ -104,8 +107,9 @@ func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptB
 		}))
 	cache := struct {
 		url, lang  string
-		transcript media.CaptionTranscript
+		pages      []media.CaptionPage
 		pagesRead  int
+		transcript media.CaptionTranscript
 	}{}
 	tools = append(tools, define("get_video_transcript", "Read timestamped caption text or notes. Set mode to summary or page.", props("url lang mode page"), []string{"url"}, func(v struct {
 		URL, Lang, Mode string
@@ -115,51 +119,52 @@ func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptB
 			return Action{}, errors.New("invalid transcript request")
 		}
 		return Action{URL: v.URL, Run: func(ctx context.Context) (any, error) {
-			if cache.transcript.Text == nil || v.URL != cache.url || v.Lang != cache.lang {
+			if discover != nil {
+				transcriptBudget = discover(ctx)
+				discover = nil
+			}
+			if cache.pages == nil || v.URL != cache.url || v.Lang != cache.lang {
 				transcript, e := r.TimedTranscript(ctx, c, v.URL, v.Lang)
 				if e != nil {
 					return nil, e
 				}
-				cache.url, cache.lang, cache.transcript = v.URL, v.Lang, transcript
+				cache.url, cache.lang, cache.pages = v.URL, v.Lang, transcript.Pages(min(10000, transcriptBudget))
+				cache.transcript = transcript
 			}
-			text := cache.transcript.Text
-			pageSize := min(10000, transcriptBudget)
-			pages := (len(text) + pageSize - 1) / pageSize
 			page := max(1, v.Page)
-			if page > pages {
+			if page > len(cache.pages) {
 				return nil, errors.New("page unavailable")
 			}
-			offset := (page - 1) * pageSize
-			end := len(text)
-			var data any
+			selected := cache.pages[page-1]
 			if v.Mode == "page" {
 				if cache.pagesRead >= 6 {
 					return nil, errors.New("page limit reached")
 				}
 				cache.pagesRead++
-				end = min(offset+pageSize, end)
-				data = fields{"page": page, "pages": pages, "content": string(text[offset:end])}
-			} else if provider == nil || end-offset <= transcriptBudget {
-				data = string(text[offset:end])
-			} else {
-				notes, err := transcriptNotes(ctx, provider, text[offset:end], transcriptBudget)
-				if err != nil {
-					return nil, err
-				}
-				data = notes
+				data := fields{"page": page, "pages": len(cache.pages), "content": selected.Text}
+				return summarizedResult{data, fields{"from": selected.From, "through": selected.Through}}, nil
 			}
-			from, through := cache.transcript.Times(offset, end)
-			return summarizedResult{data, fields{"from": from, "through": through}}, nil
+			notes, err := transcriptNotes(ctx, writeNote, cache.pages[page-1:], transcriptBudget, request)
+			for budget := transcriptBudget; isContextLimit(err) && budget > settings.MinTranscriptInputChars && ctx.Err() == nil; {
+				budget = max(settings.MinTranscriptInputChars, budget/2)
+				event(ctx, fields{"type": "progress", "text": "Retrying with smaller caption batches…"})
+				pages := cache.transcript.PagesFrom(selected, min(10000, budget))
+				notes, err = transcriptNotes(ctx, writeNote, pages, budget, request)
+			}
+			if err != nil {
+				return nil, err
+			}
+			return summarizedResult{notes, fields{"from": selected.From, "through": cache.pages[len(cache.pages)-1].Through}}, nil
 		}}, nil
 	}))
 	return tools
 }
 
 // TurnTools returns a fresh per-turn transcript cache sized for the configured provider.
-func (c *Client) TurnTools(r *media.Runner, ctx media.Context) []Tool {
-	budget := 60000
-	if c.id == "ollama" || c.id == "openai-compatible" {
-		budget = 3000
+func (c *Client) TurnTools(r *media.Runner, ctx media.Context, request string, override int) []Tool {
+	var discover func(context.Context) int
+	if override == 0 {
+		discover = func(ctx context.Context) int { return c.transcriptBudget(ctx, request) }
 	}
-	return mediaTools(r, ctx, c, budget)
+	return mediaTools(r, ctx, c.writeCaptionNote, discover, override, request)
 }

@@ -7,7 +7,7 @@ import (
 
 type object = map[string]any
 
-func (c *Client) payload(h []Message, tools []Declaration) object {
+func (c *Client) payload(system string, h []Message, tools []Declaration) object {
 	h = providerHistory(h)
 	b := object{"model": c.model, "stream": true}
 	var declarations []object
@@ -118,11 +118,11 @@ func (c *Client) payload(h []Message, tools []Declaration) object {
 	}
 	switch c.id {
 	case "gemini":
-		b["system_instruction"] = instruction
+		b["system_instruction"] = system
 		b["input"] = msgs
 		b["generation_config"] = object{"thinking_level": first(c.config.Thinking, "low")}
 	case "xai":
-		b["instructions"] = instruction
+		b["instructions"] = system
 		b["input"] = msgs
 		eff := first(c.config.Reasoning, "none")
 		if eff != "none" || c.model == "grok-4.3" || c.model == "grok-4.3-latest" {
@@ -132,13 +132,13 @@ func (c *Client) payload(h []Message, tools []Declaration) object {
 		delete(b, "model")
 		delete(b, "stream")
 		b["contents"] = msgs
-		b["systemInstruction"] = object{"parts": []object{{"text": instruction}}}
+		b["systemInstruction"] = object{"parts": []object{{"text": system}}}
 		b["generationConfig"] = object{"thinkingConfig": object{"thinkingLevel": strings.ToUpper(first(c.config.Thinking, "low"))}}
 		if len(declarations) > 0 {
 			b["tools"] = []object{{"functionDeclarations": declarations}}
 		}
 	default:
-		b["messages"] = append([]object{{"role": "system", "content": instruction}}, msgs...)
+		b["messages"] = append([]object{{"role": "system", "content": system}}, msgs...)
 	}
 	return b
 }

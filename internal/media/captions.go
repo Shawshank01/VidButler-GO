@@ -94,6 +94,12 @@ type CaptionTranscript struct {
 	cues []captionCue
 }
 
+type CaptionPage struct {
+	From, Through string
+	Text          string
+	cue, offset   int
+}
+
 type captionCue struct {
 	end            int
 	start, through string
@@ -110,6 +116,64 @@ func (t CaptionTranscript) Times(start, end int) (string, string) {
 		return "", ""
 	}
 	return t.cues[first].start, t.cues[last].through
+}
+
+// Pages keeps complete cues together. A cue longer than the limit is split
+// at rune boundaries, with its timestamp repeated on each part.
+func (t CaptionTranscript) Pages(limit int) []CaptionPage {
+	return t.PagesFrom(CaptionPage{}, limit)
+}
+
+// PagesFrom rebatches from the exact position of a previously selected page.
+func (t CaptionTranscript) PagesFrom(first CaptionPage, limit int) []CaptionPage {
+	var pages []CaptionPage
+	var current CaptionPage
+	var text strings.Builder
+	size := 0
+	flush := func() {
+		if size > 0 {
+			current.Text = text.String()
+			pages = append(pages, current)
+			text.Reset()
+			size = 0
+		}
+	}
+	add := func(line string, length, cueIndex, offset int) {
+		if size+length > limit {
+			flush()
+		}
+		if size == 0 {
+			current.From = t.cues[cueIndex].start
+			current.cue, current.offset = cueIndex, offset
+		}
+		current.Through = t.cues[cueIndex].through
+		text.WriteString(line)
+		size += length
+	}
+	for i := first.cue; i < len(t.cues); i++ {
+		cue := t.cues[i]
+		start := 0
+		if i > 0 {
+			start = t.cues[i-1].end
+		}
+		prefix := "[" + cue.start + "] "
+		room := limit - len(prefix) - 1
+		if room < 1 {
+			return nil
+		}
+		body := t.Text[start+len(prefix) : cue.end-1]
+		offset := 0
+		if i == first.cue {
+			offset = first.offset
+		}
+		for offset < len(body) {
+			n := min(room, len(body)-offset)
+			add(prefix+string(body[offset:offset+n])+"\n", len(prefix)+n+1, i, offset)
+			offset += n
+		}
+	}
+	flush()
+	return pages
 }
 
 func parseCaptionTranscript(data string) CaptionTranscript {

@@ -27,6 +27,7 @@ export interface Connection {
     "baseUrl"?: string;
     "thinkingLevel"?: string;
     "reasoningEffort"?: string;
+    "transcriptInputChars"?: number | null;
     "apiKey": string;
 }
 
@@ -36,6 +37,7 @@ export interface ProviderUpdate {
     "baseUrl"?: string;
     "thinkingLevel"?: string;
     "reasoningEffort"?: string;
+    "transcriptInputChars"?: number | null;
 }
 
 export type view = { [_ in string]?: any } | null;

@@ -112,6 +112,7 @@
         modelInput: $<HTMLInputElement>('aiModelInput'),
         baseUrlField: $('aiBaseUrlField'),
         baseUrlInput: $<HTMLInputElement>('aiBaseUrlInput'),
+        transcriptInputChars: $<HTMLInputElement>('aiTranscriptInputChars'),
         thinkingField: $('aiThinkingField'),
         thinkingSelect: $<HTMLSelectElement>('aiThinkingSelect'),
         keyField: $('aiKeyField'),
@@ -739,6 +740,24 @@
         els.providerSelect.value = settings.provider;
     }
 
+    let transcriptLimitEdited = false;
+
+    function renderTranscriptLimit() {
+        transcriptLimitEdited = false;
+        const id = els.providerSelect.value;
+        const info = settings?.providers[id];
+        let value: number | undefined;
+        if (info) {
+            try {
+                const url = new URL(els.baseUrlInput.value.trim() || info.defaultBaseUrl);
+                const server = url.origin + url.pathname.replace(/\/+$/, '');
+                const model = els.modelInput.value.trim() || info.defaultModel;
+                value = settings?.transcriptLimits?.[`${id}\n${server}\n${model}`];
+            } catch { /* The server URL is validated when saved. */ }
+        }
+        els.transcriptInputChars.value = value ? String(value) : '';
+    }
+
     function renderProviderFields() {
         const id = els.providerSelect.value;
         const info = settings?.providers[id];
@@ -747,6 +766,7 @@
         els.modelInput.placeholder = info.defaultModel || t('modelName');
         els.baseUrlField.style.display = info.editableBaseUrl ? '' : 'none';
         els.baseUrlInput.value = info.baseUrl || '';
+        renderTranscriptLimit();
         els.baseUrlInput.placeholder = info.defaultBaseUrl || 'http://...';
         els.thinkingField.style.display = info.supportsThinkingLevel || info.supportsReasoningEffort ? '' : 'none';
         els.thinkingSelect.textContent = '';
@@ -926,6 +946,15 @@
 
         const typedKey = els.keyInput.value.trim();
         const providerConfig: ProviderConfig = { type: id, model };
+        if (transcriptLimitEdited) {
+            if (!els.transcriptInputChars.validity.valid) {
+                els.testResult.className = 'ai-test-result fail';
+                els.testResult.textContent = t('invalidTranscriptBatchSize');
+                els.transcriptInputChars.focus();
+                return;
+            }
+            providerConfig.transcriptInputChars = Number(els.transcriptInputChars.value);
+        }
         if (info.editableBaseUrl) providerConfig.baseUrl = els.baseUrlInput.value.trim();
         if (info.supportsThinkingLevel) providerConfig.thinkingLevel = els.thinkingSelect.value as ProviderConfig['thinkingLevel'];
         if (info.supportsReasoningEffort) providerConfig.reasoningEffort = els.thinkingSelect.value as ProviderConfig['reasoningEffort'];
@@ -999,6 +1028,9 @@
     });
 
     els.providerSelect.addEventListener('change', renderProviderFields);
+    els.modelInput.addEventListener('input', renderTranscriptLimit);
+    els.baseUrlInput.addEventListener('input', renderTranscriptLimit);
+    els.transcriptInputChars.addEventListener('input', () => { transcriptLimitEdited = true; });
     els.testBtn.addEventListener('click', testConnection);
     els.keySaveBtn.addEventListener('click', () => saveKey());
     els.keyRemoveBtn.addEventListener('click', removeKey);

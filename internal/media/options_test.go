@@ -83,3 +83,26 @@ func TestCaptionsAndProgress(t *testing.T) {
 		t.Fatal(pct)
 	}
 }
+
+func TestCaptionPagesPreserveCuesAndSplitOnlyOversizedCues(t *testing.T) {
+	transcript := parseCaptionTranscript("WEBVTT\n\n00:01.000 --> 00:01.900\none\n\n00:02.000 --> 00:02.900\nsecond cue\n\n00:03.000 --> 00:03.900\nHi\n")
+	pages := transcript.Pages(39)
+	want := []CaptionPage{
+		{From: "00:01.000", Through: "00:02.900", Text: "[00:01.000] one\n[00:02.000] second cue\n"},
+		{From: "00:03.000", Through: "00:03.900", Text: "[00:03.000] Hi\n", cue: 2},
+	}
+	if !slices.Equal(pages, want) {
+		t.Fatal(pages)
+	}
+	transcript = parseCaptionTranscript("WEBVTT\n\n00:04.000 --> 00:05.000\n🙂🙂🙂🙂🙂🙂🙂🙂 café\n")
+	want = []CaptionPage{
+		{From: "00:04.000", Through: "00:05.000", Text: "[00:04.000] 🙂🙂🙂🙂🙂🙂🙂\n"},
+		{From: "00:04.000", Through: "00:05.000", Text: "[00:04.000] 🙂 café\n", offset: 7},
+	}
+	if pages := transcript.Pages(20); !slices.Equal(pages, want) {
+		t.Fatal(pages)
+	}
+	if pages := transcript.PagesFrom(want[1], 40); !slices.Equal(pages, want[1:]) {
+		t.Fatal(pages)
+	}
+}

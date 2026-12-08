@@ -20,6 +20,10 @@ type Config struct {
 	Thinking  string `json:"thinkingLevel,omitempty"`
 	Reasoning string `json:"reasoningEffort,omitempty"`
 }
+
+const MinTranscriptInputChars = 1000
+const MaxTranscriptInputChars = 60000
+
 type Preferences struct {
 	Folder           string            `json:"downloadFolder,omitempty"`
 	FolderPrompted   bool              `json:"firstRunFolderPrompted,omitempty"`
@@ -33,6 +37,7 @@ type Preferences struct {
 	Provider         string            `json:"aiProvider"`
 	Confirm          string            `json:"aiConfirmMode"`
 	Configs          map[string]Config `json:"aiProviderConfigs"`
+	TranscriptLimits map[string]int    `json:"aiTranscriptLimits,omitempty"`
 }
 
 func KnownProvider(s string) bool {
@@ -90,7 +95,24 @@ func (p Preferences) Validate() error {
 			return errors.New("invalid reasoning effort")
 		}
 	}
+	for _, limit := range p.TranscriptLimits {
+		if limit < MinTranscriptInputChars || limit > MaxTranscriptInputChars {
+			return errors.New("transcript batch size must be from 1000 to 60000 characters")
+		}
+	}
 	return nil
+}
+
+// SetTranscriptLimit stores an override or restores automatic sizing for this model.
+func (p *Preferences) SetTranscriptLimit(key string, limit int) {
+	if limit == 0 {
+		delete(p.TranscriptLimits, key)
+		return
+	}
+	if p.TranscriptLimits == nil {
+		p.TranscriptLimits = make(map[string]int)
+	}
+	p.TranscriptLimits[key] = limit
 }
 
 type Store struct {

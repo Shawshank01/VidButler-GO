@@ -239,12 +239,13 @@ func (d *Desktop) AISettings() (view, error) {
 		}
 		providers[id] = ai.ProviderView(id, p.Configs[id], key != "")
 	}
-	return view{"mode": p.Mode, "provider": p.Provider, "confirmMode": p.Confirm, "providers": providers, "keyStorageSecure": secure}, nil
+	return view{"mode": p.Mode, "provider": p.Provider, "confirmMode": p.Confirm, "providers": providers, "keyStorageSecure": secure, "transcriptLimits": p.TranscriptLimits}, nil
 }
 
 type ProviderUpdate struct {
 	Type string `json:"type"`
 	settings.Config
+	TranscriptInputChars *int `json:"transcriptInputChars,omitempty"`
 }
 type AIUpdate struct {
 	Mode          string          `json:"mode"`
@@ -268,6 +269,9 @@ func (d *Desktop) SaveAI(change AIUpdate) (view, error) {
 		}
 		if cfg := change.Config; cfg != nil {
 			p.Configs[cfg.Type] = cfg.Config
+			if limit := cfg.TranscriptInputChars; limit != nil {
+				p.SetTranscriptLimit(ai.TranscriptLimitKey(cfg.Type, cfg.Config), *limit)
+			}
 		}
 		return nil
 	}

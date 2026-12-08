@@ -54,7 +54,7 @@ func TestProviderStreams(t *testing.T) {
 				t.Fatal(m, e)
 			}
 			h = append(h, m, Message{Role: "tool", ID: m.Calls[0].ID, Name: "list_downloads", Text: "[]"})
-			b, _ := json.Marshal(client.payload(h, nil))
+			b, _ := json.Marshal(client.payload(instruction, h, nil))
 			if !strings.Contains(string(b), "[]") {
 				t.Fatal(string(b))
 			}

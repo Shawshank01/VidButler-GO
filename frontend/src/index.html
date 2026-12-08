@@ -223,6 +223,12 @@
                     <input type="text" id="aiBaseUrlInput" autocomplete="off" spellcheck="false" />
                 </div>
 
+                <div class="ai-field">
+                    <label for="aiTranscriptInputChars" data-i18n="transcriptBatchSize">Transcript batch size (characters)</label>
+                    <input type="number" id="aiTranscriptInputChars" min="1000" max="60000" step="1"
+                        data-i18n-placeholder="transcriptBatchAuto" placeholder="Auto" />
+                </div>
+
                 <div class="ai-field" id="aiThinkingField">
                     <label for="aiThinkingSelect" data-i18n="reasoningEffort">Reasoning effort</label>
                     <select id="aiThinkingSelect"></select>

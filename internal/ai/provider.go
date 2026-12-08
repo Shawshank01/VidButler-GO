@@ -91,12 +91,17 @@ func retryDelay(status int, header string) (time.Duration, bool) {
 	return d, d <= time.Minute
 }
 func (c *Client) Chat(ctx context.Context, h []Message, tools []Declaration, onText func(string)) (Message, error) {
-	payload := c.payload(h, tools)
+	return c.chat(ctx, instruction, h, tools, onText)
+}
+
+func (c *Client) chat(ctx context.Context, system string, h []Message, tools []Declaration, onText func(string)) (Message, error) {
+	payload := c.payload(system, h, tools)
 	body, e := json.Marshal(payload)
 	if e != nil {
 		return Message{}, e
 	}
-	for attempt := 0; ; attempt++ {
+	retried := false
+	for {
 		req, e := http.NewRequestWithContext(ctx, "POST", c.endpoint, bytes.NewReader(body))
 		if e != nil {
 			return Message{}, errors.New("invalid request")
@@ -108,6 +113,7 @@ func (c *Client) Chat(ctx context.Context, h []Message, tools []Declaration, onT
 		status := 0
 		after := ""
 		invalidKey := false
+		contextLimit := false
 		if e == nil {
 			status = res.StatusCode
 			if status >= 200 && status < 300 {
@@ -117,11 +123,12 @@ func (c *Client) Chat(ctx context.Context, h []Message, tools []Declaration, onT
 				}
 				return c.stream(res.Body, onText)
 			}
-			if status == http.StatusBadRequest {
+			if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge || status == http.StatusUnprocessableEntity {
 				data, _ := io.ReadAll(io.LimitReader(res.Body, 8192))
 				detail := bytes.ToLower(data)
-				invalidKey = bytes.Contains(detail, []byte("api_key_invalid")) || bytes.Contains(detail, []byte("api key not valid"))
-				if !invalidKey && (payload["generation_config"] != nil || payload["generationConfig"] != nil) && bytes.Contains(detail, []byte("thinking")) {
+				contextLimit = contextLimitMessage.Match(data)
+				invalidKey = status == http.StatusBadRequest && (bytes.Contains(detail, []byte("api_key_invalid")) || bytes.Contains(detail, []byte("api key not valid")))
+				if status == http.StatusBadRequest && !contextLimit && !invalidKey && (payload["generation_config"] != nil || payload["generationConfig"] != nil) && bytes.Contains(detail, []byte("thinking")) {
 					res.Body.Close()
 					delete(payload, "generation_config")
 					delete(payload, "generationConfig")
@@ -129,6 +136,8 @@ func (c *Client) Chat(ctx context.Context, h []Message, tools []Declaration, onT
 					if e != nil {
 						return Message{}, e
 					}
+					// The request without thinking settings has its own transient retry.
+					retried = false
 					continue
 				}
 			}
@@ -142,12 +151,13 @@ func (c *Client) Chat(ctx context.Context, h []Message, tools []Declaration, onT
 			return Message{}, context.DeadlineExceeded
 		}
 		delay, ok := retryDelay(status, after)
-		if attempt > 0 || !ok {
+		if retried || !ok {
 			if status == 0 {
 				return Message{}, errors.New("provider connection failed")
 			}
-			return Message{}, &ProviderHTTPError{Status: status, invalidKey: invalidKey}
+			return Message{}, &ProviderHTTPError{Status: status, invalidKey: invalidKey, contextLimit: contextLimit}
 		}
+		retried = true
 		event(ctx, map[string]any{"type": "retrying", "provider": c.id, "delayMs": delay.Milliseconds(), "attempt": 1, "retries": 1, "reason": "temporary provider failure"})
 		select {
 		case <-ctx.Done():

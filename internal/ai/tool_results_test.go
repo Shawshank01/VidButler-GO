@@ -86,7 +86,7 @@ printf 'WEBVTT\n\n00:01.000 --> 00:02.500\nCafé\n\n00:04.000 --> 00:06.000\nNex
 		}
 	})
 	var agent Agent
-	tools := mediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: folder}, nil, 17)
+	tools := mediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: folder}, nil, nil, 17, "")
 	if _, err := agent.Turn(ctx, provider, tools, "Check "+url, "never", nil, nil); err != nil || len(expected) != 0 {
 		t.Fatal(expected, err)
 	}
