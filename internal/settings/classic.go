@@ -33,9 +33,9 @@ func decodeField(raw json.RawMessage, dst any) bool {
 }
 
 // ApplyClassic independently accepts valid fields from an untrusted settings update.
-func (p *Preferences) ApplyClassic(updates map[string]json.RawMessage, acceptFolder func(string) bool) {
+func (p *Preferences) ApplyClassic(updates map[string]json.RawMessage) {
 	fields := map[string]*string{
-		"browser": &p.Browser, "downloadFolder": &p.Folder, "subtitlePosition": &p.SubtitlePosition,
+		"browser": &p.Browser, "subtitlePosition": &p.SubtitlePosition,
 		"proxyType": &p.ProxyType, "proxyAddress": &p.ProxyAddress, "uiLanguage": &p.Language,
 	}
 	for key, dst := range fields {
@@ -44,9 +44,6 @@ func (p *Preferences) ApplyClassic(updates map[string]json.RawMessage, acceptFol
 			continue
 		}
 		value = strings.TrimSpace(value)
-		if key == "downloadFolder" && value != "" && acceptFolder != nil && !acceptFolder(value) {
-			continue
-		}
 		if key == "subtitlePosition" && value == "" {
 			continue
 		}

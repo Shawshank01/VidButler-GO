@@ -262,11 +262,8 @@ func (d *Desktop) ChooseFolder(ctx context.Context) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	dir, e := chooseDownloadFolder(w)
+	dir, e := d.chooseDownloadFolder(w)
 	if e == nil && dir != "" {
-		if e = d.validateDownloadFolder(dir); e != nil {
-			return "", e
-		}
 		e = d.changeProfile(func() error {
 			return d.core.Preferences.Update(func(p *settings.Preferences) error { p.Folder = dir; return nil })
 		})
@@ -283,7 +280,13 @@ func (d *Desktop) ClassicSettings() (view, error) {
 func (d *Desktop) SaveClassic(changes map[string]json.RawMessage) (view, error) {
 	e := d.changeProfile(func() error {
 		return d.core.Preferences.Update(func(p *settings.Preferences) error {
-			p.ApplyClassic(changes, func(folder string) bool { return d.validateDownloadFolder(folder) == nil })
+			if raw, supplied := changes["downloadFolder"]; supplied {
+				var folder *string
+				if json.Unmarshal(raw, &folder) != nil || folder == nil || *folder != p.Folder {
+					return errors.New("choose the folder using the native picker")
+				}
+			}
+			p.ApplyClassic(changes)
 			return nil
 		})
 	})

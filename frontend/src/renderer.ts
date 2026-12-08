@@ -109,17 +109,12 @@ function cleanYtDlpResult(result: string) {
 }
 
 window.chooseFolder = async function () {
-    console.log('chooseFolder called! vidButler:', window.vidButler);
-    if (!window.vidButler) {
-        alert('vidButler is not defined!');
-        return;
-    }
-    const folder = await window.vidButler.chooseFolder();
-    console.log('User chose folder:', folder);
-    if (folder) {
-        classicElement<HTMLInputElement>('downloadFolder').value = folder;
-        // Persist the chosen folder immediately
-        window.vidButler.setSettings({ downloadFolder: folder }).catch(console.error);
+    if (!window.vidButler) return;
+    try {
+        const folder = await window.vidButler.chooseFolder();
+        if (folder) classicElement<HTMLInputElement>('downloadFolder').value = folder;
+    } catch (error) {
+        window.alert(classicText('errorDetail', { detail: classicErrorMessage(error) }));
     }
 };
 

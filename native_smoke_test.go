@@ -172,6 +172,24 @@ func nativeSmoke() error {
  for(let i=0;i<100&&(await window.vidButler.getSettings()).initialDownloadFolder;i++)await new Promise(r=>setTimeout(r,50));
  if(!(await fetch('/smoke-download-folder',{method:'POST'})).ok)throw Error('dismiss folder setup');
  $('downloadFolder').value=(await window.vidButler.getSettings()).downloadFolder;
+ const folderBefore=$('downloadFolder').value;
+ const pickFolder=window.vidButler.chooseFolder, saveClassic=window.vidButler.setSettings, showAlert=window.alert;
+ try {
+  let warning='', settingsWrites=0;
+  window.alert=message=>{warning=message};
+  window.vidButler.setSettings=async()=>{settingsWrites++};
+  window.vidButler.chooseFolder=async()=>{throw Error('picker fixture failed')};
+  await window.chooseFolder();
+  if(!warning.includes('picker fixture failed')||$('downloadFolder').value!==folderBefore)throw Error('picker rejection was not reported');
+  window.vidButler.chooseFolder=async()=>folderBefore+'/picked';
+  await window.chooseFolder();
+  if($('downloadFolder').value!==folderBefore+'/picked'||settingsWrites)throw Error('picker result was not used directly');
+ } finally {
+  window.vidButler.chooseFolder=pickFolder;
+  window.vidButler.setSettings=saveClassic;
+  window.alert=showAlert;
+  $('downloadFolder').value=folderBefore;
+ }
  const deps=await window.vidButler.checkDependencies();
  if(typeof deps.dependencies?.find(d=>d.name==='ffmpeg')?.hasSubtitlesFilter!=='boolean')throw Error('missing FFmpeg subtitle filter check');
  $('aiSettingsBtn').click();await wait(()=>$('aiSettingsModal').style.display==='flex','settings');

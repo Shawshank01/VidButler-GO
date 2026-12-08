@@ -138,7 +138,14 @@ func (s *Store) read() (Preferences, error) {
 		slog.Warn("Ignoring invalid settings file")
 		return p, nil
 	}
-	p.ApplyClassic(saved, nil)
+	var folder string
+	if decodeField(saved["downloadFolder"], &folder) && len(folder) <= 2048 {
+		folder = strings.TrimSpace(folder)
+		if filepath.IsAbs(folder) && !strings.ContainsRune(folder, 0) {
+			p.Folder = folder
+		}
+	}
+	p.ApplyClassic(saved)
 	for key, dst := range map[string]*string{"aiMode": &p.Mode, "aiProvider": &p.Provider, "aiConfirmMode": &p.Confirm} {
 		var value string
 		if decodeField(saved[key], &value) {

@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,15 +69,26 @@ func TestManagedDownloadFoldersAndClassicSanitization(t *testing.T) {
 	}
 	d := &Desktop{profile: profile, core: backend.New(profile, "")}
 	for _, folder := range []string{profile, filepath.Join(profile, "tool-data", "new")} {
-		if d.validateDownloadFolder(folder) == nil {
+		if !errors.Is(d.validateDownloadFolder(folder), errManagedDownloadFolder) {
 			t.Fatal("allowed a managed download folder", folder)
 		}
 	}
 	alias := filepath.Join(parent, "alias")
-	if err := os.Symlink(profile, alias); err == nil && d.validateDownloadFolder(filepath.Join(alias, "future")) == nil {
+	if err := os.Symlink(profile, alias); err == nil && !errors.Is(d.validateDownloadFolder(filepath.Join(alias, "future")), errManagedDownloadFolder) {
 		t.Fatal("allowed a managed download folder through a symlink")
 	}
 	downloads := filepath.Join(parent, "downloads")
+	if err := d.core.Preferences.Update(func(p *settings.Preferences) error {
+		p.Folder = downloads
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []json.RawMessage{json.RawMessage(strconv.Quote(filepath.Join(parent, "other"))), json.RawMessage(`""`), json.RawMessage(`null`)} {
+		if _, err := d.SaveClassic(map[string]json.RawMessage{"downloadFolder": raw}); err == nil {
+			t.Fatalf("SaveClassic accepted a folder edit: %s", raw)
+		}
+	}
 	changes := map[string]json.RawMessage{
 		"downloadFolder": json.RawMessage(strconv.Quote(downloads)),
 		"browser":        json.RawMessage(`"firefox"`), "proxyType": json.RawMessage(`123`),

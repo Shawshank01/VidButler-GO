@@ -8,12 +8,34 @@ import (
 	"runtime"
 	"strings"
 
+	ui "github.com/Shawshank01/VidButler-GO/frontend"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-func chooseDownloadFolder(w application.Window) (string, error) {
-	return application.Get().Dialog.OpenFile().CanChooseDirectories(true).CanChooseFiles(false).AttachToWindow(w).PromptForSingleSelection()
+var errManagedDownloadFolder = errors.New("download folder overlaps VidButler’s managed data")
+
+func (d *Desktop) chooseDownloadFolder(w application.Window) (string, error) {
+	dialogs := application.Get().Dialog
+	folder, err := dialogs.OpenFile().CanChooseDirectories(true).CanChooseFiles(false).AttachToWindow(w).PromptForSingleSelection()
+	if err != nil || folder == "" {
+		return "", err
+	}
+	if err = d.validateDownloadFolder(folder); err == nil {
+		return folder, nil
+	}
+	if !errors.Is(err, errManagedDownloadFolder) {
+		return "", err
+	}
+	prefs, _ := d.core.Preferences.Read()
+	language := ui.ResolveLanguage(prefs.Language, systemLanguage())
+	dialog := dialogs.Warning().SetTitle(ui.Translate(language, "chooseOtherFolder")).
+		SetMessage(ui.Translate(language, "managedFolder")).AttachToWindow(w)
+	ok := dialog.AddButton(ui.Translate(language, "ok"))
+	dialog.SetDefaultButton(ok)
+	dialog.SetCancelButton(ok)
+	dialog.Show()
+	return "", nil
 }
 
 func needsDownloadFolder(p settings.Preferences) bool {
@@ -58,7 +80,7 @@ func (d *Desktop) SetupDownloadFolder(ctx context.Context, choice string) (strin
 			return "", err
 		}
 	case "choose":
-		folder, err = chooseDownloadFolder(task.window)
+		folder, err = d.chooseDownloadFolder(task.window)
 		if err != nil {
 			return "", err
 		}
@@ -122,7 +144,7 @@ func (d *Desktop) validateDownloadFolder(folder string) error {
 			parent, child = strings.ToLower(parent), strings.ToLower(child)
 		}
 		if rel, err := filepath.Rel(parent, child); err == nil && filepath.IsLocal(rel) {
-			return errors.New("download folder overlaps VidButler’s managed data")
+			return errManagedDownloadFolder
 		}
 	}
 	if info, err := os.Stat(folder); err == nil && !info.IsDir() {
