@@ -177,9 +177,10 @@ func (s *streamState) event(data []byte) error {
 				var full strings.Builder
 				for j, v := range steps {
 					step := obj(v)
-					if step["type"] == "function_call" {
+					switch step["type"] {
+					case "function_call":
 						s.calls[j] = &fragment{first(str(step["id"]), str(step["call_id"])), str(step["name"]), arguments(step["arguments"])}
-					} else if step["type"] == "model_output" {
+					case "model_output":
 						full.WriteString(str(step["content"]))
 						for _, v := range list(step["content"]) {
 							if obj(v)["type"] == "text" {

@@ -44,7 +44,7 @@ func KnownProvider(s string) bool {
 	return slices.Contains([]string{"cohere", "gemini", "vertex-ai", "xai", "ollama", "openai-compatible"}, s)
 }
 func defaults() Preferences {
-	return Preferences{Mode: "ai", Provider: "cohere", Confirm: "risky", ProxyType: "socks5", Language: "auto", Configs: map[string]Config{}}
+	return Preferences{Mode: "ai", Provider: "cohere", Confirm: "risky", ProxyType: "socks5", Language: "auto", SubtitlePosition: "bottom", Configs: map[string]Config{}}
 }
 
 var model = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$")
@@ -134,6 +134,9 @@ func (s *Store) read() (Preferences, error) {
 	p.Mode = "classic"
 	if e = json.Unmarshal(data, &p); e != nil {
 		return Preferences{}, fmt.Errorf("read settings: %w", e)
+	}
+	if p.SubtitlePosition == "" {
+		p.SubtitlePosition = "bottom"
 	}
 	if p.Configs == nil {
 		p.Configs = map[string]Config{}

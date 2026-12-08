@@ -9,6 +9,28 @@ import (
 	"testing"
 )
 
+func TestSubtitlePositionDefaultsToBottom(t *testing.T) {
+	for _, tc := range []struct{ name, saved, want string }{
+		{"first run", "", "bottom"},
+		{"legacy missing preference", `{}`, "bottom"},
+		{"legacy empty preference", `{"subtitlePosition":""}`, "bottom"},
+		{"saved top", `{"subtitlePosition":"top"}`, "top"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := New(t.TempDir())
+			if tc.saved != "" {
+				if err := os.WriteFile(store.path, []byte(tc.saved), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p, err := store.Read()
+			if err != nil || p.SubtitlePosition != tc.want {
+				t.Fatal(p.SubtitlePosition, err)
+			}
+		})
+	}
+}
+
 func TestAtomicUpdates(t *testing.T) {
 	s := New(t.TempDir())
 	var wg sync.WaitGroup

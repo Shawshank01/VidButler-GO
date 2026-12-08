@@ -164,6 +164,7 @@ func nativeSmoke() error {
  if(typeof deps.dependencies?.find(d=>d.name==='ffmpeg')?.hasSubtitlesFilter!=='boolean')throw Error('missing FFmpeg subtitle filter check');
  $('aiSettingsBtn').click();await wait(()=>$('aiSettingsModal').style.display==='flex','settings');$('aiSettingsCancelBtn').click();
  $('modeClassicBtn').click();await wait(()=>document.body.dataset.mode==='classic','classic mode');
+ if($('subtitlePosition').value!=='bottom'||(await window.vidButler.getSettings()).subtitlePosition!=='bottom')throw Error('default subtitle position');
  $('url').value=` + fmt.Sprintf("%q", srv.URL+"/fixture.wav") + `;
  $('action').value='List Formats';$('runCommandBtn').click();
  await wait(()=>$('action').value==='Download (Custom Format)','format listing');
@@ -173,6 +174,14 @@ func nativeSmoke() error {
  await wait(()=>$('output').innerText.includes('fixture')&&$('output').innerText.includes('.wav'),'classic download');
  const missingSubtitle=await window.vidButler.downloadSubtitle($('url').value,'en','manual');
  if(missingSubtitle.success||missingSubtitle.errorKind!=='subtitle_unavailable')throw Error('missing subtitle: '+JSON.stringify(missingSubtitle));
+ const listing=await window.vidButler.listSubtitles($('url').value);
+ if(!listing.success||listing.error!==false||listing.message!==''||listing.subtitles.length!==0)throw Error('empty subtitle listing: '+JSON.stringify(listing));
+ $('url').value=new URL('/unavailable-video',$('url').value).href;
+ const listingFailure=await window.vidButler.listSubtitles($('url').value);
+ if(listingFailure.success||listingFailure.error!==true||!listingFailure.message||listingFailure.subtitles.length!==0)throw Error('subtitle listing failure: '+JSON.stringify(listingFailure));
+ $('action').value='Download Subtitles';$('action').dispatchEvent(new Event('change'));$('runCommandBtn').click();
+ await wait(()=>$('output').innerText===window.UiLanguage.text('listSubtitlesError',{detail:listingFailure.message}),'localized subtitle listing error');
+ if($('output').querySelector('.completion-hint.error'))throw Error('unexpected download failure banner');
  $('modeAiBtn').click();await wait(()=>document.body.dataset.mode==='ai','AI mode');
  $('aiInput').value='List the downloads';$('aiSendBtn').click();await wait(()=>$('aiConfirmModal').style.display==='flex','confirmation');
  $('aiConfirmAllowBtn').click();await wait(()=>$('aiMessages').innerText.includes('Local media verified'),'final reply');

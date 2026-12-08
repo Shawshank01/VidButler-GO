@@ -75,12 +75,13 @@ func (c *Client) payload(system string, h []Message, tools []Declaration) object
 		case "vertex-ai":
 			role := "user"
 			parts := []object{{"text": m.Text}}
-			if m.Role == "assistant" {
+			switch m.Role {
+			case "assistant":
 				role = "model"
 				if len(m.Native) > 0 {
 					_ = json.Unmarshal(m.Native, &parts)
 				}
-			} else if m.Role == "tool" {
+			case "tool":
 				response := object{"name": m.Name, "response": object{"result": json.RawMessage(m.Text)}}
 				if !strings.HasPrefix(m.ID, "local-") {
 					response["id"] = m.ID
