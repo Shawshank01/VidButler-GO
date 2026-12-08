@@ -13,9 +13,10 @@ import (
 
 func NewApp(core *backend.Backend, profile string, handler http.Handler, build BuildInfo) (*application.App, *application.WebviewWindow) {
 	executable, _ := os.Executable()
-	d := &Desktop{core: core, profile: profile, build: build, packaging: detectPackaging(executable)}
+	d := &Desktop{core: core, profile: profile, build: build}
 	d.core.Media.OnProgress = d.progress
 	app := application.New(application.Options{Name: build.Name, SingleInstance: &application.SingleInstanceOptions{UniqueID: "com.vidbutler.go"}, LogLevel: slog.LevelWarn, Logger: slog.New(slog.DiscardHandler), Services: []application.Service{application.NewService(d)}, Assets: application.AssetOptions{Handler: handler, Middleware: runtimeBoundary}, Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true}})
+	d.packaging = detectPackaging(executable, !app.Env.Info().Debug)
 	installer, err := initInstaller(app.Updater, build, d.packaging)
 	if err != nil {
 		slog.Warn("Automatic updates unavailable", "error", err)

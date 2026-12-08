@@ -41,7 +41,7 @@ func TestMacBundlePackaging(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(contents, "Info.plist"), nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-			pkg := detectPackaging(filepath.Join(contents, "MacOS", "VidButler"))
+			pkg := detectPackaging(filepath.Join(contents, "MacOS", "VidButler"), false)
 			if pkg.installed != (name == "VidButler.app") || pkg.store || (pkg.artifact == ".zip") != pkg.installed {
 				t.Fatalf("packaging = %+v", pkg)
 			}

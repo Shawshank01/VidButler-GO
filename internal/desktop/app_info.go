@@ -36,7 +36,7 @@ type packaging struct {
 	artifact  string
 }
 
-func detectPackaging(executable string) packaging {
+func detectPackaging(executable string, production bool) packaging {
 	switch runtime.GOOS {
 	case "darwin":
 		dir := filepath.Dir(executable)
@@ -56,12 +56,12 @@ func detectPackaging(executable string) packaging {
 				return packaging{installed: true, artifact: ".appimage"}
 			}
 		}
-		return packaging{installed: productionBuild}
+		return packaging{installed: production}
 	case "windows":
 		if hasPackageIdentity() {
 			return packaging{installed: true, store: true}
 		}
-		return packaging{installed: productionBuild, artifact: ".exe"}
+		return packaging{installed: production, artifact: ".exe"}
 	}
 	return packaging{}
 }
