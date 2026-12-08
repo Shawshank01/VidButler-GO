@@ -16,6 +16,8 @@ type fileInput struct {
 	Format string `json:"format"`
 }
 
+var errDeleteSelection = errors.New("Please specify the exact filenames to delete (for example, from list_downloads).")
+
 func MediaTools(r *media.Runner, c media.Context) []Tool { return mediaTools(r, c, nil, 60000) }
 func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptBudget int) []Tool {
 	str := fields{"type": "string"}
@@ -86,6 +88,9 @@ func mediaTools(r *media.Runner, c media.Context, provider Provider, transcriptB
 			return Action{Run: func(context.Context) (any, error) { return media.List(c.Folder) }}, nil
 		}),
 		define("delete_files", "Delete exact file names in the download folder.", fields{"files": fields{"type": "array", "items": str}}, []string{"files"}, func(v struct{ Files []string }) (Action, error) {
+			if len(v.Files) == 0 {
+				return Action{}, errDeleteSelection
+			}
 			return Action{Risky: true, Run: func(context.Context) (any, error) { return "deleted", media.Delete(c.Folder, v.Files) }}, nil
 		}))
 	cache := struct {

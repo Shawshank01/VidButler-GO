@@ -186,20 +186,38 @@ func normalizeArgs(tool Tool, raw json.RawMessage, history []Message) (json.RawM
 	inferredDelete := false
 	if tool.Name == "delete_files" {
 		set("files", "file", "filename", "name")
-		if name, ok := args["files"].(string); ok && name != "" && name != "*" && !strings.EqualFold(name, "all") {
-			args["files"] = []string{name}
-		} else if list, ok := args["files"].([]any); args["files"] == nil || ok && len(list) == 0 {
-			if files := cleanupFiles(history, userText); len(files) > 0 {
-				inferredDelete = true
-				args["files"] = files
+		files := args["files"]
+		if name, ok := files.(string); ok {
+			if strings.TrimSpace(name) == "" || deletionPlaceholder(name) {
+				files = nil
+			} else {
+				files = []string{name}
 			}
 		}
+		if list, ok := files.([]any); ok && (len(list) == 0 || len(list) == 1 && deletionPlaceholder(list[0])) {
+			files = nil
+		}
+		if files == nil {
+			recovered := cleanupFiles(history, userText)
+			inferredDelete = len(recovered) > 0
+			files = append([]string{}, recovered...)
+		}
+		args["files"] = files
 	}
 	data, err := json.Marshal(args)
 	if err != nil {
 		return raw, false
 	}
 	return data, inferredDelete
+}
+
+func deletionPlaceholder(value any) bool {
+	name, ok := value.(string)
+	if !ok {
+		return false
+	}
+	name = strings.TrimSpace(name)
+	return name == "*" || strings.EqualFold(name, "all")
 }
 
 func knownSubtitle(history []Message, requested, userText string) string {

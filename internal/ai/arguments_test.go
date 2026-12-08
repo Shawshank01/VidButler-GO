@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -158,5 +160,52 @@ func TestConversionCleanupKeepsExistingFilesAndRequiresConfirmation(t *testing.T
 	}, nil)
 	if err != nil || !asked || !strings.Contains(reply, "denied") {
 		t.Fatal(reply, asked, err)
+	}
+}
+
+func TestDeletePlaceholdersRequireAnInferredSelectionAndConfirmation(t *testing.T) {
+	folder := t.TempDir()
+	path := filepath.Join(folder, "clip.mp4")
+	if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tools := MediaTools(&media.Runner{}, media.Context{Folder: folder})
+	for _, args := range []string{
+		`{}`, `{"files":[]}`, `{"files":"all"}`, `{"files":"*"}`,
+		`{"files":["ALL"]}`, `{"files":[" * "]}`, `{"file":"all"}`,
+	} {
+		t.Run(args, func(t *testing.T) {
+			provider := chatFunc(func(_ context.Context, history []Message) (Message, error) {
+				if history[len(history)-1].Role == "user" {
+					return Message{Calls: []Call{{"delete", "delete_files", json.RawMessage(args)}}}, nil
+				}
+				return Message{Text: history[len(history)-1].Text}, nil
+			})
+			history := []Message{{Role: "tool", Name: "list_downloads", Text: `[{"name":"clip.mp4"}]`}}
+			for _, request := range []string{"Delete all files", "Show my downloads"} {
+				recoverFiles := request == "Delete all files"
+				asked := false
+				agent := Agent{history: slices.Clone(history)}
+				got, err := agent.Turn(t.Context(), provider, tools, request, "never", func(_ context.Context, a Approval) <-chan bool {
+					asked = true
+					if string(a.Args) != `{"files":["clip.mp4"]}` {
+						t.Fatalf("unexpected approval args: %s", a.Args)
+					}
+					denied := make(chan bool, 1)
+					denied <- false
+					return denied
+				}, nil)
+				want := errDeleteSelection.Error()
+				if recoverFiles {
+					want = "denied"
+				}
+				if err != nil || asked != recoverFiles || !strings.Contains(got, want) {
+					t.Fatal(got, asked, err)
+				}
+				if data, err := os.ReadFile(path); err != nil || string(data) != "keep" {
+					t.Fatal(string(data), err)
+				}
+			}
+		})
 	}
 }

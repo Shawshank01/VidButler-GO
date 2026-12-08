@@ -148,6 +148,9 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 				action, e := t.Prepare(args)
 				if e != nil {
 					message := media.Diagnostic(e)
+					if errors.Is(e, errDeleteSelection) {
+						message = errDeleteSelection.Error()
+					}
 					if message == "" {
 						message = "invalid arguments"
 					}
