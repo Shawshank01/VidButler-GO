@@ -2,9 +2,16 @@ package settings
 
 import (
 	"errors"
-	"github.com/zalando/go-keyring"
+	"net"
+	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/zalando/go-keyring"
 )
 
 type keyBackend struct {
@@ -31,8 +38,7 @@ func (k *Keys) Set(provider, secret string) (persisted bool, err error) {
 		return false, errors.New("invalid provider or API key")
 	}
 	if secret == "" {
-		err := k.remove(provider)
-		return err == nil, err
+		return k.remove(provider)
 	}
 	if k.backend.set(service, provider, secret) != nil {
 		k.memory[provider] = secret
@@ -44,44 +50,73 @@ func (k *Keys) Set(provider, secret string) (persisted bool, err error) {
 
 // Lookup is for backend requests only. Never bind this method to the renderer.
 func (k *Keys) Lookup(provider string) (string, error) {
+	key, _, err := k.lookup(provider)
+	return key, err
+}
+
+func (k *Keys) Status(provider string) (hasKey, secure bool) {
+	key, secure, _ := k.lookup(provider)
+	return key != "", secure
+}
+
+func (k *Keys) lookup(provider string) (string, bool, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if !KnownProvider(provider) {
-		return "", errors.New("unknown provider")
+		return "", false, errors.New("unknown provider")
 	}
 	if key, ok := k.memory[provider]; ok {
-		return key, nil
+		return key, false, nil
 	}
-	key, e := k.backend.get(service, provider)
-	if errors.Is(e, keyring.ErrNotFound) {
-		return "", nil
+	key, err := k.backend.get(service, provider)
+	if err != nil {
+		return "", errors.Is(err, keyring.ErrNotFound), nil
 	}
-	if e != nil {
-		return "", errors.New("credential store unavailable")
-	}
-	return strings.TrimSpace(key), nil
+	return strings.TrimSpace(key), true, nil
 }
+
 func (k *Keys) Remove(provider string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.remove(provider)
+	_, err := k.remove(provider)
+	return err
 }
 
-func (k *Keys) remove(provider string) error {
+func (k *Keys) remove(provider string) (persistent bool, err error) {
 	if !KnownProvider(provider) {
-		return errors.New("unknown provider")
+		return false, errors.New("unknown provider")
 	}
-	e := k.backend.del(service, provider)
 	delete(k.memory, provider)
-	if e != nil && !errors.Is(e, keyring.ErrNotFound) {
-		return errors.New("could not confirm credential removal")
+	err = k.backend.del(service, provider)
+	switch {
+	case err == nil || errors.Is(err, keyring.ErrNotFound):
+		return true, nil
+	case keyringUnavailable(err):
+		return false, nil
+	default:
+		return false, errors.New("could not confirm credential removal")
 	}
-	return nil
 }
 
-func (k *Keys) Volatile(id string) bool {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	_, ok := k.memory[id]
-	return ok
+// Secret Service can be missing even when the session bus is running.
+func keyringUnavailable(err error) bool {
+	if errors.Is(err, keyring.ErrUnsupportedPlatform) {
+		return true
+	}
+	if busErr, ok := errors.AsType[dbus.Error](err); ok {
+		switch busErr.Name {
+		case "org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner",
+			"org.freedesktop.DBus.Error.Spawn.ServiceNotFound":
+			return true
+		}
+	}
+	if dialErr, ok := errors.AsType[*net.OpError](err); ok && dialErr.Op == "dial" {
+		return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)
+	}
+	if launchErr, ok := errors.AsType[*exec.Error](err); ok {
+		return launchErr.Name == "dbus-launch" && errors.Is(err, exec.ErrNotFound)
+	}
+	// On Linux the keyring backend only launches a subprocess to find the session bus.
+	_, launchFailed := errors.AsType[*exec.ExitError](err)
+	return runtime.GOOS == "linux" && launchFailed
 }

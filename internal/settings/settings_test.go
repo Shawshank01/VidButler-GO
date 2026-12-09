@@ -2,11 +2,16 @@ package settings
 
 import (
 	"errors"
-	"github.com/zalando/go-keyring"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/zalando/go-keyring"
 )
 
 func TestSubtitlePositionDefaultsToBottom(t *testing.T) {
@@ -121,6 +126,62 @@ func TestKeys(t *testing.T) {
 	}
 }
 
+func TestKeysWithUnavailableKeyring(t *testing.T) {
+	for name, unavailable := range map[string]error{
+		"missing Secret Service": dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"},
+		"missing bus socket":     &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT},
+		"stale bus socket":       &net.OpError{Op: "dial", Net: "unix", Err: syscall.ECONNREFUSED},
+		"missing dbus-launch":    &exec.Error{Name: "dbus-launch", Err: exec.ErrNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := NewKeys()
+			k.backend = keyBackend{
+				get: func(_, _ string) (string, error) { return "", unavailable },
+				set: func(_, _, _ string) error { return unavailable },
+				del: func(_, _ string) error { return unavailable },
+			}
+			const provider = "openai-compatible"
+			if key, err := k.Lookup(provider); key != "" || err != nil {
+				t.Fatal("expected an empty lookup without a keyring", err)
+			}
+			if hasKey, secure := k.Status(provider); hasKey || secure {
+				t.Fatal("expected settings to report an unavailable keyring")
+			}
+			if persisted, err := k.Set(provider, "session-key"); persisted || err != nil {
+				t.Fatal("expected a session-only credential", persisted, err)
+			}
+			if key, err := k.Lookup(provider); key != "session-key" || err != nil {
+				t.Fatal("expected the session credential", err)
+			}
+			if err := k.Remove(provider); err != nil {
+				t.Fatal(err)
+			}
+			if hasKey, secure := k.Status(provider); hasKey || secure {
+				t.Fatal("removal left a session credential")
+			}
+			if _, err := k.Set(provider, "session-key"); err != nil {
+				t.Fatal(err)
+			}
+			if persisted, err := k.Set(provider, " "); persisted || err != nil {
+				t.Fatal("expected a session-only clear", persisted, err)
+			}
+			if hasKey, secure := k.Status(provider); hasKey || secure {
+				t.Fatal("clearing the key left a session credential")
+			}
+		})
+	}
+}
+
+func TestRemovingKeyReportsPermissionFailure(t *testing.T) {
+	k := NewKeys()
+	k.backend.del = func(_, _ string) error {
+		return dbus.Error{Name: "org.freedesktop.DBus.Error.AccessDenied"}
+	}
+	if err := k.Remove("cohere"); err == nil {
+		t.Fatal("reported success when the credential store denied deletion")
+	}
+}
+
 func TestReadRecoversInvalidSettingsIndependently(t *testing.T) {
 	store := New(t.TempDir())
 	for _, raw := range []string{"{broken", "null", "[]"} {
@@ -165,7 +226,7 @@ func TestSavingBlankKeyRemovesStoredAndSessionCredentials(t *testing.T) {
 	if _, err := k.Set("gemini", " \t\r\n "); err != nil {
 		t.Fatal(err)
 	}
-	if key, err := k.Lookup("gemini"); err != nil || key != "" || k.Volatile("gemini") {
-		t.Fatal("credential was retained", err)
+	if hasKey, secure := k.Status("gemini"); hasKey || !secure {
+		t.Fatal("credential was retained or the keyring was reported unavailable")
 	}
 }

@@ -304,11 +304,9 @@ func (d *Desktop) AISettings() (view, error) {
 	providers := view{}
 	secure := true
 	for _, id := range strings.Fields("cohere gemini vertex-ai xai ollama openai-compatible") {
-		key, e := d.core.Keys.Lookup(id)
-		if e != nil || d.core.Keys.Volatile(id) {
-			secure = false
-		}
-		providers[id] = ai.ProviderView(id, p.Configs[id], key != "")
+		hasKey, keySecure := d.core.Keys.Status(id)
+		secure = secure && keySecure
+		providers[id] = ai.ProviderView(id, p.Configs[id], hasKey)
 	}
 	return view{"mode": p.Mode, "provider": p.Provider, "confirmMode": p.Confirm, "providers": providers, "keyStorageSecure": secure, "transcriptLimits": p.TranscriptLimits}, nil
 }
