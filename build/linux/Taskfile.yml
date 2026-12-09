@@ -100,31 +100,17 @@ tasks:
         sh: 'wails3 tool docker-mounts'
 
   package:
-    summary: Packages the application for Linux
-    deps:
-      - task: build
+    desc: Packages the release AppImage with its media tools
     cmds:
       - task: create:appimage
-      - task: create:deb
-      - task: create:rpm
-      - task: create:aur
 
   create:appimage:
-    summary: Creates an AppImage
-    dir: build/linux/appimage
+    desc: Creates a self-contained media-tool bundle inside the release AppImage
+    platforms: [linux]
     deps:
       - task: build
-      - task: generate:dotdesktop
     cmds:
-      - cp "{{.APP_BINARY}}" "{{.APP_NAME}}"
-      - cp ../../appicon.png "{{.APP_NAME}}.png"
-      - wails3 generate appimage -binary "{{.APP_NAME}}" -icon {{.ICON}} -desktopfile {{.DESKTOP_FILE}} -outputdir {{.OUTPUT_DIR}} -builddir {{.ROOT_DIR}}/build/linux/appimage/build
-    vars:
-      APP_NAME: '{{.APP_NAME}}'
-      APP_BINARY: '../../../bin/{{.APP_NAME}}'
-      ICON: '{{.APP_NAME}}.png'
-      DESKTOP_FILE: '../{{.APP_NAME}}.desktop'
-      OUTPUT_DIR: '../../../bin'
+      - node build/release/package.mjs linux "{{.ARCH | default ARCH}}" "{{.BIN_DIR}}"
 
   create:deb:
     summary: Creates a deb package

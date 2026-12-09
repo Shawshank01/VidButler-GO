@@ -1,0 +1,171 @@
+import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
+import { appImageTool, hostTarget, root, run, sha256, stage, verifyTools, writeChecksums } from './media-tools.mjs';
+
+const config = await readFile(join(root, 'build/config.yml'), 'utf8');
+export const version = config.match(/^  version: "(\d+\.\d+\.\d+)"/m)?.[1];
+if (!version || version.split('.').some(part => Number(part) > 65535)) {
+    throw new Error('Set a three-part numeric release version in build/config.yml');
+}
+const manifest = await readFile(join(root, 'build/windows/msix/app_manifest.xml'), 'utf8');
+const identity = manifest.match(/<Identity Name="([^"]+)" Publisher="([^"]+)"/);
+if (!identity) throw new Error('The MSIX manifest is missing the Store identity');
+export const storeIdentity = { name: identity[1], publisher: identity[2] };
+export const windowsPackageName = arch => `VidButler-win-${arch}-${version}.msix`;
+
+function releaseArch(arch) {
+    if (arch === 'amd64') return 'x64';
+    if (arch === 'arm64') return arch;
+    throw new Error(`Unsupported architecture ${arch}`);
+}
+
+async function signMacTools(directory, target) {
+    const verify = ['--verify', '--strict', '--all-architectures'];
+    for (const name of ['yt-dlp', 'ffmpeg', 'ffprobe', 'deno']) {
+        const path = join(directory, name);
+        if (process.platform !== 'darwin') continue;
+        try {
+            run('codesign', [...verify, path], { stdio: 'ignore' });
+        } catch {
+            run('codesign', ['--force', '--sign', '-', '--timestamp=none', path]);
+        }
+        run('codesign', [...verify, path]);
+    }
+    await writeChecksums(directory, target);
+}
+
+async function packageMac(arch, bin) {
+    const artifact = `VidButler-mac-${releaseArch(arch)}-${version}`;
+    const app = join(bin, 'VidButler.app');
+    const out = join(bin, 'release');
+    await mkdir(out, { recursive: true });
+    run('codesign', ['--verify', '--strict', '--deep', '--all-architectures', app]);
+    run('hdiutil', ['verify', join(bin, 'VidButler.dmg')]);
+    const scratch = await mkdtemp(join(bin, 'mac-release-'));
+    try {
+        const zip = join(scratch, `${artifact}.zip`);
+        run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip]);
+        run('ditto', ['-x', '-k', zip, scratch]);
+        const unpacked = join(scratch, basename(app));
+        run('codesign', ['--verify', '--strict', '--deep', '--all-architectures', unpacked]);
+        await verifyTools(join(unpacked, 'Contents', 'Resources', 'tools'), `darwin-${arch}`);
+        await copyFile(join(bin, 'VidButler.dmg'), join(out, `${artifact}.dmg`));
+        await rename(zip, join(out, basename(zip)));
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+}
+
+async function makeAppx() {
+    const sdk = join(process.env['ProgramFiles(x86)'] || 'C:/Program Files (x86)', 'Windows Kits', '10', 'bin');
+    const dirs = await readdir(sdk).catch(() => []);
+    const versions = dirs.filter(name => /^10\./.test(name)).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    for (const dir of versions) {
+        for (const arch of process.arch === 'arm64' ? ['arm64', 'x64'] : ['x64']) {
+            const path = join(sdk, dir, arch, 'MakeAppx.exe');
+            if (await stat(path).then(file => file.isFile(), () => false)) return path;
+        }
+    }
+    return 'MakeAppx.exe'; // Allows a Windows SDK developer prompt or custom tool location on PATH.
+}
+
+async function packageWindows(arch, bin) {
+    const target = `windows-${arch}`;
+    const msixArch = releaseArch(arch);
+    if (process.platform !== 'win32') throw new Error('MSIX packaging requires the Windows SDK on Windows');
+    const out = join(bin, 'store');
+    await mkdir(out, { recursive: true });
+    const scratch = await mkdtemp(join(bin, 'msix-'));
+    const payload = join(scratch, 'payload');
+    const name = windowsPackageName(msixArch);
+    const packagePath = join(scratch, name);
+    try {
+        await stage(target, join(payload, 'tools'));
+        await copyFile(join(bin, 'VidButler.exe'), join(payload, 'VidButler.exe'));
+        await copyFile(join(root, 'LICENSE'), join(payload, 'LICENSE.txt'));
+        await cp(join(root, 'build/windows/msix/Assets'), join(payload, 'Assets'), { recursive: true });
+        const rendered = manifest.replace('@VERSION@', `${version}.0`).replace('@ARCH@', msixArch);
+        await writeFile(join(payload, 'AppxManifest.xml'), rendered);
+        const sdk = await makeAppx();
+        run(sdk, ['pack', '/d', payload, '/p', packagePath]);
+        const unpacked = join(scratch, 'unpacked');
+        run(sdk, ['unpack', '/p', packagePath, '/d', unpacked]);
+        if (await readFile(join(unpacked, 'AppxManifest.xml'), 'utf8') !== rendered) throw new Error('Unexpected packaged Store manifest');
+        if (hostTarget === target) await verifyTools(join(unpacked, 'tools'), target);
+        await rename(packagePath, join(out, name));
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+}
+
+async function packageLinux(arch, bin) {
+    const target = `linux-${arch}`;
+    const tool = await appImageTool(target);
+    const imageArch = arch === 'amd64' ? 'x86_64' : 'aarch64';
+    const out = join(bin, 'release');
+    await mkdir(out, { recursive: true });
+    const scratch = await mkdtemp(join(bin, 'appimage-'));
+    try {
+        const icon = join(scratch, 'VidButler.png');
+        await copyFile(join(root, 'build/appicon.png'), icon);
+        const desktop = join(scratch, 'VidButler.desktop');
+        run('wails3', ['generate', '.desktop', '-name', 'VidButler', '-exec', 'VidButler', '-icon', 'VidButler', '-categories', 'Utility;', '-outputfile', desktop]);
+        // Reuse Wails' AppDir so the launcher and relocated WebKit files ship with the tools.
+        run('wails3', ['generate', 'appimage', '-binary', join(bin, 'VidButler'), '-icon', icon,
+            '-desktopfile', desktop, '-outputdir', scratch, '-builddir', join(scratch, 'build')]);
+        const appDir = join(scratch, 'build', `vidbutler-${imageArch}.AppDir`);
+        await stage(target, join(appDir, 'usr/bin/tools'));
+        await copyFile(join(root, 'LICENSE'), join(appDir, 'LICENSE.txt'));
+        const image = join(scratch, `VidButler-linux-${releaseArch(arch)}-${version}.AppImage`);
+        run(tool, ['--appimage-extract-and-run', '--no-appstream', '--comp', 'zstd', appDir, image], {
+            cwd: scratch, env: { ...process.env, ARCH: imageArch },
+        });
+        run(image, ['--appimage-extract', 'usr/bin/tools/*'], { cwd: scratch });
+        await verifyTools(join(scratch, 'squashfs-root/usr/bin/tools'), target);
+        await rename(image, join(out, basename(image)));
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+}
+
+async function renderCask(repository, tag, artifactDir) {
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || tag !== `v${version}`) throw new Error('Invalid cask release repository or tag');
+    const [arm, intel] = await Promise.all(['arm64', 'x64'].map(arch => sha256(join(artifactDir, `VidButler-mac-${arch}-${version}.dmg`))));
+    const template = await readFile(join(root, 'build/release/vidbutler-go.rb.in'), 'utf8');
+    return template.replaceAll('@REPOSITORY@', repository).replace('@VERSION@', version).replace('@ARM_SHA@', arm).replace('@INTEL_SHA@', intel);
+}
+
+if (import.meta.main) {
+    const [command, arch, bin = 'bin', directory] = process.argv.slice(2);
+    switch (command) {
+        case 'version': console.log(version); break;
+        case 'check-tag':
+            if (arch !== `v${version}`) throw new Error(`Tag ${arch} does not match app version ${version}`);
+            break;
+        case 'mac-tools': {
+            const target = `darwin-${arch}`;
+            const dir = resolve(bin);
+            await stage(target, dir);
+            await signMacTools(dir, target);
+            await copyFile(join(root, 'LICENSE'), join(dir, '..', 'LICENSE.txt'));
+            if (process.platform === 'darwin') {
+                for (const key of ['CFBundleVersion', 'CFBundleShortVersionString']) {
+                    run('plutil', ['-replace', key, '-string', version, join(dir, '..', '..', 'Info.plist')]);
+                }
+            }
+            break;
+        }
+        case 'mac': await packageMac(arch, resolve(bin)); break;
+        case 'windows': await packageWindows(arch, resolve(bin)); break;
+        case 'windows-info': {
+            const info = JSON.parse(await readFile(join(root, 'build/windows/info.json'), 'utf8'));
+            Object.assign(info.fixed, { file_version: version, product_version: version });
+            Object.assign(info.info['0409'], { FileVersion: version, ProductVersion: version });
+            process.stdout.write(JSON.stringify(info));
+            break;
+        }
+        case 'linux': await packageLinux(arch, resolve(bin)); break;
+        case 'cask': process.stdout.write(await renderCask(arch, bin, directory)); break;
+        default: throw new Error('Unknown release packaging command');
+    }
+}

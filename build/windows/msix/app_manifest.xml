@@ -1,55 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Package
-  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
-  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
-  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-  IgnorableNamespaces="uap3">
-  
-  <Identity 
-    Name="com.vidbutler.app"
-    Publisher="CN=Michifumi"
-    Version="5.4.1.0"
-    ProcessorArchitecture="x64" />
-  
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="rescap">
+  <Identity Name="Michifumi.VidButler" Publisher="CN=FECEC536-A155-4AFF-B9F8-A1BC6ED6D838"
+            Version="@VERSION@" ProcessorArchitecture="@ARCH@" />
   <Properties>
     <DisplayName>VidButler</DisplayName>
     <PublisherDisplayName>Michifumi</PublisherDisplayName>
-    <Description>A VidButler application</Description>
+    <Description>Video downloader and media processor</Description>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
-  
   <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.19041.0" />
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
-  
   <Resources>
-    <Resource Language="en-us" />
+    <Resource Language="en-US" />
+    <Resource Language="de" />
+    <Resource Language="fr" />
+    <Resource Language="es" />
+    <Resource Language="it" />
+    <Resource Language="pl" />
+    <Resource Language="nl" />
+    <Resource Language="pt" />
+    <Resource Language="zh-Hans" />
+    <Resource Language="zh-Hant" />
+    <Resource Language="ja" />
+    <Resource Language="ru" />
+    <Resource Language="uk" />
   </Resources>
-  
   <Applications>
-    <Application Id="com.vidbutler.app" Executable="VidButler" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements
-        DisplayName="VidButler"
-        Description="A VidButler application"
-        BackgroundColor="transparent"
-        Square150x150Logo="Assets\Square150x150Logo.png"
-        Square44x44Logo="Assets\Square44x44Logo.png">
+    <Application Id="Michifumi.VidButler" Executable="VidButler.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="VidButler" Description="Video downloader and media processor"
+                          BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png">
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
-        <uap:SplashScreen Image="Assets\SplashScreen.png" />
       </uap:VisualElements>
-      
-      <Extensions>
-        <desktop:Extension Category="windows.fullTrustProcess" Executable="VidButler" />
-        
-        
-      </Extensions>
     </Application>
   </Applications>
-  
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
-    
   </Capabilities>
 </Package>

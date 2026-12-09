@@ -36,6 +36,8 @@ go.work.sum
 .task/
 .wails/
 bin/
+build-tools/
+wails_windows_*.syso
 frontend/node_modules/
 frontend/dist/*
 !frontend/dist/.gitkeep

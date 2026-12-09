@@ -1,0 +1,209 @@
+name: Package VidButler
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Packages to build
+        type: choice
+        options: [all, windows, darwin, linux]
+        default: all
+      submit_to_store:
+        description: Submit the Windows packages for Microsoft certification (main branch only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.submit_to_store && 'microsoft-store' || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check release version
+        if: github.ref_type == 'tag'
+        run: node build/release/package.mjs check-tag "$GITHUB_REF_NAME"
+      - name: Test the Partner Center submission flow
+        run: node --test test/microsoft-store-submission.test.mjs
+      - name: Select package targets
+        id: targets
+        env:
+          PLATFORM: ${{ inputs.submit_to_store && 'windows' || inputs.platform || 'all' }}
+          TARGETS: >-
+            [
+              {"os":"macos-15-intel","platform":"darwin","arch":"amd64","task":"darwin:release"},
+              {"os":"macos-15","platform":"darwin","arch":"arm64","task":"darwin:release"},
+              {"os":"windows-2025","platform":"windows","arch":"amd64","task":"windows:package"},
+              {"os":"windows-11-arm","platform":"windows","arch":"arm64","task":"windows:package"},
+              {"os":"ubuntu-24.04","platform":"linux","arch":"amd64","task":"linux:package"},
+              {"os":"ubuntu-24.04-arm","platform":"linux","arch":"arm64","task":"linux:package"}
+            ]
+        run: |
+          node -e 'const {PLATFORM, TARGETS} = process.env;
+            const targets = JSON.parse(TARGETS).filter(target => PLATFORM === "all" || target.platform === PLATFORM);
+            console.log("matrix=" + JSON.stringify({ include: targets }));' >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.validate.outputs.targets) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      VIDBUTLER_TARGET: ${{ matrix.platform }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install macOS tool build dependencies
+        if: runner.os == 'macOS'
+        run: brew install cmake meson ninja pkgconf nasm
+      - name: Install Linux packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev patchelf file desktop-file-utils unzip
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+
+      - uses: actions/cache@v5
+        with:
+          path: build-tools/${{ env.VIDBUTLER_TARGET }}
+          key: media-tools-${{ env.VIDBUTLER_TARGET }}-${{ hashFiles('build/release/tool-versions.json', 'build/release/build-macos-ffmpeg.sh', 'build/release/media-tools.mjs') }}
+      - name: Prepare media tools
+        shell: bash
+        run: node build/release/media-tools.mjs prepare "$VIDBUTLER_TARGET"
+      - name: Build and verify package
+        shell: bash
+        run: wails3 task '${{ matrix.task }}' ARCH='${{ matrix.arch }}'
+      - name: Upload GitHub release assets
+        if: runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ env.VIDBUTLER_TARGET }}
+          path: bin/release/*
+          if-no-files-found: error
+      - name: Upload Partner Center packages
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: store-${{ env.VIDBUTLER_TARGET }}
+          path: bin/store/*.msix
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Publish macOS and Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes release-assets/*
+
+  homebrew:
+    needs: publish
+    runs-on: ubuntu-latest
+    concurrency: vidbutler-go-cask
+    env:
+      HAS_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+    steps:
+      - name: Report missing Homebrew tap token
+        if: env.HAS_TAP_TOKEN != 'true'
+        run: echo 'Set HOMEBREW_TAP_TOKEN to update the vidbutler-go cask on release.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v7
+        if: env.HAS_TAP_TOKEN == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        if: env.HAS_TAP_TOKEN == 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        if: env.HAS_TAP_TOKEN == 'true'
+        with:
+          pattern: release-darwin-*
+          path: release-assets
+          merge-multiple: true
+      - uses: actions/checkout@v7
+        if: env.HAS_TAP_TOKEN == 'true'
+        with:
+          repository: Shawshank01/homebrew-tap
+          ref: main
+          path: homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      - name: Update the vidbutler-go cask
+        if: env.HAS_TAP_TOKEN == 'true'
+        run: |
+          mkdir -p homebrew-tap/Casks
+          node build/release/package.mjs cask "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" release-assets > homebrew-tap/Casks/vidbutler-go.rb
+          ruby -c homebrew-tap/Casks/vidbutler-go.rb
+          git -C homebrew-tap config user.name 'github-actions[bot]'
+          git -C homebrew-tap config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C homebrew-tap add Casks/vidbutler-go.rb
+          if ! git -C homebrew-tap diff --cached --quiet; then
+            git -C homebrew-tap commit -m "Update vidbutler-go to $GITHUB_REF_NAME"
+            git -C homebrew-tap push origin main
+          fi
+
+  microsoft-store:
+    if: github.event_name == 'workflow_dispatch' && inputs.submit_to_store && github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: microsoft-store
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: store-windows-*
+          path: store-packages
+          merge-multiple: true
+      - name: Submit to Partner Center for certification
+        env:
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+        run: node build/release/submit-microsoft-store.mts store-packages

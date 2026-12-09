@@ -118,11 +118,13 @@ tasks:
       - rm -f "{{.BIN_DIR}}/{{.APP_NAME}}-amd64" "{{.BIN_DIR}}/{{.APP_NAME}}-arm64"
 
   package:
-    summary: Packages the application into a `.app` bundle
+    desc: Packages the application and its media tools into an ad hoc signed app
     deps:
       - task: build
     cmds:
       - task: create:app:bundle
+        vars:
+          BUNDLE_TOOLS: "true"
 
   package:universal:
     summary: Packages darwin universal binary (arm64 + amd64)
@@ -137,6 +139,14 @@ tasks:
       - task: package
     cmds:
       - task: create:dmg
+
+  release:
+    desc: Builds the architecture-specific DMG and ZIP for Homebrew and GitHub Releases
+    platforms: [darwin]
+    deps:
+      - task: package:dmg
+    cmds:
+      - node build/release/package.mjs mac "{{.ARCH | default ARCH}}" "{{.BIN_DIR}}"
 
   create:dmg:
     summary: Creates a configurable `.dmg` from the `.app` bundle
@@ -174,6 +184,7 @@ tasks:
         fi
       - cp "{{.BIN_DIR}}/{{.APP_NAME}}" "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS"
       - cp build/darwin/Info.plist "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents"
+      - '{{if eq .BUNDLE_TOOLS "true"}}node build/release/package.mjs mac-tools "{{.ARCH | default ARCH}}" "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources/tools"{{end}}'
       - task: '{{if eq OS "darwin"}}codesign:adhoc{{else}}codesign:skip{{end}}'
 
   codesign:adhoc:

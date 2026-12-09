@@ -1,0 +1,29 @@
+cask "vidbutler-go" do
+  version "@VERSION@"
+
+  on_arm do
+    sha256 "@ARM_SHA@"
+    url "https://github.com/@REPOSITORY@/releases/download/v#{version}/VidButler-mac-arm64-#{version}.dmg"
+  end
+  on_intel do
+    sha256 "@INTEL_SHA@"
+    url "https://github.com/@REPOSITORY@/releases/download/v#{version}/VidButler-mac-x64-#{version}.dmg"
+  end
+
+  name "VidButler"
+  desc "Video downloader and media processor using yt-dlp and FFmpeg"
+  homepage "https://github.com/@REPOSITORY@"
+
+  depends_on macos: :ventura
+  conflicts_with cask: "vidbutler"
+
+  app "VidButler.app"
+
+  # The release is ad hoc signed. Clear quarantine only on the app installed by this cask.
+  postflight_steps do
+    run "/usr/bin/xattr",
+        args: ["-dr", "com.apple.quarantine", "{{appdir}}/VidButler.app"]
+  end
+
+  uninstall quit: "com.vidbutler.app"
+end
