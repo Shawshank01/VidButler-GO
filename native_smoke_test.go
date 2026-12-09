@@ -24,6 +24,16 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if profile := os.Getenv("VIDBUTLER_RELAUNCH_PROFILE"); profile != "" {
+		build, err := loadBuildInfo()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		desktop.NewApp(backend.New(profile, ""), profile, http.NotFoundHandler(), build)
+		fmt.Fprintln(os.Stderr, "the second instance did not hand off to the running app")
+		os.Exit(1)
+	}
 	if os.Getenv("VIDBUTLER_NATIVE_SMOKE") != "1" {
 		os.Exit(m.Run())
 	}
@@ -34,6 +44,35 @@ func TestMain(m *testing.M) {
 	fmt.Println("native Classic and AI smoke passed")
 	os.Exit(0)
 }
+
+func checkNativeRelaunch(win *application.WebviewWindow, profile string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	win.Minimise()
+	for !win.IsMinimised() {
+		if ctx.Err() != nil {
+			return fmt.Errorf("could not minimise the window before relaunch")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	relaunch := exec.CommandContext(ctx, exe)
+	relaunch.Env = append(os.Environ(), "VIDBUTLER_RELAUNCH_PROFILE="+profile)
+	if output, err := relaunch.CombinedOutput(); err != nil {
+		return fmt.Errorf("second instance: %w: %s", err, output)
+	}
+	for win.IsMinimised() || !win.IsFocused() {
+		if ctx.Err() != nil {
+			return fmt.Errorf("second instance did not restore and focus the original window")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return nil
+}
+
 func nativeSmoke() error {
 	scratch, e := os.MkdirTemp("", "vidbutler-window-")
 	if e != nil {
@@ -343,6 +382,11 @@ func nativeSmoke() error {
 					break
 				}
 				time.Sleep(20 * time.Millisecond)
+			}
+		}
+		if outcome == "ok" && runtime.GOOS == "darwin" {
+			if err := checkNativeRelaunch(win, profile); err != nil {
+				outcome = err.Error()
 			}
 		}
 		fmt.Println("Native renderer outcome:", outcome)
