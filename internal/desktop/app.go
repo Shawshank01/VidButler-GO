@@ -51,6 +51,7 @@ func NewApp(core *backend.Backend, profile string, handler http.Handler, build B
 	}
 	d.updates = &appUpdates{current: build.Version, artifact: d.packaging.artifact, installer: installer, client: http.DefaultClient, endpoint: releaseAPI}
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{Name: "vidbutler", Title: build.Name, Width: 1080, Height: 800, URL: "/"})
+	d.manageWindow(app, win)
 	if installer != nil {
 		app.OnShutdown(func() {
 			if d.updates.exitState.CompareAndSwap(updateRunning, updateQuitting) {

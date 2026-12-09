@@ -31,6 +31,39 @@ func TestSubtitlePositionDefaultsToBottom(t *testing.T) {
 	}
 }
 
+func TestWindowSizeSurvivesSettingsUpdates(t *testing.T) {
+	store := New(t.TempDir())
+	for _, value := range []string{"null", `{"width":960}`, `{"width":960,"height":"700"}`, `{"width":960,"height":-1}`, `{"width":99999,"height":700}`} {
+		if err := os.WriteFile(store.path, []byte(`{"browser":"firefox","windowSize":`+value+`}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		p, err := store.Read()
+		if err != nil || p.WindowSize != nil || p.Browser != "firefox" {
+			t.Fatalf("read invalid window size %s: %+v, %v", value, p, err)
+		}
+	}
+	want := WindowSize{Width: 960, Height: 700}
+	if err := store.Update(func(p *Preferences) error { p.WindowSize = &want; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(p *Preferences) error { p.Language = "ja"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	p, err := store.Read()
+	if err != nil || p.WindowSize == nil || *p.WindowSize != want || p.Language != "ja" {
+		t.Fatalf("window size was not preserved: %+v, %v", p, err)
+	}
+	if err := store.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(p *Preferences) error { p.WindowSize = &want; return nil }); !errors.Is(err, ErrDeleted) {
+		t.Fatalf("window size could be written after settings deletion: %v", err)
+	}
+	if _, err := os.Stat(store.path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("settings file still exists: %v", err)
+	}
+}
+
 func TestAtomicUpdates(t *testing.T) {
 	s := New(t.TempDir())
 	var wg sync.WaitGroup

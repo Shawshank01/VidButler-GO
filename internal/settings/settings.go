@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,6 +25,15 @@ type Config struct {
 const MinTranscriptInputChars = 1000
 const MaxTranscriptInputChars = 60000
 
+type WindowSize struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
+}
+
+func (s WindowSize) Valid() bool {
+	return s.Width > 0 && s.Width <= math.MaxInt16 && s.Height > 0 && s.Height <= math.MaxInt16
+}
+
 type Preferences struct {
 	Folder           string            `json:"downloadFolder,omitempty"`
 	FolderPrompted   bool              `json:"firstRunFolderPrompted,omitempty"`
@@ -38,6 +48,7 @@ type Preferences struct {
 	Confirm          string            `json:"aiConfirmMode"`
 	Configs          map[string]Config `json:"aiProviderConfigs"`
 	TranscriptLimits map[string]int    `json:"aiTranscriptLimits,omitempty"`
+	WindowSize       *WindowSize       `json:"windowSize,omitempty"`
 }
 
 func KnownProvider(s string) bool {
@@ -100,6 +111,9 @@ func (p Preferences) Validate() error {
 			return errors.New("transcript batch size must be from 1000 to 60000 characters")
 		}
 	}
+	if p.WindowSize != nil && !p.WindowSize.Valid() {
+		return errors.New("invalid window size")
+	}
 	return nil
 }
 
@@ -116,9 +130,12 @@ func (p *Preferences) SetTranscriptLimit(key string, limit int) {
 }
 
 type Store struct {
-	mu   sync.Mutex
-	path string
+	mu      sync.Mutex
+	path    string
+	deleted bool
 }
+
+var ErrDeleted = errors.New("local data has been deleted")
 
 func New(profile string) *Store { return &Store{path: filepath.Join(profile, "user-settings.json")} }
 func (s *Store) read() (Preferences, error) {
@@ -146,6 +163,10 @@ func (s *Store) read() (Preferences, error) {
 		}
 	}
 	p.ApplyClassic(saved)
+	var size WindowSize
+	if decodeField(saved["windowSize"], &size) && size.Valid() {
+		p.WindowSize = &size
+	}
 	for key, dst := range map[string]*string{"aiMode": &p.Mode, "aiProvider": &p.Provider, "aiConfirmMode": &p.Confirm} {
 		var value string
 		if decodeField(saved[key], &value) {
@@ -194,10 +215,24 @@ func (s *Store) read() (Preferences, error) {
 
 func (s *Store) Read() (Preferences, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.read() }
 
+// Delete removes the preferences and prevents this instance from recreating them during shutdown.
+func (s *Store) Delete() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := os.Remove(s.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	s.deleted = true
+	return nil
+}
+
 // Update serializes read/modify/write and publishes only fully written preferences.
 func (s *Store) Update(change func(*Preferences) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleted {
+		return ErrDeleted
+	}
 	p, e := s.read()
 	if e != nil {
 		return e

@@ -245,6 +245,7 @@ func (d *Desktop) Reset(ctx context.Context) bool {
 	d.core.Reset()
 	return true
 }
+
 func (d *Desktop) changeProfile(change func() error) error {
 	d.profileMu.Lock()
 	defer d.profileMu.Unlock()
@@ -252,7 +253,7 @@ func (d *Desktop) changeProfile(change func() error) error {
 	deleted := d.clearWebData
 	d.mu.Unlock()
 	if deleted {
-		return errors.New("local data has been deleted")
+		return settings.ErrDeleted
 	}
 	return change()
 }

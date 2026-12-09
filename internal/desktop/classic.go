@@ -316,7 +316,7 @@ func (d *Desktop) DeleteData(ctx context.Context) (view, error) {
 	if e = os.RemoveAll(cache); e != nil {
 		return nil, e
 	}
-	if e = os.Remove(filepath.Join(d.profile, "user-settings.json")); e != nil && !errors.Is(e, os.ErrNotExist) {
+	if e = d.core.Preferences.Delete(); e != nil {
 		return nil, e
 	}
 	d.mu.Lock()

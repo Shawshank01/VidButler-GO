@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -101,10 +102,12 @@ func nativeSmoke() error {
 	}))
 	defer srv.Close()
 	core := backend.New(profile, "")
+	initialSize := settings.WindowSize{Width: 1000, Height: 720}
 	if e = core.Preferences.Update(func(p *settings.Preferences) error {
 		p.Provider = "ollama"
 		p.Configs["ollama"] = settings.Config{BaseURL: srv.URL}
 		p.Confirm = "always"
+		p.WindowSize = &initialSize
 		return nil
 	}); e != nil {
 		return e
@@ -156,6 +159,19 @@ func nativeSmoke() error {
 	var once sync.Once
 	win.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
 		once.Do(func() {
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				width, height := win.Size()
+				focused := runtime.GOOS != "darwin" || win.IsFocused()
+				if width == initialSize.Width && height == initialSize.Height && focused {
+					break
+				}
+				if time.Now().After(deadline) {
+					result <- fmt.Sprintf("startup window size %dx%d, expected %dx%d, focused=%t", width, height, initialSize.Width, initialSize.Height, focused)
+					return
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
 			win.ExecJS(`(async()=>{
  const $=id=>document.getElementById(id);
  const wait=async(fn,label)=>{for(let i=0;i<300;i++){if(fn())return;await new Promise(r=>setTimeout(r,50))}throw Error(label+' '+($('output')?.innerText||'')+' '+($('aiMessages')?.innerText||''))};
@@ -277,6 +293,7 @@ func nativeSmoke() error {
 		})
 	})
 	var outcome string
+	finalSize := settings.WindowSize{Width: 1040, Height: 750}
 	quit := make(chan struct{})
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
@@ -286,12 +303,29 @@ func nativeSmoke() error {
 		case <-ctx.Done():
 			outcome = "window smoke timed out"
 		}
+		if outcome == "ok" {
+			resized := settings.WindowSize{Width: 1020, Height: 740}
+			win.SetSize(resized.Width, resized.Height)
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				p, err := core.Preferences.Read()
+				if err == nil && p.WindowSize != nil && *p.WindowSize == resized {
+					break
+				}
+				if time.Now().After(deadline) {
+					outcome = "resize was not saved while the window was open"
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
 		fmt.Println("Native renderer outcome:", outcome)
 		srv.Close()
-		os.RemoveAll(profile)
 		if outcome != "ok" {
+			os.RemoveAll(profile)
 			os.Exit(1)
 		}
+		win.SetSize(finalSize.Width, finalSize.Height)
 		app.Quit()
 		close(quit)
 	}()
@@ -301,6 +335,10 @@ func nativeSmoke() error {
 	<-quit
 	if outcome != "ok" {
 		return fmt.Errorf("native smoke: %s", outcome)
+	}
+	p, err := core.Preferences.Read()
+	if err != nil || p.WindowSize == nil || *p.WindowSize != finalSize {
+		return fmt.Errorf("native smoke: resized window was not saved on quit: %v, %v", p.WindowSize, err)
 	}
 	return nil
 }
