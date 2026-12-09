@@ -1,70 +1,75 @@
 # VidButler-GO
 
-## Release packages
+VidButler is a desktop app for downloading and processing video, audio, and
+subtitles. This repository contains the Go and Wails 3 version of VidButler.
+[Original Electron app](https://github.com/Shawshank01/VidButler)
 
-The [Package VidButler workflow](.github/workflows/release.yml) builds x64 and
-ARM64 packages on native runners. A `vX.Y.Z` tag must match the version in
-`build/config.yml`. Tag builds publish macOS DMGs and ZIPs and Linux AppImages
-to GitHub Releases. Windows MSIX packages are available from the workflow run
-for Partner Center. All release packages include yt-dlp, FFmpeg, ffprobe, and
-Deno.
+- **Classic mode** lets you choose a format, download subtitles, extract audio,
+  or convert video without configuring an AI provider.
+- **AI mode** accepts requests in plain language. Ask it to download a clip,
+  burn subtitles into a video, or summarize available captions. Configure your
+  provider and model in **AI Settings**.
 
-On macOS, the release uses ad hoc signing without a Developer ID certificate
-or notarization. The Homebrew cask clears the quarantine attribute on the
-installed app. Set `HOMEBREW_TAP_TOKEN` to a token with contents write access to
-`Shawshank01/homebrew-tap` to update the Go cask after each release. The cask is
-`vidbutler-go` so the Electron tap entry can still serve Electron releases.
+## Install
+
+Choose the package for your operating system and CPU from
+[GitHub Releases](https://github.com/Shawshank01/VidButler-GO/releases). The
+x64 and ARM64 packages bundle yt-dlp, FFmpeg, ffprobe, and Deno.
+
+| Platform | Package |
+| --- | --- |
+| macOS | Open the `.dmg` and drag VidButler into Applications. A `.zip` is also available. |
+| Windows | Run the `.exe` installer for your CPU. GitHub installers are unsigned. |
+| Linux | Make the `.AppImage` executable and run it. |
+
+On macOS, Homebrew can install the ad hoc–signed app and clear its quarantine
+attribute once the Go cask is available. If the Electron cask already manages
+`VidButler.app`, uninstall that cask first.
 
 ```sh
 brew install --cask Shawshank01/tap/vidbutler-go
 ```
 
-Uninstall the Electron cask before installing the Go cask if it already
-manages `VidButler.app`.
+## Get started
 
-For Windows, upload both unsigned MSIX packages to the existing VidButler
-listing in Partner Center. Microsoft signs the packages during submission.
-To submit from Actions, run **Package VidButler** on `main` with
-**Submit the Windows packages for Microsoft certification** enabled. Configure
-the `microsoft-store` GitHub environment with `MSSTORE_TENANT_ID`,
-`MSSTORE_CLIENT_ID`, and `MSSTORE_CLIENT_SECRET` for the Microsoft Entra
-application associated with Partner Center. The version must be higher than
-the published Store version.
-[Microsoft Store signing](https://learn.microsoft.com/en-us/windows/msix/package/sign-msix-package-guide#production-microsoft-store-distribution)
+1. Choose a download folder when VidButler opens.
+2. In **Classic**, enter a video URL, select an action, and click **Run**.
+3. For **AI**, open **AI Settings**, choose a provider and model, and save an API
+   key if your provider requires one. Then try “Download this video at 1080p”
+   followed by the URL. You can also connect to a local Ollama server.
 
-### Package locally
+## Updates and local data
 
-Install Go, Node.js 24, pnpm, and the Wails CLI. Run the task for your host.
-The first package build downloads checksum-pinned tool sources and binaries
-listed in [tool-versions.json](build/release/tool-versions.json).
+Use **About VidButler → Check for Updates** to look for a newer GitHub release.
+Microsoft Store installations receive updates through the Store.
 
-| Platform | Command | Output |
-| --- | --- | --- |
-| macOS with Xcode command line tools and `brew install cmake meson ninja pkgconf nasm` | `wails3 task darwin:release` | DMG and ZIP in `bin/release` |
-| Windows with the Windows SDK | `wails3 task windows:package` | Unsigned MSIX in `bin/store` |
-| Linux with the GTK4 and WebKitGTK 6 development libraries, `patchelf`, `file`, `desktop-file-utils`, and `unzip` | `wails3 task linux:package` | AppImage in `bin/release` |
+VidButler stores preferences such as window size and AI provider in a
+per-user `user-settings.json` file. On macOS, it lives in
+`~/Library/Application Support/VidButler-Go`. Saved API keys use the operating
+system’s credential store. Replacing the app preserves your preferences.
 
-Use `wails3 task build` to build the app alone. To exercise media operations
-in that build, install the tools locally and make them available on `PATH`.
+To clear your VidButler data before uninstalling, select **About VidButler →
+Delete Local Data**. It clears preferences, saved API keys, and app-managed
+caches, then quits. Your downloads stay in the folder you chose.
 
-## App updates
+## Run from source
 
-**Check for Updates** compares the running version from `build/config.yml` with
-the latest public stable GitHub release. When in-app installation is unavailable,
-the dialog opens the matching release page.
+Install Go 1.26 or later, Node.js 24, pnpm, and the Wails CLI. Put `yt-dlp`,
+`ffmpeg`, `ffprobe`, and `deno` on your `PATH` to exercise media features in
+source builds. Local media operations need FFmpeg and ffprobe with `fd:`
+support. Subtitle burning uses FFmpeg’s `subtitles` filter.
 
-To enable in-app installation, set `updates.publicKey` in `build/config.yml` to
-the base64 encoding of the raw 32-byte Ed25519 public key before building. Attach
-a Wails endpoint manifest named `vidbutler-update.json` to the GitHub release.
-Its version must match the release tag. Each artifact entry should identify the
-target OS and architecture and include `digestAlgo: "sha256"` and
-`signatureAlgo: "ed25519"`. Encode the SHA-256 digest as base64 in `digest` and
-the signature over the raw digest as base64 in `signature`. Use the versioned
-GitHub asset URL for each artifact. Keep the signing key outside the repository
-and application.
+From the repository root, install the matching Wails CLI, make sure Go’s
+binary directory is on your `PATH`, and start the dev app.
 
-Use a ZIP containing a single signed `VidButler.app` on macOS, an AppImage for
-Linux AppImage installations, or a replacement `VidButler.exe` on Windows. Ship
-changes to the Windows installer and files beside the executable through the
-installer. MSIX installations use their own update channel. See the
-[Wails updater guide](https://docs-preview.wails.io/guides/updater/) for the manifest schema.
+```sh
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+wails3 dev
+```
+
+See the [maintainer guide](AGENTS.md) for platform dependencies, tests, local
+packages, and publishing releases.
+
+## License
+
+[GNU General Public License, version 2](LICENSE)

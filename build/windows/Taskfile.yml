@@ -104,6 +104,12 @@ tasks:
       FORMAT: '{{.FORMAT | default "msix"}}'
       INSTALL_SCOPE: '{{.INSTALL_SCOPE | default "machine"}}'
 
+  release:
+    desc: Builds the versioned Windows installer for GitHub Releases
+    cmds:
+      - task: create:nsis:installer
+      - node build/release/package.mjs windows-installer "{{.ARCH | default ARCH}}" "{{.BIN_DIR}}"
+
   generate:syso:
     summary: Generates Windows `.syso` file
     dir: build
@@ -128,14 +134,16 @@ tasks:
       - node "{{.ROOT_DIR}}/build/release/media-tools.mjs" stage "windows-{{.ARCH}}" "{{.ROOT_DIR}}/{{.BIN_DIR}}/nsis-tools-{{.ARCH}}"
       - |
         {{if eq OS "windows"}}
-        makensis {{if eq .INSTALL_SCOPE "user"}}-DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user {{end}}-DVIDBUTLER_TOOLS="{{.ROOT_DIR}}/{{.BIN_DIR}}/nsis-tools-{{.ARCH}}" -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}\{{.BIN_DIR}}\{{.APP_NAME}}.exe" project.nsi
+        makensis -DINFO_PRODUCTVERSION="{{.RELEASE_VERSION}}" {{if eq .INSTALL_SCOPE "user"}}-DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user {{end}}-DVIDBUTLER_TOOLS="{{.ROOT_DIR}}/{{.BIN_DIR}}/nsis-tools-{{.ARCH}}" -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}\{{.BIN_DIR}}\{{.APP_NAME}}.exe" project.nsi
         {{else}}
-        makensis {{if eq .INSTALL_SCOPE "user"}}-DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user {{end}}-DVIDBUTLER_TOOLS="{{.ROOT_DIR}}/{{.BIN_DIR}}/nsis-tools-{{.ARCH}}" -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}.exe" project.nsi
+        makensis -DINFO_PRODUCTVERSION="{{.RELEASE_VERSION}}" {{if eq .INSTALL_SCOPE "user"}}-DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user {{end}}-DVIDBUTLER_TOOLS="{{.ROOT_DIR}}/{{.BIN_DIR}}/nsis-tools-{{.ARCH}}" -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}.exe" project.nsi
         {{end}}
     vars:
       ARCH: '{{.ARCH | default ARCH}}'
       ARG_FLAG: '{{if eq .ARCH "amd64"}}AMD64{{else}}ARM64{{end}}'
       INSTALL_SCOPE: '{{.INSTALL_SCOPE | default "machine"}}'
+      RELEASE_VERSION:
+        sh: 'node "{{.ROOT_DIR}}/build/release/package.mjs" version'
 
   create:msix:package:
     desc: Creates and validates an unsigned MSIX with the existing VidButler Store identity
