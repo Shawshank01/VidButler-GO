@@ -144,12 +144,15 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 				}
 				return Action{}, errDeleteSelection
 			}
-			return Action{Risky: true, Run: func(ctx context.Context) (any, error) {
-				names := make([]string, len(v.Files))
-				for i, entry := range v.Files {
-					// Non-string entries leave an empty name and are skipped.
-					_ = json.Unmarshal(entry, &names[i])
+			names := make([]string, len(v.Files))
+			for i, entry := range v.Files {
+				var name *string
+				if err := json.Unmarshal(entry, &name); err != nil || name == nil {
+					return Action{}, media.ValidationError(`"files[]" must be a string.`)
 				}
+				names[i] = *name
+			}
+			return Action{Risky: true, Run: func(ctx context.Context) (any, error) {
 				return media.DeleteFiles(ctx, c.Folder, names)
 			}}, nil
 		}, "files"))

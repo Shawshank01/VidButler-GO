@@ -259,6 +259,39 @@ func TestDeletePlaceholdersRequireAnInferredSelectionAndConfirmation(t *testing.
 	}
 }
 
+func TestDeleteFilesRejectsNonStringEntriesBeforeConfirmation(t *testing.T) {
+	for _, entry := range []string{`7`, `null`, `false`, `{}`, `[]`} {
+		t.Run(entry, func(t *testing.T) {
+			folder := t.TempDir()
+			path := filepath.Join(folder, "clip.mp4")
+			if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			tools := MediaTools(&media.Runner{}, media.Context{Folder: folder})
+			args := json.RawMessage(`{"files":["clip.mp4",` + entry + `]}`)
+			provider := chatFunc(func(_ context.Context, history []Message) (Message, error) {
+				last := history[len(history)-1]
+				if last.Role == "user" {
+					return Message{Calls: []Call{{"delete", "delete_files", args}}}, nil
+				}
+				return Message{Text: last.Text}, nil
+			})
+			var agent Agent
+			result, err := agent.Turn(t.Context(), provider, tools, "Delete clip.mp4", "always", func(context.Context, Approval) <-chan bool {
+				t.Fatal("an invalid file list reached confirmation")
+				return nil
+			}, nil)
+			var failure fields
+			if err != nil || json.Unmarshal([]byte(result.Text), &failure) != nil || failure["ok"] != false || failure["error"] != `"files[]" must be a string.` {
+				t.Fatal(result, err)
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "keep" {
+				t.Fatal(string(data), err)
+			}
+		})
+	}
+}
+
 func TestMediaArgumentAliasesAndInference(t *testing.T) {
 	tools := make(map[string]Tool)
 	for _, tool := range MediaTools(&media.Runner{}, media.Context{}) {

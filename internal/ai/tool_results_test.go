@@ -53,7 +53,7 @@ printf 'WEBVTT\n\n00:01.000 --> 00:00:07.500\nCafé\n\n00:04.000 --> 00:06.000\n
 		{"probe", "get_local_media_info", json.RawMessage(`{"file":"  clip  "}`)},
 		{"transcript", "get_video_transcript", json.RawMessage(`{"url":"` + url + `"}`)},
 		{"page", "get_video_transcript", json.RawMessage(`{"url":"` + url + `","mode":"page","page":2}`)},
-		{"delete", "delete_files", json.RawMessage(`{"files":["clip.mp4","missing.mp4","subdir","../outside.mp4",7]}`)},
+		{"delete", "delete_files", json.RawMessage(`{"files":["clip.mp4","missing.mp4","subdir","../outside.mp4"]}`)},
 	}
 	expected := map[string]fields{
 		"info":          {"title": "Fixture video"},
@@ -63,7 +63,7 @@ printf 'WEBVTT\n\n00:01.000 --> 00:00:07.500\nCafé\n\n00:04.000 --> 00:06.000\n
 		"probe":         {"message": "640×480 · h264 · aac"},
 		"transcript":    {"from": "00:01.000", "through": "00:00:07.500"},
 		"page":          {"from": "00:04.000", "through": "00:06.000"},
-		"delete":        {"deleted_count": 1, "skipped_count": 4},
+		"delete":        {"deleted_count": 1, "skipped_count": 3},
 	}
 	calls = append(calls, Call{"info-fallback", "get_online_video_info", json.RawMessage(`{"url":"https://example.test/no-duration-string"}`)})
 	var modelResults map[string]string
@@ -111,7 +111,7 @@ printf 'WEBVTT\n\n00:01.000 --> 00:00:07.500\nCafé\n\n00:04.000 --> 00:06.000\n
 	}
 	var deleted media.DeleteResult
 	if err := json.Unmarshal([]byte(modelResults["delete"]), &deleted); err != nil ||
-		!slices.Equal(deleted.Deleted, []string{"clip.mp4"}) || !slices.Equal(deleted.Skipped, []string{"missing.mp4 (not found)", "subdir (not a regular file)", "../outside.mp4 (invalid file name)", " (invalid file name)"}) {
+		!slices.Equal(deleted.Deleted, []string{"clip.mp4"}) || !slices.Equal(deleted.Skipped, []string{"missing.mp4 (not found)", "subdir (not a regular file)", "../outside.mp4 (invalid file name)"}) {
 		t.Fatal(deleted, err)
 	}
 	if _, err := os.Lstat(filepath.Join(folder, "clip.mp4")); !os.IsNotExist(err) {
