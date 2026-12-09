@@ -349,7 +349,7 @@ func TestClassicWorkflows(t *testing.T) {
 		t.Fatal(firstTracks, e)
 	}
 	transcript, e := r.Transcript(t.Context(), c, playlistURL, "en")
-	if e != nil || strings.TrimSpace(transcript) != "[00:00:00.000] Test" {
+	if e != nil || strings.TrimSpace(transcript) != "[00:00:00.000–00:00:00.750] Test" {
 		t.Fatal(transcript, e)
 	}
 	playlist, e := r.ClassicDownload(t.Context(), c, playlistURL, playlistCode, true)

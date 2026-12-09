@@ -154,8 +154,13 @@ type CaptionPage struct {
 }
 
 type captionCue struct {
-	end            int
+	textEnd        int
 	start, through string
+	endSeconds     float64
+}
+
+func (c captionCue) prefix() string {
+	return "[" + c.start + "–" + c.through + "] "
 }
 
 // Times reports the bounds of the cues included in a slice of Text.
@@ -163,16 +168,22 @@ func (t CaptionTranscript) Times(start, end int) (string, string) {
 	if start < 0 || start >= end || end > len(t.Text) {
 		return "", ""
 	}
-	first := sort.Search(len(t.cues), func(i int) bool { return t.cues[i].end > start })
-	last := sort.Search(len(t.cues), func(i int) bool { return t.cues[i].end >= end })
+	first := sort.Search(len(t.cues), func(i int) bool { return t.cues[i].textEnd > start })
+	last := sort.Search(len(t.cues), func(i int) bool { return t.cues[i].textEnd >= end })
 	if last == len(t.cues) {
 		return "", ""
 	}
-	return t.cues[first].start, t.cues[last].through
+	latest := t.cues[first]
+	for _, cue := range t.cues[first+1 : last+1] {
+		if cue.endSeconds > latest.endSeconds {
+			latest = cue
+		}
+	}
+	return t.cues[first].start, latest.through
 }
 
 // Pages keeps complete cues together. A cue longer than the limit is split
-// at rune boundaries, with its timestamp repeated on each part.
+// at rune boundaries, with its time range repeated on each part.
 func (t CaptionTranscript) Pages(limit int) []CaptionPage {
 	return t.PagesFrom(CaptionPage{}, limit)
 }
@@ -182,6 +193,7 @@ func (t CaptionTranscript) PagesFrom(first CaptionPage, limit int) []CaptionPage
 	var pages []CaptionPage
 	var current CaptionPage
 	var text strings.Builder
+	var latestEnd float64
 	size := 0
 	flush := func() {
 		if size > 0 {
@@ -195,11 +207,15 @@ func (t CaptionTranscript) PagesFrom(first CaptionPage, limit int) []CaptionPage
 		if size+length > limit {
 			flush()
 		}
+		cue := t.cues[cueIndex]
 		if size == 0 {
-			current.From = t.cues[cueIndex].start
+			current.From = cue.start
 			current.cue, current.offset = cueIndex, offset
 		}
-		current.Through = t.cues[cueIndex].through
+		if size == 0 || cue.endSeconds > latestEnd {
+			current.Through = cue.through
+			latestEnd = cue.endSeconds
+		}
 		text.WriteString(line)
 		size += length
 	}
@@ -207,21 +223,22 @@ func (t CaptionTranscript) PagesFrom(first CaptionPage, limit int) []CaptionPage
 		cue := t.cues[i]
 		start := 0
 		if i > 0 {
-			start = t.cues[i-1].end
+			start = t.cues[i-1].textEnd
 		}
-		prefix := "[" + cue.start + "] "
-		room := limit - len(prefix) - 1
+		prefix := cue.prefix()
+		prefixSize := utf8.RuneCountInString(prefix)
+		room := limit - prefixSize - 1
 		if room < 1 {
 			return nil
 		}
-		body := t.Text[start+len(prefix) : cue.end-1]
+		body := t.Text[start+prefixSize : cue.textEnd-1]
 		offset := 0
 		if i == first.cue {
 			offset = first.offset
 		}
 		for offset < len(body) {
 			n := min(room, len(body)-offset)
-			add(prefix+string(body[offset:offset+n])+"\n", len(prefix)+n+1, i, offset)
+			add(prefix+string(body[offset:offset+n])+"\n", prefixSize+n+1, i, offset)
 			offset += n
 		}
 	}
@@ -236,6 +253,14 @@ func captionSeconds(value string) float64 {
 		seconds = seconds*60 + number
 	}
 	return seconds
+}
+
+// LaterCaptionTime returns the later of two WebVTT timestamps.
+func LaterCaptionTime(a, b string) string {
+	if a == "" || captionSeconds(b) > captionSeconds(a) {
+		return b
+	}
+	return a
 }
 
 func parseCaptionTranscript(data string, rolling bool) CaptionTranscript {
@@ -295,9 +320,14 @@ func parseCaptionTranscript(data string, rolling bool) CaptionTranscript {
 		}
 		previousText, previousLine, previousEnd = fullText, words[len(words)-1], end
 		if text != "" {
-			fmt.Fprintf(&out, "[%s] %s\n", times[1], text)
-			offset += len(times[1]) + 4 + utf8.RuneCountInString(text)
-			cues = append(cues, captionCue{end: offset, start: times[1], through: times[2]})
+			cue := captionCue{start: times[1], through: times[2], endSeconds: end}
+			prefix := cue.prefix()
+			out.WriteString(prefix)
+			out.WriteString(text)
+			out.WriteByte('\n')
+			offset += utf8.RuneCountInString(prefix) + utf8.RuneCountInString(text) + 1
+			cue.textEnd = offset
+			cues = append(cues, cue)
 		}
 	}
 	return CaptionTranscript{Text: []rune(out.String()), cues: cues}

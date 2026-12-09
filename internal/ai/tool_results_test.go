@@ -26,7 +26,7 @@ func TestMediaToolSummariesReachRenderer(t *testing.T) {
   *' --dump-json '*' https://example.test/no-duration-string '*) printf '%s\n' '{"title":"Fallback fixture","duration":12.7}'; exit ;;
   *' --dump-json '*) printf '%s\n' '{"title":"Fixture video","duration":12.7,"duration_string":"0:13","subtitles":{"en":[{"name":"English"}]},"automatic_captions":{"en-orig":[{"name":"English (Original)"}]}}'; exit ;;
 esac
-printf 'WEBVTT\n\n00:01.000 --> 00:02.500\nCafé\n\n00:04.000 --> 00:06.000\nNext\n' > caption.en.vtt`,
+printf 'WEBVTT\n\n00:01.000 --> 00:00:07.500\nCafé\n\n00:04.000 --> 00:06.000\nNext\n' > caption.en.vtt`,
 		"ffprobe": `printf '%s\n' '{"streams":[{"codec_type":"video","codec_name":"h264","width":640,"height":480},{"codec_type":"audio","codec_name":"aac"}],"format":{"duration":"10"}}'`,
 	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
@@ -61,7 +61,7 @@ printf 'WEBVTT\n\n00:01.000 --> 00:02.500\nCafé\n\n00:04.000 --> 00:06.000\nNex
 		"subtitles":     {"subtitle_count": 1},
 		"list":          {"total_files": 52},
 		"probe":         {"message": "640×480 · h264 · aac"},
-		"transcript":    {"from": "00:01.000", "through": "00:06.000"},
+		"transcript":    {"from": "00:01.000", "through": "00:00:07.500"},
 		"page":          {"from": "00:04.000", "through": "00:06.000"},
 		"delete":        {"deleted_count": 1, "skipped_count": 4},
 	}
@@ -90,7 +90,7 @@ printf 'WEBVTT\n\n00:01.000 --> 00:02.500\nCafé\n\n00:04.000 --> 00:06.000\nNex
 		}
 	})
 	var agent Agent
-	tools := mediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: folder}, nil, nil, 17, "")
+	tools := mediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: folder}, nil, nil, 30, "")
 	if _, err := agent.Turn(ctx, provider, tools, "Check "+url, "never", nil, nil); err != nil || len(expected) != 0 {
 		t.Fatal(expected, err)
 	}
@@ -117,7 +117,7 @@ printf 'WEBVTT\n\n00:01.000 --> 00:02.500\nCafé\n\n00:04.000 --> 00:06.000\nNex
 	if _, err := os.Lstat(filepath.Join(folder, "clip.mp4")); !os.IsNotExist(err) {
 		t.Fatal("expected clip.mp4 to be deleted", err)
 	}
-	if !strings.Contains(modelResults["transcript"], "Café") || !strings.Contains(modelResults["page"], "Next") ||
+	if !strings.Contains(modelResults["transcript"], "[00:01.000–00:00:07.500] Café") || !strings.Contains(modelResults["page"], "[00:04.000–00:06.000] Next") ||
 		!strings.Contains(modelResults["probe"], `"duration":"00:10"`) {
 		t.Fatal(modelResults)
 	}

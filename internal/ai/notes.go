@@ -33,8 +33,10 @@ func groupCaptionPages(pages []media.CaptionPage, limit int) []media.CaptionPage
 		}
 		if size == 0 {
 			current.From = page.From
+			current.Through = page.Through
+		} else {
+			current.Through = media.LaterCaptionTime(current.Through, page.Through)
 		}
-		current.Through = page.Through
 		text.WriteString(page.Text)
 		size += length
 	}

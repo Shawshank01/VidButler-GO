@@ -202,8 +202,12 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 				}
 				return summarizedResult{data, fields{"from": selected.From, "through": selected.Through}}, nil
 			}
-			summaryRange := fields{"from": selected.From, "through": cache.pages[len(cache.pages)-1].Through}
-			data["last_page"], data["through"] = len(cache.pages), summaryRange["through"]
+			through := selected.Through
+			for _, next := range cache.pages[page:] {
+				through = media.LaterCaptionTime(through, next.Through)
+			}
+			summaryRange := fields{"from": selected.From, "through": through}
+			data["last_page"], data["through"] = len(cache.pages), through
 			if notes, ok := cache.summaries[page]; ok {
 				maps.Copy(data, notes)
 				return summarizedResult{data, summaryRange}, nil
