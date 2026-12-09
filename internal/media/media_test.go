@@ -199,3 +199,40 @@ func TestProxyBypassOnlyClearedForHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestToolScratchIsolation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixtures")
+	}
+	hostTemp := t.TempDir()
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, hostTemp)
+	}
+	r := Runner{ToolsDir: t.TempDir(), CacheDir: t.TempDir()}
+	const script = `#!/bin/sh
+test "$TMPDIR" = "$TMP" && test "$TMPDIR" = "$TEMP" || exit 1
+touch "$TMPDIR/fixture" || exit 1
+printf '%s' "$TMPDIR"
+exit "$1"
+`
+	for _, tool := range []string{"ffprobe", "ffmpeg"} {
+		if err := os.WriteFile(filepath.Join(r.ToolsDir, tool), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var previous string
+	for _, tc := range []struct{ tool, status string }{{"ffprobe", "0"}, {"ffmpeg", "1"}} {
+		out, err := r.runTool(t.Context(), tc.tool, "", []string{tc.status})
+		if (err == nil) != (tc.status == "0") {
+			t.Fatal(tc.tool, err)
+		}
+		scratch := string(out.stdout)
+		if filepath.Dir(scratch) != filepath.Join(r.CacheDir, "scratch") || scratch == previous {
+			t.Fatalf("expected a private scratch directory for %s, got %q", tc.tool, scratch)
+		}
+		if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected scratch cleanup for %s, got %v", tc.tool, err)
+		}
+		previous = scratch
+	}
+}

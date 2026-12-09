@@ -510,6 +510,70 @@ func TestClassicChoiceRules(t *testing.T) {
 	}
 }
 
+func TestClassicDownloadEmptyPlan(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses an executable shell fixture")
+	}
+	tools := t.TempDir()
+	const script = `#!/bin/sh
+case " $* " in
+  *' --write-info-json '*) printf '%s' "$VIDBUTLER_TEST_PLAN" ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(tools, "yt-dlp"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	r := Runner{ToolsDir: tools}
+	c := Context{Folder: t.TempDir()}
+	t.Setenv("VIDBUTLER_TEST_PLAN", " \r\n\t")
+	if result, err := r.ClassicDownload(t.Context(), c, "https://example.test/playlist", "", false); err != nil || len(result.Files) != 0 {
+		t.Fatal(result, err)
+	}
+	t.Setenv("VIDBUTLER_TEST_PLAN", "1\t\"../clip.mp4\"\n")
+	if _, err := r.ClassicDownload(t.Context(), c, "https://example.test/playlist", "", false); err == nil || err.Error() != "invalid planned download filename" {
+		t.Fatal(err)
+	}
+}
+
+func TestClassicDownloadWebMAudioCodecPrefixes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses an executable shell fixture")
+	}
+	tools := t.TempDir()
+	const script = `#!/bin/sh
+case " $* " in
+  *' --dump-json '*) printf '%s\n' '{"formats":[{"format_id":"251","ext":"webm","vcodec":"none","acodec":"vorbis.0"}]}' ;;
+  *' --write-info-json '*) printf '1\t"clip.webm"\n' ;;
+  *' -x --audio-format opus '*) printf 'audio' > clip.opus ;;
+  *' -x --audio-format vorbis '*) printf 'audio' > clip.ogg ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(tools, "yt-dlp"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const link = "https://example.test/audio"
+	for _, tc := range []struct{ name, table, filename string }{
+		{"cached Opus", "251 webm  audio only │ opus.0 128k", "clip.opus"},
+		{"probed Vorbis", "", "clip.ogg"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Context{Folder: t.TempDir()}
+			r := Runner{ToolsDir: tools, formatContext: c, formatURL: link, formatTable: tc.table}
+			want := []string{tc.filename}
+			result, err := r.ClassicDownload(t.Context(), c, link, "251", false)
+			if err != nil || !slices.Equal(result.Files, want) || len(result.Existing) != 0 {
+				t.Fatal(result, err)
+			}
+			result, err = r.ClassicDownload(t.Context(), c, link, "251", false)
+			if err != nil || !slices.Equal(result.Existing, want) {
+				t.Fatal(result, err)
+			}
+		})
+	}
+}
+
 func TestClassicResume(t *testing.T) {
 	if _, e := exec.LookPath("yt-dlp"); e != nil {
 		t.Skip("requires yt-dlp")

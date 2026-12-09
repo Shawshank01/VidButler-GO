@@ -66,7 +66,7 @@ func (r *Runner) classicFormat(ctx context.Context, c Context, link, code string
 			if _, rest, ok := strings.Cut(line, "audio only"); ok {
 				f.Video = "none"
 				for _, word := range strings.Fields(rest) {
-					if word == "opus" || word == "vorbis" {
+					if classicAudioCodec(word) != "" {
 						f.Audio = word
 						break
 					}
@@ -90,6 +90,16 @@ func (r *Runner) classicFormat(ctx context.Context, c Context, link, code string
 	return Format{}, e
 }
 
+func classicAudioCodec(codec string) string {
+	if strings.HasPrefix(codec, "opus") {
+		return "opus"
+	}
+	if strings.HasPrefix(codec, "vorbis") {
+		return "vorbis"
+	}
+	return ""
+}
+
 func (r *Runner) ClassicDownload(ctx context.Context, c Context, link, code string, saveThumbnail bool) (ClassicFiles, error) {
 	var result ClassicFiles
 	if !validURL(link) || code != "" && !validClassicSelector(code) {
@@ -111,9 +121,12 @@ func (r *Runner) ClassicDownload(ctx context.Context, c Context, link, code stri
 		}
 	}
 	selection := slices.Clone(a)
-	audio := f.Extension == "webm" && f.Video == "none" && (f.Audio == "opus" || f.Audio == "vorbis")
-	if audio {
-		a = append(a, "-x", "--audio-format", f.Audio)
+	audio := ""
+	if f.Extension == "webm" && f.Video == "none" {
+		audio = classicAudioCodec(f.Audio)
+	}
+	if audio != "" {
+		a = append(a, "-x", "--audio-format", audio)
 	}
 	if saveThumbnail {
 		a = append(a, "--write-thumbnail", "--convert-thumbnails", "jpg")
@@ -133,8 +146,8 @@ func (r *Runner) ClassicDownload(ctx context.Context, c Context, link, code stri
 	defer r.mu.Unlock()
 	e = r.forEachClassicEntry(ctx, selection, link, func(name, info string) error {
 		final := name
-		if audio {
-			final = strings.TrimSuffix(name, filepath.Ext(name)) + "." + audioExtension(f.Audio)
+		if audio != "" {
+			final = strings.TrimSuffix(name, filepath.Ext(name)) + "." + audioExtension(audio)
 		}
 		st, err := root.Lstat(final)
 		if err == nil && st.Mode().IsRegular() {
@@ -204,7 +217,11 @@ func (r *Runner) forEachClassicEntry(ctx context.Context, selection []string, li
 	if e != nil {
 		return e
 	}
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	planned := strings.TrimSpace(string(data))
+	if planned == "" {
+		return ctx.Err()
+	}
+	for line := range strings.SplitSeq(planned, "\n") {
 		if e := ctx.Err(); e != nil {
 			return e
 		}

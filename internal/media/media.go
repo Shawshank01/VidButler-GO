@@ -251,6 +251,23 @@ func (r *Runner) runTool(ctx context.Context, tool, dir string, args []string, i
 	if encodeProgress {
 		args = append([]string{"-progress", "pipe:1", "-nostats"}, args...)
 	}
+	scratchRoot := os.TempDir()
+	if r.CacheDir != "" {
+		scratchRoot = filepath.Join(r.CacheDir, "scratch")
+		if err := os.MkdirAll(scratchRoot, 0700); err != nil {
+			return toolOutput{}, fmt.Errorf("could not create tool scratch directory: %w", err)
+		}
+	}
+	scratchRoot, err = filepath.Abs(scratchRoot)
+	if err != nil {
+		return toolOutput{}, fmt.Errorf("could not resolve tool scratch directory: %w", err)
+	}
+	scratch, err := os.MkdirTemp(scratchRoot, "vidbutler-tool-")
+	if err != nil {
+		return toolOutput{}, fmt.Errorf("could not create tool scratch directory: %w", err)
+	}
+	defer os.RemoveAll(scratch)
+
 	cmd := exec.CommandContext(ctx, bin, args...)
 	contain(cmd)
 	if len(input) > 0 {
@@ -258,7 +275,8 @@ func (r *Runner) runTool(ctx context.Context, tool, dir string, args []string, i
 	}
 	cmd.Dir = dir
 	cmd.WaitDelay = 2 * time.Second
-	cmd.Env = append(cmd.Environ(), "PATH="+strings.Join(r.toolSearchPaths(), string(os.PathListSeparator)))
+	cmd.Env = append(cmd.Environ(), "PATH="+strings.Join(r.toolSearchPaths(), string(os.PathListSeparator)),
+		"TMPDIR="+scratch, "TMP="+scratch, "TEMP="+scratch)
 	if httpProxy {
 		cmd.Env = append(cmd.Environ(), "NO_PROXY=", "no_proxy=")
 	}
