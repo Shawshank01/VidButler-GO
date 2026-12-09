@@ -161,7 +161,7 @@ func testSubtitleRequiresSavedTrack(t *testing.T, classic bool) {
 		t.Run(tc.name, func(t *testing.T) {
 			tools := t.TempDir()
 			script := `case " $* " in
-  *' --dump-single-json '*) printf '%s\n' '{"subtitles":{"en":[{"name":"English"}]}}'; exit ;;
+  *' --dump-json '*) printf '%s\n' '{"subtitles":{"en":[{"name":"English"}]}}'; exit ;;
 esac
 ` + tc.script
 			if err := os.WriteFile(filepath.Join(tools, "yt-dlp"), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
@@ -250,7 +250,7 @@ func TestClassicWorkflows(t *testing.T) {
 	})
 	mux.HandleFunc("/playlist.html", func(w http.ResponseWriter, q *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		w.Write([]byte(`<title>Two entries</title><video src="/video.mp4"></video><video src="/Caf%C3%A9%20example.mp4"></video>`))
+		w.Write([]byte(`<title>Two entries</title><video src="/video.mp4"><track src="/en.vtt" kind="subtitles" srclang="en"></video><video src="/Caf%C3%A9%20example.mp4"></video>`))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -331,7 +331,28 @@ func TestClassicWorkflows(t *testing.T) {
 	if e != nil || strings.Count(table, "[info] Available formats for ") != 2 || strings.Contains(table, "[generic]") || strings.Contains(table, "[download]") {
 		t.Fatal(table, e)
 	}
-	playlist, e := r.ClassicDownload(t.Context(), c, playlistURL, "best[ext~='^mp4$']", true)
+	info, e := r.Info(t.Context(), c, playlistURL)
+	if e != nil || !info.OK || info.Title != "Two entries (1)" {
+		t.Fatal(info, e)
+	}
+	playlistListing, e := r.ListFormats(t.Context(), c, playlistURL)
+	if e != nil || len(playlistListing.Formats) != 1 || strings.Count(playlistListing.Table, "ID EXT") != 1 {
+		t.Fatal(playlistListing, e)
+	}
+	playlistCode := playlistListing.Formats[0].Code
+	selected, e := r.classicFormat(t.Context(), c, playlistURL, playlistCode)
+	if e != nil || selected.Code != playlistCode || selected.Extension != "mp4" {
+		t.Fatal(selected, e)
+	}
+	firstTracks, e := r.ClassicTracks(t.Context(), c, playlistURL)
+	if e != nil || len(firstTracks) != 1 || firstTracks[0].Code != "en" || firstTracks[0].Type != "manual" {
+		t.Fatal(firstTracks, e)
+	}
+	transcript, e := r.Transcript(t.Context(), c, playlistURL, "en")
+	if e != nil || strings.TrimSpace(transcript) != "[00:00:00.000] Test" {
+		t.Fatal(transcript, e)
+	}
+	playlist, e := r.ClassicDownload(t.Context(), c, playlistURL, playlistCode, true)
 	if e != nil || len(playlist.Files) != 2 || playlist.Files[0] == playlist.Files[1] || playlist.ReencodeFile != playlist.Files[1] {
 		t.Fatal(playlist, e)
 	}

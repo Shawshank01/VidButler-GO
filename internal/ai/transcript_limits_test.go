@@ -89,7 +89,7 @@ func TestTranscriptSummaryRebatchesFromSelectedPage(t *testing.T) {
 	}
 	script := `#!/bin/sh
 case " $* " in
-  *' --dump-single-json '*) printf '%s\n' '{"subtitles":{"en":[{"name":"English"}]}}'; exit ;;
+  *' --dump-json '*) printf '%s\n' '{"subtitles":{"en":[{"name":"English"}]}}'; exit ;;
 esac
 cat > caption.en.vtt <<'EOF'
 ` + vtt.String() + "EOF\n"

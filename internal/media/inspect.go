@@ -1,10 +1,12 @@
 package media
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,7 +35,7 @@ func (r *Runner) ListFormats(ctx context.Context, c Context, link string) (Forma
 	if err != nil {
 		return FormatListing{}, err
 	}
-	data, err := r.run(ctx, "yt-dlp", "", append(a, "--playlist-items", "1", "--skip-download", "-F", "-J", "--color", "never", "--", link))
+	data, err := r.run(ctx, "yt-dlp", "", append(a, "--playlist-items", "1", "--skip-download", "-F", "--dump-json", "--color", "never", "--", link))
 	if err != nil {
 		return FormatListing{}, err
 	}
@@ -74,9 +76,14 @@ func (r *Runner) metadata(ctx context.Context, c Context, link string) (metadata
 	if e != nil {
 		return m, e
 	}
-	data, e := r.run(ctx, "yt-dlp", "", append(a, "--playlist-items", "1", "--skip-download", "--dump-single-json", "--", link))
-	if e == nil {
-		e = json.Unmarshal(data, &m)
+	// Dump the selected video itself, including when a URL refers only to a playlist.
+	data, e := r.run(ctx, "yt-dlp", "", append(a, "--playlist-items", "1", "--skip-download", "--dump-json", "--", link))
+	if e != nil {
+		return m, e
+	}
+	e = json.NewDecoder(bytes.NewReader(data)).Decode(&m)
+	if errors.Is(e, io.EOF) {
+		return m, errors.New("yt-dlp did not return video metadata")
 	}
 	return m, e
 }

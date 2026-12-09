@@ -18,7 +18,7 @@ func conversionFixture(t *testing.T) *Runner {
 	tools := t.TempDir()
 	for tool, script := range map[string]string{
 		"yt-dlp": `case " $* " in
-  *' --dump-single-json '*) printf '%s\n' '{"subtitles":{"en":[{"name":"English"}]}}'; exit ;;
+  *' --dump-json '*) printf '%s\n' '{"subtitles":{"en":[{"name":"English"}]}}'; exit ;;
   *' --write-info-json '*) printf '{}\n' > 1.info.json; printf '1\t"Talk.mp4"\n'; exit ;;
 esac
 case " $* " in

@@ -234,7 +234,7 @@ func (r *Runner) runTool(ctx context.Context, tool, dir string, args []string, i
 	}
 	proxyIndex := slices.Index(args, "--proxy")
 	httpProxy := tool == "yt-dlp" && proxyIndex >= 0 && proxyIndex+1 < len(args) && strings.HasPrefix(args[proxyIndex+1], "http://")
-	showProgress := tool == "yt-dlp" && r.OnProgress != nil && !slices.Contains(args, "--dump-single-json") && !slices.Contains(args, "--skip-download")
+	showProgress := tool == "yt-dlp" && r.OnProgress != nil && !slices.Contains(args, "--dump-json") && !slices.Contains(args, "--skip-download")
 	if tool == "yt-dlp" {
 		if r.CacheDir != "" {
 			args = append([]string{"--cache-dir", filepath.Join(r.CacheDir, "yt-dlp")}, args...)

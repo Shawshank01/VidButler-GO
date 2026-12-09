@@ -23,8 +23,8 @@ func TestMediaToolSummariesReachRenderer(t *testing.T) {
 	bin := t.TempDir()
 	for name, script := range map[string]string{
 		"yt-dlp": `case " $* " in
-  *' --dump-single-json '*' https://example.test/no-duration-string '*) printf '%s\n' '{"title":"Fallback fixture","duration":12.7}'; exit ;;
-  *' --dump-single-json '*) printf '%s\n' '{"title":"Fixture video","duration":12.7,"duration_string":"0:13","subtitles":{"en":[{"name":"English"}]},"automatic_captions":{"en-orig":[{"name":"English (Original)"}]}}'; exit ;;
+  *' --dump-json '*' https://example.test/no-duration-string '*) printf '%s\n' '{"title":"Fallback fixture","duration":12.7}'; exit ;;
+  *' --dump-json '*) printf '%s\n' '{"title":"Fixture video","duration":12.7,"duration_string":"0:13","subtitles":{"en":[{"name":"English"}]},"automatic_captions":{"en-orig":[{"name":"English (Original)"}]}}'; exit ;;
 esac
 printf 'WEBVTT\n\n00:01.000 --> 00:02.500\nCafé\n\n00:04.000 --> 00:06.000\nNext\n' > caption.en.vtt`,
 		"ffprobe": `printf '%s\n' '{"streams":[{"codec_type":"video","codec_name":"h264","width":640,"height":480},{"codec_type":"audio","codec_name":"aac"}],"format":{"duration":"10"}}'`,
