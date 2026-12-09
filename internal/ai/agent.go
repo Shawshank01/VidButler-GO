@@ -59,6 +59,11 @@ type Agent struct {
 	history []Message
 }
 
+type TurnResult struct {
+	Text, StoppedBecause string
+	Steps                int
+}
+
 func (a *Agent) Reset() { a.mu.Lock(); defer a.mu.Unlock(); a.history = nil }
 
 func (a *Agent) HasHistory() bool {
@@ -79,20 +84,25 @@ func (a *Agent) RestartSession() {
 }
 
 // A turn owns its provider requests and media calls through ctx.
-func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode string, confirm Confirm, delta func(string)) (text string, err error) {
+func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode string, confirm Confirm, delta func(string)) (outcome TurnResult, err error) {
 	if !a.mu.TryLock() {
-		return "", errors.New("chat is busy")
+		return TurnResult{}, ErrBusy
 	}
 	defer a.mu.Unlock()
-	if strings.TrimSpace(prompt) == "" || utf8.RuneCountInString(prompt) > 4000 {
-		return "", errors.New("invalid message length")
+	if strings.TrimSpace(prompt) == "" {
+		return TurnResult{}, &classifiedError{kind: "bad_request", message: "Message is empty."}
+	}
+	if utf8.RuneCountInString(prompt) > 4000 {
+		return TurnResult{}, &classifiedError{kind: "bad_request", message: "Message is too long (max 4000 characters)."}
 	}
 	if mode != "always" && mode != "never" && mode != "risky" {
-		return "", errors.New("invalid confirmation mode")
+		return TurnResult{}, &SettingsError{Message: "Invalid confirmation mode."}
 	}
 	history := trimHistory(append([]Message(nil), a.history...))
 	history = append(history, Message{Role: "user", Text: prompt})
+	steps := 0
 	defer func() {
+		outcome.Steps = steps
 		if err != nil {
 			status := "The request failed before it finished."
 			if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
@@ -112,17 +122,18 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 	var retryHistory []Message
 	var cookieGuidance string
 	const maxSteps = 8
-	for step := 0; step < maxSteps; step++ {
+	for steps < maxSteps {
 		if e := ctx.Err(); e != nil {
-			return "", e
+			return TurnResult{}, e
 		}
 		modelHistory := history
 		if retryHistory != nil {
 			modelHistory, retryHistory = retryHistory, nil
 		}
+		steps++
 		reply, e := p.Chat(ctx, modelHistory, declarations, delta)
 		if errors.Is(e, emptyReply) || e == nil && len(reply.Calls) == 0 && strings.TrimSpace(reply.Text) == "" {
-			if !retriedEmpty && step < maxSteps-1 {
+			if !retriedEmpty && steps < maxSteps {
 				retriedEmpty = true
 				// Keep the retry prompt out of the conversation used to infer tool arguments.
 				retryHistory = append(slices.Clone(history),
@@ -134,7 +145,7 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 			e = nil
 		}
 		if e != nil {
-			return "", e
+			return TurnResult{}, e
 		}
 		if len(reply.Calls) == 0 && ctx.Err() == nil && cookieGuidance != "" {
 			reply.Text += "\n\n" + cookieGuidance
@@ -149,15 +160,15 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 		}
 		if len(reply.Calls) == 0 {
 			if e := ctx.Err(); e != nil {
-				return "", e
+				return TurnResult{}, e
 			}
-			return reply.Text, nil
+			return TurnResult{Text: reply.Text, StoppedBecause: "done"}, nil
 		}
 		cookieFailures := 0
 		assistantIndex := len(history) - 1
 		for i, call := range reply.Calls {
 			if ctx.Err() != nil {
-				return "", ctx.Err()
+				return TurnResult{}, ctx.Err()
 			}
 			result := any(map[string]string{"error": "unknown tool"})
 			var providerFailure error
@@ -189,7 +200,7 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 						}
 					}
 					if e := ctx.Err(); e != nil {
-						return "", e
+						return TurnResult{}, e
 					}
 					if allowed {
 						event(ctx, map[string]any{"type": "tool_start", "id": call.ID, "name": call.Name, "args": args, "description": call.Name})
@@ -226,7 +237,7 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 			}
 			data, e := json.Marshal(result)
 			if e != nil {
-				return "", e
+				return TurnResult{}, e
 			}
 			limit := 30000
 			if call.Name == "get_video_transcript" {
@@ -235,25 +246,25 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 			data = shapeResult(data, limit)
 			history = append(history, Message{Role: "tool", ID: call.ID, Name: call.Name, Text: string(data)})
 			if providerFailure != nil {
-				return "", providerFailure
+				return TurnResult{}, providerFailure
 			}
 		}
 		if ctx.Err() == nil && cookieFailures == len(reply.Calls) {
 			history = append(history, Message{Role: "assistant", Text: cookieGuidance})
 			event(ctx, fields{"type": "assistant_text", "text": cookieGuidance})
-			return cookieGuidance, nil
+			return TurnResult{Text: cookieGuidance, StoppedBecause: "done"}, nil
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return TurnResult{}, err
 	}
-	text = fmt.Sprintf("I stopped after %d steps without finishing. Tell me if you want me to continue.", maxSteps)
+	text := fmt.Sprintf("I stopped after %d steps without finishing. Tell me if you want me to continue.", maxSteps)
 	if cookieGuidance != "" {
 		text += "\n\n" + cookieGuidance
 	}
 	history = append(history, Message{Role: "assistant", Text: text})
 	event(ctx, fields{"type": "assistant_text", "text": text})
-	return text, nil
+	return TurnResult{Text: text, StoppedBecause: "max_steps"}, nil
 }
 
 func trimHistory(history []Message) []Message {

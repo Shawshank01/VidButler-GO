@@ -98,7 +98,7 @@ func TestProvenance(t *testing.T) {
 	}}
 	a := Agent{}
 	reply, e := a.Turn(t.Context(), &scripted{}, []Tool{tool}, "read https://user.invalid", "risky", nil, nil)
-	if e != nil || ran || !strings.Contains(reply, "denied") {
+	if e != nil || ran || !strings.Contains(reply.Text, "denied") {
 		t.Fatal(reply, e)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond*10)
@@ -124,7 +124,7 @@ func TestSubtitleErrorsReachModelAndRenderer(t *testing.T) {
 			var a Agent
 			reply, err := a.Turn(ctx, &scripted{}, []Tool{tool}, "read subtitles", "risky", nil, nil)
 			var modelResult map[string]any
-			if err != nil || json.Unmarshal([]byte(reply), &modelResult) != nil || modelResult["error"] != e.Error() {
+			if err != nil || json.Unmarshal([]byte(reply.Text), &modelResult) != nil || modelResult["error"] != e.Error() {
 				t.Fatal(reply, err)
 			}
 			rendererResult, _ := toolResult["result"].(map[string]any)

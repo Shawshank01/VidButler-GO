@@ -43,38 +43,38 @@ func New(profile, bundledTools string) *Backend {
 }
 
 // Send accepts user text only. Paths, network settings, and confirmation policy are loaded locally.
-func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, delta func(string)) (string, error) {
+func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, delta func(string)) (ai.TurnResult, error) {
 	if !b.mu.TryLock() {
-		return "", errors.New("chat is busy")
+		return ai.TurnResult{}, ai.ErrBusy
 	}
 	defer b.mu.Unlock()
 	p, e := b.Preferences.Read()
 	if e != nil {
-		return "", e
+		return ai.TurnResult{}, e
 	}
 	c := media.Context{Folder: p.Folder, Browser: p.Browser}
 	if c.Folder != "" {
 		info, err := os.Stat(c.Folder)
 		if err != nil || !info.IsDir() {
-			return "", &settings.ContextError{Field: "folder", Message: "The selected download folder does not exist. Choose a folder again."}
+			return ai.TurnResult{}, &settings.ContextError{Field: "folder", Message: "The selected download folder does not exist. Choose a folder again."}
 		}
 	}
 	c.Proxy = p.ProxyURL()
 	cfg := settings.EffectiveConfig(p.Provider, p.Configs[p.Provider])
 	server := ai.ServerIdentity(p.Provider, cfg)
 	if b.agent.HasHistory() && (b.provider != p.Provider || b.server != server) {
-		return "", historyChoice(p.Provider, cfg)
+		return ai.TurnResult{}, historyChoice(p.Provider, cfg)
 	}
 	var secret string
 	if p.Provider != "ollama" {
 		secret, e = b.Keys.Lookup(p.Provider)
 		if e != nil {
-			return "", &ai.SettingsError{Message: "Could not read the provider’s API key. Check your credentials in AI Settings."}
+			return ai.TurnResult{}, &ai.SettingsError{Message: "Could not read the provider’s API key. Check your credentials in AI Settings."}
 		}
 	}
 	client, e := ai.NewClient(p.Provider, cfg, secret)
 	if e != nil {
-		return "", e
+		return ai.TurnResult{}, e
 	}
 	if b.config != cfg || b.provider != p.Provider || b.server != server {
 		b.agent.RestartSession()

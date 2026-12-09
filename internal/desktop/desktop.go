@@ -19,6 +19,9 @@ import (
 )
 
 type view = map[string]any
+
+var errOperationBusy = errors.New("another operation is running")
+
 type activeTask struct {
 	window     application.Window
 	cancel     context.CancelFunc
@@ -65,7 +68,7 @@ func (d *Desktop) startTask(ctx context.Context, isAI, query bool) (context.Cont
 	defer d.mu.Unlock()
 	if d.clearWebData || (d.task != nil && !(query && d.task.ai)) ||
 		(!isAI && !query && len(d.queries) > 0) || (query && d.queries[w.ID()] != nil) {
-		return nil, nil, nil, errors.New("another operation is running")
+		return nil, nil, nil, errOperationBusy
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	t := &activeTask{window: w, cancel: cancel, ai: isAI}
@@ -180,6 +183,9 @@ func (d *Desktop) progress(s string) {
 func (d *Desktop) Chat(ctx context.Context, text string) (view, error) {
 	ctx, t, finish, e := d.begin(ctx, true)
 	if e != nil {
+		if errors.Is(e, errOperationBusy) {
+			return view{"ok": false, "error": chatFailure(e)}, nil
+		}
 		return nil, e
 	}
 	defer finish()
@@ -207,28 +213,28 @@ func (d *Desktop) Chat(ctx context.Context, text string) (view, error) {
 		}
 	})
 	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(e, context.Canceled) {
-		return view{"ok": true, "text": ai.StoppedText, "stoppedBecause": "aborted"}, nil
-	}
-	if e != nil {
+		result.Text, result.StoppedBecause = ai.StoppedText, "aborted"
+	} else if e != nil {
 		return view{"ok": false, "error": chatFailure(e)}, nil
 	}
-	return view{"ok": true, "text": result, "stoppedBecause": "done"}, nil
+	return view{"ok": true, "text": result.Text, "stoppedBecause": result.StoppedBecause, "steps": result.Steps}, nil
 }
 
 func chatFailure(err error) view {
-	detail := view{"kind": "error", "message": logging.RedactSecrets(err.Error())}
+	detail := view{"kind": ai.FailureKind(err), "message": logging.RedactSecrets(err.Error())}
 	var contextErr *settings.ContextError
 	var historyChoice *backend.HistoryChoiceRequired
-	var configErr *ai.SettingsError
-	var providerErr *ai.ProviderHTTPError
 	switch {
+	case errors.Is(err, errOperationBusy):
+		detail["kind"] = "busy"
+		detail["message"] = "Another operation is running. Wait for it to finish and try again."
 	case errors.As(err, &contextErr):
 		detail["kind"] = "settings"
 		detail["contextField"] = contextErr.Field
-	case errors.As(err, &historyChoice), errors.As(err, &configErr):
+	case errors.As(err, &historyChoice):
 		detail["kind"] = "settings"
-	case errors.As(err, &providerErr):
-		detail["kind"] = providerErr.Kind()
+	case errors.Is(err, context.DeadlineExceeded):
+		detail["message"] = "The provider did not respond in time. Try again."
 	}
 	return detail
 }

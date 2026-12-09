@@ -59,7 +59,7 @@ func (c *Client) TestConnection(ctx context.Context) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", errors.New("provider connection failed")
+		return "", errProviderConnection
 	}
 	defer res.Body.Close()
 	unverified := fmt.Sprintf("Server reachable. Model %q could not be verified.", c.model)
@@ -67,7 +67,12 @@ func (c *Client) TestConnection(ctx context.Context) (string, error) {
 		return unverified, nil
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return "", fmt.Errorf("provider HTTP %d", res.StatusCode)
+		failure, body := providerHTTPFailure(res)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		_, failure.retryAfter, _, _, failure.quotaHint = resolveRetryPlan(res.StatusCode, res.Header.Get("Retry-After"), body, 0, c.retryBaseDelay)
+		return "", &failure
 	}
 	var v object
 	if json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&v) != nil {

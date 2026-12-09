@@ -1,9 +1,12 @@
 package ai
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"regexp"
@@ -16,6 +19,32 @@ import (
 type SettingsError struct{ Message string }
 
 func (e *SettingsError) Error() string { return e.Message }
+
+type classifiedError struct{ kind, message string }
+
+func (e *classifiedError) Kind() string  { return e.kind }
+func (e *classifiedError) Error() string { return e.message }
+
+var (
+	ErrBusy               = &classifiedError{kind: "busy", message: "The assistant is still working on the previous request."}
+	errProviderConnection = &classifiedError{kind: "network", message: "Could not connect to the provider. Check the server address and try again."}
+)
+
+// FailureKind identifies request errors that the UI can report or act on.
+func FailureKind(err error) string {
+	var classified interface{ Kind() string }
+	var setting *SettingsError
+	switch {
+	case errors.As(err, &classified):
+		return classified.Kind()
+	case errors.As(err, &setting):
+		return "settings"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "network"
+	default:
+		return "unexpected"
+	}
+}
 
 // ProviderHTTPError preserves the HTTP status and safe retry/quota metadata without exposing raw response bodies.
 type ProviderHTTPError struct {
@@ -133,6 +162,23 @@ func isContextLimit(err error) bool {
 	return errors.As(err, &provider) && provider.contextLimit
 }
 
+func providerHTTPFailure(res *http.Response) (ProviderHTTPError, []byte) {
+	failure := ProviderHTTPError{Status: res.StatusCode}
+	readDetails := failure.Status == http.StatusBadRequest || failure.Status == http.StatusRequestEntityTooLarge || failure.Status == http.StatusUnprocessableEntity
+	if !readDetails && failure.Status != http.StatusTooManyRequests && failure.Status < http.StatusInternalServerError {
+		return failure, nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 8192))
+	if readDetails {
+		failure.contextLimit = contextLimitMessage.Match(body)
+	}
+	if failure.Status == http.StatusBadRequest {
+		detail := bytes.ToLower(body)
+		failure.invalidKey = bytes.Contains(detail, []byte("api_key_invalid")) || bytes.Contains(detail, []byte("api key not valid"))
+	}
+	return failure, body
+}
+
 func (e *ProviderHTTPError) Kind() string {
 	switch {
 	case e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden || e.invalidKey:
@@ -141,8 +187,12 @@ func (e *ProviderHTTPError) Kind() string {
 		return "not_found"
 	case e.Status == http.StatusTooManyRequests:
 		return "rate_limit"
+	case e.contextLimit:
+		return "context_length"
+	case e.Status >= http.StatusInternalServerError:
+		return "server"
 	default:
-		return "error"
+		return "bad_request"
 	}
 }
 
@@ -162,7 +212,11 @@ func (e *ProviderHTTPError) Error() string {
 			hint = " [" + e.quotaHint + "]"
 		}
 		return fmt.Sprintf("The provider’s rate limit or quota was reached (HTTP 429). %s, or switch providers in AI Settings.%s", wait, hint)
+	case "context_length":
+		return "The input exceeds the provider’s context window. Shorten your request or start a new chat."
+	case "server":
+		return fmt.Sprintf("The provider is having trouble (HTTP %d). Try again in a minute or switch providers in AI Settings.", e.Status)
 	default:
-		return fmt.Sprintf("provider HTTP %d", e.Status)
+		return fmt.Sprintf("The provider rejected the request (HTTP %d). Check the model and server address in AI Settings.", e.Status)
 	}
 }

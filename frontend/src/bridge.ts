@@ -66,7 +66,7 @@ const bridge: DesktopAPI = {
                 const message = await Native.TestConnection({type:'',apiKey:'',...options});
                 return {ok:true,message};
             }
-            catch(error) { return {ok:false,message:String(error)}; }
+            catch(error) { return {ok:false,message:error instanceof Error ? error.message : String(error)}; }
         },
         send: async text => { await pendingSettings; return result(Native.Chat(text)); },
         reset: Native.Reset,

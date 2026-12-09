@@ -113,9 +113,9 @@ func TestEmptyReplyRetriesOnce(t *testing.T) {
 		}
 		return Message{Text: "Here is the answer."}, nil
 	})
-	text, err := agent.Turn(t.Context(), provider, nil, "What formats are supported?", "risky", nil, nil)
-	if err != nil || attempts != 2 || text != "Here is the answer." {
-		t.Fatal(text, attempts, err)
+	result, err := agent.Turn(t.Context(), provider, nil, "What formats are supported?", "risky", nil, nil)
+	if err != nil || attempts != 2 || result.Steps != attempts || result.StoppedBecause != "done" || result.Text != "Here is the answer." {
+		t.Fatal(result, attempts, err)
 	}
 	if len(agent.history) != 2 || agent.history[0].Text != "What formats are supported?" {
 		t.Fatal(agent.history)
@@ -191,7 +191,7 @@ func TestConversionCleanupKeepsExistingFilesAndRequiresConfirmation(t *testing.T
 		answer <- false
 		return answer
 	}, nil)
-	if err != nil || !asked || !strings.Contains(reply, "denied") {
+	if err != nil || !asked || !strings.Contains(reply.Text, "denied") {
 		t.Fatal(reply, asked, err)
 	}
 }
@@ -232,7 +232,7 @@ func TestDeletePlaceholdersRequireAnInferredSelectionAndConfirmation(t *testing.
 				if recoverFiles {
 					want = "denied"
 				}
-				if err != nil || asked != recoverFiles || !strings.Contains(got, want) {
+				if err != nil || asked != recoverFiles || !strings.Contains(got.Text, want) {
 					t.Fatal(got, asked, err)
 				}
 				if data, err := os.ReadFile(path); err != nil || string(data) != "keep" {
@@ -321,8 +321,8 @@ func TestStepLimitAndTruncatedToolResults(t *testing.T) {
 		return Message{Calls: []Call{{"fixture", tool.Name, json.RawMessage(`{}`)}}}, nil
 	})
 	var agent Agent
-	text, err := agent.Turn(t.Context(), provider, []Tool{tool}, "Read", "never", nil, nil)
-	if err != nil || calls != 8 || !strings.Contains(text, "stopped after 8 steps") {
-		t.Fatal(text, calls, err)
+	result, err := agent.Turn(t.Context(), provider, []Tool{tool}, "Read", "never", nil, nil)
+	if err != nil || calls != 8 || result.Steps != calls || result.StoppedBecause != "max_steps" || !strings.Contains(result.Text, "stopped after 8 steps") {
+		t.Fatal(result, calls, err)
 	}
 }

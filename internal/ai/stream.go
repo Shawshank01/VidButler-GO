@@ -3,16 +3,15 @@ package ai
 import (
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"sort"
 	"strings"
 )
 
-var invalid = errors.New("invalid or incomplete provider response")
-var streamInterrupted = errors.New("provider stream interrupted")
-var emptyReply = errors.New("the model returned an empty response")
+var invalid = &classifiedError{kind: "bad_response", message: "The provider returned an invalid or incomplete response."}
+var streamInterrupted = &classifiedError{kind: "network", message: "The connection to the provider was interrupted."}
+var emptyReply = &classifiedError{kind: "bad_response", message: "The model returned an empty response."}
 
 type fragment struct{ id, name, args string }
 type streamState struct {

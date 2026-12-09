@@ -59,7 +59,8 @@ func TestMacCookieGuidance(t *testing.T) {
 			})
 			var agent Agent
 			tools := MediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: t.TempDir(), Browser: "brave"})
-			reply, err := agent.Turn(ctx, provider, tools, "Check "+url, "never", nil, nil)
+			result, err := agent.Turn(ctx, provider, tools, "Check "+url, "never", nil, nil)
+			reply := result.Text
 			if err != nil || calls != tc.calls || strings.Contains(reply, "/private/cookies") {
 				t.Fatal(reply, calls, err)
 			}

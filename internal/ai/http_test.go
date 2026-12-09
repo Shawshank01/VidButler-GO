@@ -19,17 +19,23 @@ import (
 
 func TestProviderErrorRouting(t *testing.T) {
 	for _, tc := range []struct {
-		status     int
-		body, kind string
+		status             int
+		body, kind, advice string
 	}{
-		{401, "private-key", "auth"},
-		{403, "private-key", "auth"},
-		{400, `{"error":{"code":"API_KEY_INVALID","message":"private-key"}}`, "auth"},
-		{404, "private-key", "not_found"},
-		{429, "private-key", "rate_limit"},
+		{401, "private-key", "auth", "Check your API key"},
+		{403, "private-key", "auth", "Check your API key"},
+		{400, `{"error":{"code":"API_KEY_INVALID","message":"private-key"}}`, "auth", "Check your API key"},
+		{400, "private-key", "bad_request", "Check the model and server address"},
+		{413, "private-key: maximum context length exceeded", "context_length", "Shorten your request"},
+		{404, "private-key", "not_found", "Check the model and server address"},
+		{429, "private-key", "rate_limit", "Wait"},
+		{503, "private-key", "server", "Try again in a minute"},
 	} {
 		t.Run(tc.kind+" "+strconv.Itoa(tc.status), func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.status == 429 && r.URL.Path == "/api/tags" {
+					w.Header().Set("Retry-After", "2.5")
+				}
 				w.WriteHeader(tc.status)
 				io.WriteString(w, tc.body)
 			}))
@@ -38,11 +44,18 @@ func TestProviderErrorRouting(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = c.Chat(t.Context(), nil, nil, nil)
-			var failure *ProviderHTTPError
-			if !errors.As(err, &failure) || failure.Status != tc.status || failure.Kind() != tc.kind ||
-				strings.Contains(failure.Error(), "private-key") {
-				t.Fatal(err)
+			c.retryBaseDelay = time.Millisecond
+			_, chatErr := c.Chat(t.Context(), nil, nil, nil)
+			_, checkErr := c.TestConnection(t.Context())
+			for _, err := range []error{chatErr, checkErr} {
+				var failure *ProviderHTTPError
+				if !errors.As(err, &failure) || failure.Status != tc.status || FailureKind(err) != tc.kind ||
+					strings.Contains(err.Error(), "private-key") || !strings.Contains(err.Error(), tc.advice) {
+					t.Fatal(err)
+				}
+			}
+			if tc.status == 429 && !strings.Contains(checkErr.Error(), "Wait 3 s") {
+				t.Fatal(checkErr)
 			}
 		})
 	}

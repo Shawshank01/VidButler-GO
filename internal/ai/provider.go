@@ -170,8 +170,7 @@ func (c *Client) chat(ctx context.Context, system string, h []Message, tools []D
 		res, e := c.http.Do(req)
 		status := 0
 		after := ""
-		invalidKey := false
-		contextLimit := false
+		var failure ProviderHTTPError
 		var bodySnippet []byte
 		if e == nil {
 			status = res.StatusCode
@@ -179,6 +178,9 @@ func (c *Client) chat(ctx context.Context, system string, h []Message, tools []D
 				if geminiFallback || strings.Contains(res.Header.Get("Content-Type"), "application/json") && c.id != "ollama" {
 					reply, err := c.document(res.Body, onText)
 					res.Body.Close()
+					if ctx.Err() != nil {
+						return Message{}, ctx.Err()
+					}
 					return reply, err
 				}
 				emitted := false
@@ -204,26 +206,20 @@ func (c *Client) chat(ctx context.Context, system string, h []Message, tools []D
 				}
 				return reply, err
 			}
-			if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge || status == http.StatusUnprocessableEntity || status == http.StatusTooManyRequests || status >= http.StatusInternalServerError {
-				bodySnippet, _ = io.ReadAll(io.LimitReader(res.Body, 8192))
-				detail := bytes.ToLower(bodySnippet)
-				contextLimit = contextLimitMessage.Match(bodySnippet)
-				invalidKey = status == http.StatusBadRequest && (bytes.Contains(detail, []byte("api_key_invalid")) || bytes.Contains(detail, []byte("api key not valid")))
-				if status == http.StatusBadRequest && !contextLimit && !invalidKey && (payload["generation_config"] != nil || payload["generationConfig"] != nil) && bytes.Contains(detail, []byte("thinking")) {
-					res.Body.Close()
-					delete(payload, "generation_config")
-					delete(payload, "generationConfig")
-					body, e = json.Marshal(payload)
-					if e != nil {
-						return Message{}, e
-					}
-					// The request without thinking settings has its own transient retry.
-					attempts = 0
-					continue
-				}
-			}
+			failure, bodySnippet = providerHTTPFailure(res)
 			after = res.Header.Get("Retry-After")
 			res.Body.Close()
+			if status == http.StatusBadRequest && !failure.contextLimit && !failure.invalidKey && (payload["generation_config"] != nil || payload["generationConfig"] != nil) && bytes.Contains(bytes.ToLower(bodySnippet), []byte("thinking")) {
+				delete(payload, "generation_config")
+				delete(payload, "generationConfig")
+				body, e = json.Marshal(payload)
+				if e != nil {
+					return Message{}, e
+				}
+				// The request without thinking settings has its own transient retry.
+				attempts = 0
+				continue
+			}
 		}
 		if ctx.Err() != nil {
 			return Message{}, ctx.Err()
@@ -238,15 +234,10 @@ func (c *Client) chat(ctx context.Context, system string, h []Message, tools []D
 		delay, explicitRetryAfter, _, ok, quotaHint := resolveRetryPlan(status, after, bodySnippet, attempts, c.retryBaseDelay)
 		if geminiFallback || attempts >= maxRetries || !ok {
 			if status == 0 {
-				return Message{}, errors.New("provider connection failed")
+				return Message{}, errProviderConnection
 			}
-			return Message{}, &ProviderHTTPError{
-				Status:       status,
-				invalidKey:   invalidKey,
-				contextLimit: contextLimit,
-				retryAfter:   explicitRetryAfter,
-				quotaHint:    quotaHint,
-			}
+			failure.retryAfter, failure.quotaHint = explicitRetryAfter, quotaHint
+			return Message{}, &failure
 		}
 		attempts++
 		reason := "temporary provider failure"
@@ -307,7 +298,7 @@ func (c *Client) stream(r io.Reader, onText func(string)) (Message, error) {
 		return Message{}, streamInterrupted
 	}
 	if reader.N == 0 {
-		return Message{}, errors.New("provider response too large")
+		return Message{}, &classifiedError{kind: "bad_response", message: "Provider response too large."}
 	}
 	if e := dispatch(); e != nil {
 		return Message{}, e

@@ -53,7 +53,7 @@ func TestSendValidatesSavedMediaContextBeforeCallingProvider(t *testing.T) {
 				if !errors.As(err, &invalid) || invalid.Field != tc.field || len(requests) != 0 {
 					t.Fatal(reply, err)
 				}
-			} else if err != nil || reply != "Ready." || len(requests) != 1 {
+			} else if err != nil || reply.Text != "Ready." || len(requests) != 1 {
 				t.Fatal(reply, err)
 			} else {
 				<-requests
@@ -194,7 +194,7 @@ func TestConfiguredTurn(t *testing.T) {
 		ch <- a.Name == "list_downloads"
 		return ch
 	}, func(s string) { streamed.WriteString(s) })
-	if e != nil || requests != 2 || reply != streamed.String() || reply != "Found the file." {
+	if e != nil || requests != 2 || reply.Text != streamed.String() || reply.Text != "Found the file." {
 		t.Fatal(requests, reply, e)
 	}
 }
