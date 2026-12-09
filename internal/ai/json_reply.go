@@ -28,36 +28,33 @@ func (c *Client) document(body io.Reader, onText func(string)) (Message, error) 
 		}
 	case "vertex-ai", "ollama":
 		event = doc
-	case "cohere", "openai-compatible":
-		var m object
-		if c.id == "cohere" {
-			m = obj(doc["message"])
-			if doc["finish_reason"] == "ERROR" || doc["finish_reason"] == "TIMEOUT" {
-				return Message{}, invalid
+	case "cohere":
+		m := obj(doc["message"])
+		if doc["finish_reason"] == "ERROR" || doc["finish_reason"] == "TIMEOUT" {
+			return Message{}, invalid
+		}
+		for _, v := range list(m["content"]) {
+			p := obj(v)
+			if p["type"] == "text" {
+				s.emit(str(p["text"]))
 			}
-			for _, v := range list(m["content"]) {
-				p := obj(v)
-				if p["type"] == "text" {
-					s.emit(str(p["text"]))
-				}
-			}
-		} else {
-			choices := list(doc["choices"])
-			if len(choices) == 0 {
-				return Message{}, invalid
-			}
-			ch := obj(choices[0])
-			if ch["finish_reason"] != "stop" && ch["finish_reason"] != "tool_calls" {
-				return Message{}, invalid
-			}
-			m = obj(ch["message"])
-			s.emit(str(m["content"]))
 		}
 		for i, v := range list(m["tool_calls"]) {
 			tc := obj(v)
 			f := obj(tc["function"])
 			s.calls[i] = &fragment{str(tc["id"]), str(f["name"]), arguments(f["arguments"])}
 		}
+		s.done = true
+	case "openai-compatible":
+		choices := list(doc["choices"])
+		if len(choices) == 0 {
+			return Message{}, invalid
+		}
+		message := obj(obj(choices[0])["message"])
+		if message == nil {
+			return Message{}, invalid
+		}
+		s.completionDelta(message)
 		s.done = true
 	default:
 		return Message{}, errors.New("unknown provider")

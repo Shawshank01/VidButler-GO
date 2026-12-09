@@ -261,13 +261,18 @@ func (c *Client) stream(r io.Reader, onText func(string)) (Message, error) {
 	sc.Buffer(make([]byte, 4096), limit)
 	s := newStream(c.id, onText)
 	var lines []string
+	doneMarker := false
 	dispatch := func() error {
 		if len(lines) == 0 {
 			return nil
 		}
 		data := strings.Join(lines, "\n")
 		lines = nil
-		if data == "[DONE]" {
+		if strings.TrimSpace(data) == "[DONE]" {
+			if c.id == "openai-compatible" {
+				s.done = true
+				doneMarker = true
+			}
 			return nil
 		}
 		return s.event([]byte(data))
@@ -283,6 +288,9 @@ func (c *Client) stream(r io.Reader, onText func(string)) (Message, error) {
 		} else if line == "" {
 			if e := dispatch(); e != nil {
 				return Message{}, e
+			}
+			if doneMarker {
+				break
 			}
 		} else if strings.HasPrefix(line, "data:") {
 			lines = append(lines, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))

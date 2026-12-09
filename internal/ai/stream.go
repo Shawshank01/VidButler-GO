@@ -1,9 +1,11 @@
 package ai
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 )
@@ -22,6 +24,11 @@ type streamState struct {
 	interaction string
 	done        bool
 	pending     map[int]bool
+
+	completionIDs       map[string]int
+	completionPositions []int
+	completionLast      int
+	completionNext      int
 }
 
 func newStream(id string, f func(string)) *streamState {
@@ -58,6 +65,99 @@ func (s *streamState) call(i int) *fragment {
 	}
 	return f
 }
+
+func (s *streamState) completionDelta(delta object) {
+	s.emit(str(delta["content"]))
+	for _, value := range list(delta["content"]) {
+		s.emit(first(str(value), str(obj(value)["text"])))
+	}
+
+	calls := list(delta["tool_calls"])
+	if legacy := obj(delta["function_call"]); len(calls) == 0 && legacy != nil {
+		calls = []any{object{"index": float64(0), "function": legacy}}
+	}
+	if len(calls) == 0 {
+		return
+	}
+	if s.completionIDs == nil {
+		s.completionIDs = map[string]int{}
+	}
+
+	// Reserve explicit indices and known IDs before assigning unlabelled parallel calls.
+	indices := make([]int, len(calls))
+	used := make(map[int]bool, len(calls))
+	for position, v := range calls {
+		tc := obj(v)
+		i := -1
+		if index, ok := tc["index"].(float64); ok && index >= 0 && index < math.MaxInt32 && math.Trunc(index) == index {
+			i = int(index)
+		} else if index, ok := s.completionIDs[str(tc["id"])]; ok {
+			i = index
+		}
+		indices[position] = i
+		if i >= 0 {
+			used[i] = true
+			s.completionNext = max(s.completionNext, i+1)
+		}
+	}
+	for position, v := range calls {
+		tc := obj(v)
+		fn := obj(tc["function"])
+		id := str(tc["id"])
+		name := first(str(fn["name"]), str(tc["name"]))
+		i := indices[position]
+		if i < 0 {
+			i = s.completionLast
+			if len(calls) > 1 {
+				i = position
+				if position < len(s.completionPositions) {
+					i = s.completionPositions[position]
+				}
+			}
+			previous := s.calls[i]
+			newID := previous != nil && previous.id != "" && id != "" && id != previous.id
+			// A new name after complete arguments can start another unindexed call.
+			newName := len(calls) == 1 && previous != nil && previous.name != "" && name != "" &&
+				!strings.HasPrefix(name, previous.name) && !strings.HasPrefix(previous.name, name) &&
+				json.Valid([]byte(previous.args))
+			if used[i] || newID || newName {
+				i = s.completionNext
+			}
+			indices[position] = i
+			used[i] = true
+		}
+		s.completionLast = i
+		s.completionNext = max(s.completionNext, i+1)
+		call := s.call(i)
+		if id != "" && id != call.id {
+			delete(s.completionIDs, call.id)
+			call.id = id
+			s.completionIDs[id] = i
+		}
+		if strings.HasPrefix(name, call.name) {
+			call.name = name
+		} else if !strings.HasPrefix(call.name, name) {
+			call.name += name
+		}
+		args := fn["arguments"]
+		if args == nil {
+			args = fn["args"]
+		}
+		if args == nil {
+			args = tc["arguments"]
+		}
+		switch args := args.(type) {
+		case string:
+			call.args += args
+		case map[string]any:
+			call.args = arguments(args)
+		}
+	}
+	if len(calls) > 1 {
+		s.completionPositions = indices
+	}
+}
+
 func (s *streamState) event(data []byte) error {
 	var e object
 	if err := json.Unmarshal(data, &e); err != nil || e == nil {
@@ -88,20 +188,8 @@ func (s *streamState) event(data []byte) error {
 			return nil
 		}
 		ch := obj(choices[0])
-		part := obj(ch["delta"])
-		s.emit(str(part["content"]))
-		for _, v := range list(part["tool_calls"]) {
-			tc := obj(v)
-			call := s.call(idx(tc["index"]))
-			fn := obj(tc["function"])
-			call.id += str(tc["id"])
-			call.name += str(fn["name"])
-			call.args += str(fn["arguments"])
-		}
-		if reason := str(ch["finish_reason"]); reason != "" {
-			if reason != "stop" && reason != "tool_calls" {
-				return invalid
-			}
+		s.completionDelta(obj(ch["delta"]))
+		if str(ch["finish_reason"]) != "" {
 			s.done = true
 		}
 	case "cohere":
@@ -145,7 +233,7 @@ func (s *streamState) event(data []byte) error {
 			for _, v := range list(resp["output"]) {
 				o := obj(v)
 				if o["type"] == "function_call" {
-					s.calls[len(s.calls)] = &fragment{str(o["call_id"]), str(o["name"]), arguments(o["arguments"])}
+					s.calls[len(s.calls)] = &fragment{first(str(o["call_id"]), str(o["id"])), str(o["name"]), arguments(o["arguments"])}
 				}
 				for _, p := range list(o["content"]) {
 					if obj(p)["type"] == "output_text" {
@@ -244,16 +332,20 @@ func (s *streamState) finish() (Message, error) {
 	seen := map[string]bool{}
 	for _, i := range indices {
 		f := s.calls[i]
+		id := f.id
+		if id == "" && (s.id == "openai-compatible" || s.id == "xai" || s.id == "gemini") {
+			id = "call_" + rand.Text()
+		}
 		args := first(f.args, "{}")
 		var o object
-		if f.id == "" || seen[f.id] || f.name == "" {
+		if id == "" || seen[id] || strings.TrimSpace(f.name) == "" {
 			return Message{}, invalid
 		}
 		if json.Unmarshal([]byte(args), &o) != nil || o == nil {
 			args = "{}"
 		}
-		seen[f.id] = true
-		m.Calls = append(m.Calls, Call{f.id, f.name, json.RawMessage(args)})
+		seen[id] = true
+		m.Calls = append(m.Calls, Call{id, f.name, json.RawMessage(args)})
 	}
 	return m, nil
 }
