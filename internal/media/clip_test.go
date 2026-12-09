@@ -78,7 +78,7 @@ case "$*" in
       *aac_at*) printf 'Unknown encoder aac_at\n' >&2; exit 1 ;;
     esac ;;
 esac
-: > clip.out
+printf 'clip fixture\n' > clip.out
 `
 	if err := os.WriteFile(filepath.Join(toolsDir, "yt-dlp"), []byte(script), 0700); err != nil {
 		t.Fatal(err)

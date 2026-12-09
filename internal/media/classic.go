@@ -269,10 +269,17 @@ func (r *Runner) classicTransfer(ctx context.Context, c Context, root *os.Root, 
 			if !entry.Type().IsRegular() || !part.MatchString(n) {
 				continue
 			}
+			staged := filepath.Join(filepath.Base(dir), n)
+			if _, e := statStagedOutput(root, staged); e != nil {
+				if errors.Is(e, errNoOutput) {
+					continue
+				}
+				return nil, nil, e
+			}
 			if old := resumed[n]; old != nil {
 				now, e := root.Lstat(n)
 				if e == nil && os.SameFile(old, now) {
-					if e = root.Rename(filepath.Join(filepath.Base(dir), n), n); e != nil {
+					if e = root.Rename(staged, n); e != nil {
 						return nil, nil, e
 					}
 				}

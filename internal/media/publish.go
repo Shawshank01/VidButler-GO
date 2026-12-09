@@ -19,17 +19,29 @@ func removeSame(root *os.Root, name string, created os.FileInfo) {
 		_ = root.Remove(name)
 	}
 }
+
+func statStagedOutput(root *os.Root, path string) (os.FileInfo, error) {
+	st, err := root.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("invalid staged output")
+	}
+	if st.Size() == 0 {
+		return nil, errNoOutput
+	}
+	return st, nil
+}
+
 func publish(ctx context.Context, root *os.Root, stage, name string) (os.FileInfo, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
 	rel := filepath.Join(filepath.Base(stage), name)
-	st, e := root.Lstat(rel)
+	st, e := statStagedOutput(root, rel)
 	if e != nil {
 		return nil, e
-	}
-	if !st.Mode().IsRegular() {
-		return nil, errors.New("invalid staged output")
 	}
 	if e = root.Link(rel, name); e == nil {
 		return st, nil
@@ -158,6 +170,10 @@ func publishBatch(ctx context.Context, root *os.Root, dir string, files []os.Dir
 		if !validName(name) || !f.Type().IsRegular() {
 			return nil, errors.New("unexpected output")
 		}
+		staged := filepath.Join(filepath.Base(dir), name)
+		if _, e := statStagedOutput(root, staged); e != nil {
+			return nil, e
+		}
 		st, e := root.Lstat(name)
 		switch {
 		case pinned != nil && *pinned != nil && name == (*pinned).Name():
@@ -170,7 +186,7 @@ func publishBatch(ctx context.Context, root *os.Root, dir string, files []os.Dir
 		case e == nil && st.Mode().IsRegular() && refresh != nil && refresh(name):
 			replacements = append(replacements, replacement{name, st})
 		case e == nil && st.Mode().IsRegular() && reused != nil:
-			same, err := matchesOutput(ctx, root, filepath.Join(filepath.Base(dir), name), name, st)
+			same, err := matchesOutput(ctx, root, staged, name, st)
 			if err != nil {
 				return nil, err
 			}
@@ -219,7 +235,7 @@ func publishBatch(ctx context.Context, root *os.Root, dir string, files []os.Dir
 	}
 	for i, r := range replacements {
 		staged := filepath.Join(filepath.Base(dir), r.name)
-		installed, e := root.Lstat(staged)
+		installed, e := statStagedOutput(root, staged)
 		if e != nil {
 			return nil, e
 		}
