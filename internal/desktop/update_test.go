@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
@@ -53,6 +54,49 @@ func TestAppUpdateCheck(t *testing.T) {
 			}
 			if tt.wantError && (result.Message == "" || result.ReleaseURL != releasesPage) {
 				t.Fatalf("failed check = %+v", result)
+			}
+		})
+	}
+}
+
+func TestAppUpdateLaunchCheck(t *testing.T) {
+	for _, tt := range []struct {
+		name                 string
+		pkg                  packaging
+		onLaunch, skipLaunch bool
+		wantCheck            bool
+	}{
+		{name: "packaged without installer", pkg: packaging{installed: true}, onLaunch: true, wantCheck: true},
+		{name: "launch opt-out", pkg: packaging{installed: true}, onLaunch: true, skipLaunch: true},
+		{name: "manual check with launch opt-out", pkg: packaging{installed: true}, skipLaunch: true, wantCheck: true},
+		{name: "Microsoft Store launch", pkg: packaging{installed: true, store: true}, onLaunch: true},
+		{name: "development launch", onLaunch: true},
+		{name: "development manual check", wantCheck: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			skip := ""
+			if tt.skipLaunch {
+				skip = "1"
+			}
+			t.Setenv("VIDBUTLER_SKIP_LAUNCH_UPDATE_CHECK", skip)
+			var requested atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requested.Store(true)
+				fmt.Fprint(w, `{"tag_name":"v5.5.0","body":"Release notes"}`)
+			}))
+			defer server.Close()
+			d := Desktop{
+				build:     BuildInfo{Version: "5.4.1"},
+				packaging: tt.pkg,
+				updates:   &appUpdates{current: "5.4.1", client: server.Client(), endpoint: server.URL},
+			}
+			result := d.CheckAppUpdate(t.Context(), tt.onLaunch)
+			if requested.Load() != tt.wantCheck || result.Supported != tt.wantCheck || result.HasUpdate != tt.wantCheck ||
+				result.InstallSupported || result.Error {
+				t.Fatalf("check = %+v, request sent: %t", result, requested.Load())
+			}
+			if tt.wantCheck && (result.Version != "5.5.0" || result.ReleaseURL != releasesPage+"/tag/v5.5.0" || result.ReleaseNotes != "Release notes") {
+				t.Fatalf("available release = %+v", result)
 			}
 		})
 	}

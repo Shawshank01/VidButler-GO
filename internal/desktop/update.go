@@ -90,7 +90,7 @@ func initInstaller(native *updater.Updater, build BuildInfo, pkg packaging) (upd
 }
 
 func (d *Desktop) CheckAppUpdate(ctx context.Context, onLaunch bool) UpdateCheck {
-	if d.packaging.store || (onLaunch && (d.updates.installer == nil || os.Getenv("VIDBUTLER_SKIP_LAUNCH_UPDATE_CHECK") == "1")) {
+	if d.packaging.store || (onLaunch && (!d.packaging.installed || os.Getenv("VIDBUTLER_SKIP_LAUNCH_UPDATE_CHECK") == "1")) {
 		return UpdateCheck{CurrentVersion: d.build.Version, ReleaseURL: releasesPage}
 	}
 	return d.updates.check(ctx)

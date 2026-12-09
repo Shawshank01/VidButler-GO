@@ -181,7 +181,25 @@ func nativeSmoke() error {
  if(info.version!==` + fmt.Sprintf("%q", build.Version) + `||info.version!==await window.vidButler.getCurrentVersion()||info.isPackaged||Object.keys(info.bundledTools).length)throw Error('native app info: '+JSON.stringify(info));
  await wait(()=>$('confirmModal').style.display==='flex','first-run folder prompt');
  if($('confirmSecondaryBtn').hidden)throw Error('folder picker choice missing');
- $('confirmCancelBtn').click();
+ const api=window.vidButler, checkAppUpdate=api.checkAppUpdate, openExternal=api.openExternal;
+ const releaseUrl=info.repository+'/releases/tag/v999.0.0';
+ let openedRelease='';
+ try {
+  api.checkAppUpdate=async onLaunch=>{
+   if(onLaunch!==true)throw Error('expected a launch update check');
+   return {supported:true,installSupported:false,hasUpdate:true,currentVersion:info.version,version:'999.0.0',releaseUrl,releaseNotes:'Launch update fixture'};
+  };
+  api.openExternal=async url=>{openedRelease=url;return true};
+  $('confirmCancelBtn').click();
+  await wait(()=>$('updateModal').style.display==='flex','launch update prompt');
+  if($('updateModalLatestVersion').textContent!=='999.0.0'||$('updateModalNotes').textContent!=='Launch update fixture'||
+   $('updateModalActionBtn').textContent!==window.UiLanguage.text('openReleases'))throw Error('launch update release details');
+  $('updateModalActionBtn').click();
+  await wait(()=>openedRelease===releaseUrl,'open release from launch update');
+ } finally {
+  api.checkAppUpdate=checkAppUpdate;
+  api.openExternal=openExternal;
+ }
  $('appInfoBtn').click();await wait(()=>$('appInfoModal').style.display==='flex','About dialog');
  if($('appInfoVersion').textContent!=='v'+info.version||$('appInfoGithubLink').textContent!=='Shawshank01/VidButler-GO'||$('checkDependenciesBtn').style.display==='none'||$('bundledToolsSection').style.display!=='none')throw Error('About dialog metadata');
  $('appInfoDoneBtn').click();

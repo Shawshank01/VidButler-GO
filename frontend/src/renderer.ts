@@ -165,7 +165,7 @@ async function checkForAppUpdate(onLaunch = false) {
             window.UiLanguage.label(button, 'checking');
         }
         update = await api.checkAppUpdate(onLaunch);
-        if (onLaunch && (!update.hasUpdate || !update.installSupported)) return;
+        if (onLaunch && !update.hasUpdate) return;
         if (update.error) throw new Error(update.message);
         if (!update.supported) return;
 
