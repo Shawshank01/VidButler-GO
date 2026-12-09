@@ -209,6 +209,12 @@ func nativeSmoke() error {
  const deps=await window.vidButler.checkDependencies();
  if(typeof deps.dependencies?.find(d=>d.name==='ffmpeg')?.hasSubtitlesFilter!=='boolean')throw Error('missing FFmpeg subtitle filter check');
  $('aiSettingsBtn').click();await wait(()=>$('aiSettingsModal').style.display==='flex','settings');
+ const providerOrder=Array.from($('aiProviderSelect').options,option=>option.value).join(',');
+ if(providerOrder!=='cohere,gemini,vertex-ai,xai,ollama,openai-compatible')throw Error('provider order: '+providerOrder);
+ const batchStyle=getComputedStyle($('aiTranscriptInputChars')),modelStyle=getComputedStyle($('aiModelInput'));
+ for(const property of ['backgroundColor','color','borderRadius','height','width']){
+  if(batchStyle[property]!==modelStyle[property])throw Error('transcript batch field '+property);
+ }
  $('aiModelInput').value='fixture-model';$('aiTestBtn').click();
  await wait(()=>$('aiTestResult').textContent.includes('Model "fixture-model" is available.'),'connection test details');
  $('aiSettingsCancelBtn').click();

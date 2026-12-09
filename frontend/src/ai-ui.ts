@@ -53,6 +53,7 @@
         cohere: { url: 'https://dashboard.cohere.com/api-keys', label: 'cohereKeyHelp' }
     };
     const KEYLESS_PROVIDERS = new Set(['ollama']);
+    const PROVIDER_ORDER = ['cohere', 'gemini', 'vertex-ai', 'xai', 'ollama', 'openai-compatible'];
     const EXAMPLE_GROUPS = [
         {
             category: 'exampleDownload',
@@ -731,7 +732,10 @@
     function populateProviderSelect() {
         if (!settings) return;
         els.providerSelect.textContent = '';
-        for (const [id, info] of Object.entries(settings.providers)) {
+        const ids = new Set([...PROVIDER_ORDER, ...Object.keys(settings.providers)]);
+        for (const id of ids) {
+            const info = settings.providers[id];
+            if (!info) continue;
             const option = document.createElement('option');
             option.value = id;
             option.textContent = providerLabel(id, info.label);
