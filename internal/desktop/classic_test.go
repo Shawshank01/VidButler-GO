@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -32,6 +33,68 @@ func TestNeedsDownloadFolder(t *testing.T) {
 				t.Fatalf("needsDownloadFolder = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestInitialFolderCreationFallsBackToPicker(t *testing.T) {
+	for _, choice := range []string{"choose", "dismiss"} {
+		t.Run(choice, func(t *testing.T) {
+			dir := t.TempDir()
+			defaultFolder := filepath.Join(dir, "Downloads")
+			if err := os.WriteFile(defaultFolder, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			profile := filepath.Join(dir, "profile")
+			d := Desktop{profile: profile, core: backend.New(profile, "")}
+			want := ""
+			if choice == "choose" {
+				want = t.TempDir()
+			}
+			picked := false
+			folder, err := d.setInitialDownloadFolder(t.Context(), defaultFolder, "create", func(createErr error) (string, error) {
+				picked = true
+				if createErr == nil {
+					t.Fatal("picker did not receive the default folder error")
+				}
+				return want, nil
+			})
+			if err != nil || !picked || folder != want {
+				t.Fatal(folder, picked, err)
+			}
+			p, err := d.core.Preferences.Read()
+			if err != nil || !p.FolderPrompted || p.Folder != want || needsDownloadFolder(p) {
+				t.Fatal(p, err)
+			}
+		})
+	}
+}
+
+func TestDependenciesKeepResolvedToolsWhenVersionFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixtures")
+	}
+	bin := t.TempDir()
+	for tool, script := range map[string]string{
+		"yt-dlp": "exit 1",
+		"ffmpeg": `case " $* " in
+  *' -version '*) exit 1 ;;
+  *' -filters '*) printf ' ... subtitles V->V Render subtitles\n' ;;
+esac`,
+	} {
+		if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := Desktop{core: backend.New(t.TempDir(), bin)}
+	result := d.Dependencies(t.Context())
+	deps := result["dependencies"].([]view)
+	if result["allInstalled"] != true || len(deps) != 2 || deps[1]["hasSubtitlesFilter"] != true {
+		t.Fatal(result)
+	}
+	for _, dep := range deps {
+		if dep["installed"] != true || dep["version"] != "Version unavailable" {
+			t.Fatal(dep)
+		}
 	}
 }
 

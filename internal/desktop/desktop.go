@@ -36,22 +36,24 @@ type pendingApproval struct {
 }
 
 type Desktop struct {
-	cleanupFolder string
-	cleanupOwner  uint
-	offered       map[string]os.FileInfo
-	reusedFolder  string
-	reusedOwner   uint
-	reused        map[string]os.FileInfo
-	core          *backend.Backend
-	profile       string
-	build         BuildInfo
-	packaging     packaging
-	updates       *appUpdates
-	mu            sync.Mutex
-	profileMu     sync.Mutex
-	task          *activeTask
-	queries       map[uint]*activeTask
-	clearWebData  bool
+	cleanupFolder       string
+	cleanupOwner        uint
+	offered             map[string]os.FileInfo
+	reusedFolder        string
+	reusedOwner         uint
+	reused              map[string]os.FileInfo
+	core                *backend.Backend
+	profile             string
+	build               BuildInfo
+	packaging           packaging
+	updates             *appUpdates
+	clearUpdateProgress func()
+	mu                  sync.Mutex
+	profileMu           sync.Mutex
+	updateCleanup       sync.Mutex
+	task                *activeTask
+	queries             map[uint]*activeTask
+	clearWebData        bool
 }
 
 func window(ctx context.Context) (application.Window, error) {
@@ -454,6 +456,7 @@ func (d *Desktop) TestConnection(ctx context.Context, o Connection) (string, err
 	return logging.RedactSecrets(message, secrets...), nil
 }
 func (d *Desktop) OpenExternal(address string) bool {
+	address = strings.TrimSpace(address)
 	u, e := url.Parse(address)
 	httpURL := e == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil
 	privacy := runtime.GOOS == "darwin" && (address == "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders" ||

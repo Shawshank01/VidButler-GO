@@ -18,8 +18,6 @@ type DownloadResult = MediaOperationResult & {
 
 type ConversionResult = MediaOperationResult & { message: string; tmpFiles: string[]; existingFiles?: string[] };
 
-type QueryResult = { ok: boolean; output: string; error: string };
-
 interface SubtitleTrack {
     code: string;
     name: string;
@@ -66,7 +64,6 @@ interface Invocations {
     'check-app-update': [[onLaunch: boolean], UpdateCheck];
     'download-app-update': [[version: string], void];
     'install-app-update': [[version: string], void];
-    'copy-mac-update-command': [[], boolean];
     'get-current-version': [[], string];
     'get-app-info': [[], AppInfo];
     'delete-local-data': [[], DeleteLocalDataResult];
@@ -77,7 +74,6 @@ interface Invocations {
     'download-with-hardsub': [[options: HardsubOptions], ConversionResult];
     'cancel-command': [[], boolean];
     'delete-temporary-files': [[paths: string[]], void];
-    'get-format-info': [[args: string[]], QueryResult];
     'get-settings': [[], UserSettings];
     'set-settings': [[updates: UserSettings], UserSettings];
     'ai-get-settings': [[], AiSettingsResponse];
@@ -93,7 +89,6 @@ interface Invocations {
 
 export interface IpcEvents {
     'download-progress': string;
-    'download-folder-updated': string;
     'app-update-progress': {
         written: number;
         total: number;

@@ -3,16 +3,18 @@ package desktop
 import (
 	"context"
 	"errors"
-	ui "github.com/Shawshank01/VidButler-GO/frontend"
-	"github.com/Shawshank01/VidButler-GO/internal/media"
-	"github.com/wailsapp/wails/v3/pkg/application"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+
+	ui "github.com/Shawshank01/VidButler-GO/frontend"
+	"github.com/Shawshank01/VidButler-GO/internal/media"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type ClassicRequest struct {
@@ -219,31 +221,26 @@ func (d *Desktop) Cleanup(ctx context.Context, files []string) error {
 	return e
 }
 func (d *Desktop) Dependencies(ctx context.Context) view {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	deps := []view{}
-	missing := []string{}
 	r := d.core.Media
 	dependency := func(tool string) view {
-		path, e := r.ToolPath(tool)
-		version := ""
-		if e == nil {
-			version, e = toolVersion(ctx, tool, path)
+		path, err := r.ToolPath(tool)
+		dep := view{"name": tool, "installed": err == nil, "path": path, "version": ""}
+		if err != nil {
+			return dep
 		}
-		dep := view{"name": tool, "installed": e == nil, "path": path, "version": version}
-		if tool == "ffmpeg" && e == nil {
+		probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		version, _ := toolVersion(probeCtx, tool, path)
+		cancel()
+		if version == "" {
+			version = "Version unavailable"
+		}
+		dep["version"] = version
+		if tool == "ffmpeg" {
 			if supported, err := r.FFmpegSupportsSubtitles(ctx); err == nil {
 				dep["hasSubtitlesFilter"] = supported
 			}
 		}
 		return dep
-	}
-	for _, tool := range []string{"yt-dlp", "ffmpeg"} {
-		dep := dependency(tool)
-		if dep["installed"] != true {
-			missing = append(missing, tool)
-		}
-		deps = append(deps, dep)
 	}
 	managers := []string{"apt", "pacman", "dnf"}
 	switch runtime.GOOS {
@@ -252,16 +249,26 @@ func (d *Desktop) Dependencies(ctx context.Context) view {
 	case "windows":
 		managers = []string{"winget", "choco", "scoop"}
 	}
+	const required = 2
+	tools := append([]string{"yt-dlp", "ffmpeg"}, managers...)
+	results := make([]view, len(tools))
+	var checks sync.WaitGroup
+	for i, tool := range tools {
+		checks.Go(func() { results[i] = dependency(tool) })
+	}
+	checks.Wait()
+	missing := []string{}
+	for i, dep := range results[:required] {
+		if dep["installed"] != true {
+			missing = append(missing, tools[i])
+		}
+	}
 	packageManagers := view{}
-	for _, tool := range managers {
-		dep := dependency(tool)
-		// Some managers, such as Scoop, are exposed as shell scripts or shims.
-		// A resolved executable still indicates availability when version probing fails.
-		dep["installed"] = dep["path"] != ""
-		packageManagers[tool] = dep
+	for i, tool := range managers {
+		packageManagers[tool] = results[required+i]
 	}
 	return view{"success": true, "platform": runtime.GOOS, "allInstalled": len(missing) == 0,
-		"missing": missing, "dependencies": deps, "packageManagers": packageManagers}
+		"missing": missing, "dependencies": results[:required], "packageManagers": packageManagers}
 }
 func (d *Desktop) DeleteData(ctx context.Context) (view, error) {
 	ctx, t, finish, e := d.begin(ctx, false)
@@ -275,6 +282,10 @@ func (d *Desktop) DeleteData(ctx context.Context) (view, error) {
 	}
 	language := ui.ResolveLanguage(p.Language, systemLanguage())
 	translate := func(key string) string { return ui.Translate(language, key) }
+	if !d.updateCleanup.TryLock() {
+		return view{"ok": false, "error": translate("cleanupBusy")}, nil
+	}
+	defer d.updateCleanup.Unlock()
 	dlg := application.Get().Dialog.Warning().SetTitle(translate("deleteLocalData")).SetMessage(
 		translate("deleteLocalDataQuestion") + "\n\n" + translate("deleteLocalDataDetail")).AttachToWindow(t.window)
 	answer := make(chan bool, 2)

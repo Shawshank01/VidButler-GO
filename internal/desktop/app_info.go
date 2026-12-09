@@ -114,7 +114,9 @@ func toolVersion(ctx context.Context, tool, path string) (string, error) {
 	case "port":
 		flag = "version"
 	}
-	data, err := exec.CommandContext(ctx, path, flag).Output()
+	cmd := exec.CommandContext(ctx, path, flag)
+	cmd.WaitDelay = time.Second
+	data, err := cmd.Output()
 	line, _, _ := strings.Cut(string(data), "\n")
 	return strings.TrimSpace(line), err
 }

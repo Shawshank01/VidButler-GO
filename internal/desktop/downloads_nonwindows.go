@@ -8,7 +8,14 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+func showDownloadFolderPicker(w application.Window, title, button string) (string, error) {
+	return application.Get().Dialog.OpenFile().SetTitle(title).SetButtonText(button).
+		CanChooseDirectories(true).CanChooseFiles(false).AttachToWindow(w).PromptForSingleSelection()
+}
 
 func downloadsDirectory(home string) string {
 	if runtime.GOOS == "linux" {

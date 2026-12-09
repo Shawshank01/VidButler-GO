@@ -70,6 +70,8 @@ func NewApp(core *backend.Backend, profile string, handler http.Handler, build B
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{Name: mainWindowName, Title: build.Name, Width: 1080, Height: 800, URL: "/"})
 	d.manageWindow(app, win)
 	if installer != nil {
+		setProgress := nativeUpdateProgress(win)
+		d.clearUpdateProgress = func() { application.InvokeAsync(func() { setProgress(-1) }) }
 		app.OnShutdown(func() {
 			if d.updates.exitState.CompareAndSwap(updateRunning, updateQuitting) {
 				removeStagedUpdate(app.Updater)
@@ -78,6 +80,16 @@ func NewApp(core *backend.Backend, profile string, handler http.Handler, build B
 		app.Event.On(updater.EventDownloadProgress, func(event *application.CustomEvent) {
 			if progress, ok := event.Data.(updater.Progress); ok {
 				emit(win, "app-update-progress", progress)
+				application.InvokeAsync(func() {
+					// Queued updates can arrive after the download has finished.
+					if app.Updater.State() == updater.StateDownloading {
+						fraction := 0.0
+						if progress.Total > 0 {
+							fraction = min(1, max(0, float64(progress.Written)/float64(progress.Total)))
+						}
+						setProgress(fraction)
+					}
+				})
 			}
 		})
 	}

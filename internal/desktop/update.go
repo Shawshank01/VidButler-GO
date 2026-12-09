@@ -186,6 +186,19 @@ func (u *appUpdates) canInstall(release *updater.Release, tag string) bool {
 }
 
 func (d *Desktop) DownloadAppUpdate(ctx context.Context, version string) error {
+	if !d.updateCleanup.TryLock() {
+		return errOperationBusy
+	}
+	defer d.updateCleanup.Unlock()
+	d.mu.Lock()
+	deleted := d.clearWebData
+	d.mu.Unlock()
+	if deleted {
+		return errOperationBusy
+	}
+	if d.clearUpdateProgress != nil {
+		defer d.clearUpdateProgress()
+	}
 	return d.updates.download(ctx, version)
 }
 

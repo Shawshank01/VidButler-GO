@@ -16,8 +16,9 @@ import (
 var errManagedDownloadFolder = errors.New("download folder overlaps VidButler’s managed data")
 
 func (d *Desktop) chooseDownloadFolder(w application.Window) (string, error) {
-	dialogs := application.Get().Dialog
-	folder, err := dialogs.OpenFile().CanChooseDirectories(true).CanChooseFiles(false).AttachToWindow(w).PromptForSingleSelection()
+	prefs, _ := d.core.Preferences.Read()
+	language := ui.ResolveLanguage(prefs.Language, systemLanguage())
+	folder, err := showDownloadFolderPicker(w, ui.Translate(language, "chooseDownloadFolder"), ui.Translate(language, "choose"))
 	if err != nil || folder == "" {
 		return "", err
 	}
@@ -27,9 +28,7 @@ func (d *Desktop) chooseDownloadFolder(w application.Window) (string, error) {
 	if !errors.Is(err, errManagedDownloadFolder) {
 		return "", err
 	}
-	prefs, _ := d.core.Preferences.Read()
-	language := ui.ResolveLanguage(prefs.Language, systemLanguage())
-	dialog := dialogs.Warning().SetTitle(ui.Translate(language, "chooseOtherFolder")).
+	dialog := application.Get().Dialog.Warning().SetTitle(ui.Translate(language, "chooseOtherFolder")).
 		SetMessage(ui.Translate(language, "managedFolder")).AttachToWindow(w)
 	ok := dialog.AddButton(ui.Translate(language, "ok"))
 	dialog.SetDefaultButton(ok)
@@ -71,23 +70,45 @@ func (d *Desktop) SetupDownloadFolder(ctx context.Context, choice string) (strin
 	if folder == "" {
 		return p.Folder, nil
 	}
+	return d.setInitialDownloadFolder(ctx, folder, choice, func(createErr error) (string, error) {
+		if createErr != nil {
+			language := ui.ResolveLanguage(p.Language, systemLanguage())
+			dialog := application.Get().Dialog.Error().SetTitle(ui.Translate(language, "folderAccessFailed")).
+				SetMessage(ui.Translate(language, "folderCreateFailed") + "\n" + createErr.Error()).AttachToWindow(task.window)
+			acknowledged := make(chan struct{}, 1)
+			ok := dialog.AddButton(ui.Translate(language, "ok")).OnClick(func() { acknowledged <- struct{}{} })
+			dialog.SetDefaultButton(ok)
+			dialog.SetCancelButton(ok)
+			dialog.Show()
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-acknowledged:
+			}
+		}
+		return d.chooseDownloadFolder(task.window)
+	})
+}
+
+func (d *Desktop) setInitialDownloadFolder(ctx context.Context, folder, choice string, pick func(error) (string, error)) (string, error) {
+	var err error
 	switch choice {
 	case "create":
-		if err = d.validateDownloadFolder(folder); err != nil {
-			return "", err
+		if err = d.validateDownloadFolder(folder); err == nil {
+			err = os.MkdirAll(folder, 0755)
 		}
-		if err = os.MkdirAll(folder, 0755); err != nil {
-			return "", err
+		if err != nil {
+			folder, err = pick(err)
 		}
 	case "choose":
-		folder, err = d.chooseDownloadFolder(task.window)
-		if err != nil {
-			return "", err
-		}
+		folder, err = pick(nil)
 	case "cancel":
 		folder = ""
 	default:
 		return "", errors.New("unknown download folder choice")
+	}
+	if err != nil {
+		return "", err
 	}
 	if folder != "" {
 		if err = d.validateDownloadFolder(folder); err != nil {

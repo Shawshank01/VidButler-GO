@@ -17,7 +17,8 @@ var extraToolPaths = sync.OnceValue(func() []string {
 		var paths []string
 		for _, candidate := range [][2]string{
 			{os.Getenv("LOCALAPPDATA"), "Microsoft/WinGet/Links"}, {home, "scoop/shims"},
-			{os.Getenv("ProgramData"), "chocolatey/bin"}, {os.Getenv("ProgramFiles"), "ffmpeg/bin"},
+			{os.Getenv("ALLUSERSPROFILE"), "chocolatey/bin"}, {os.Getenv("ProgramData"), "chocolatey/bin"},
+			{os.Getenv("ProgramFiles"), "ffmpeg/bin"},
 			{os.Getenv("ProgramFiles(x86)"), "ffmpeg/bin"},
 		} {
 			if candidate[0] != "" {

@@ -24,21 +24,8 @@
     }
 
     if (!api) {
-        // Phase 1 previews both layouts before native services are bound.
-        const modes = ['classic', 'ai'] as const;
-        const buttons = [$('modeClassicBtn'), $('modeAiBtn')];
-        function preview(index: number) {
-            document.body.dataset.mode = modes[index];
-            buttons.forEach((button, i) => {
-                button.classList.toggle('active', i === index);
-                button.setAttribute('aria-pressed', String(i === index));
-            });
-            $('aiSettingsBtn').style.display = index === 1 ? '' : 'none';
-        }
-        buttons.forEach((button, i) => button.addEventListener('click', () => preview(i)));
-        document.querySelectorAll<HTMLButtonElement>('button:not(.mode-btn)').forEach(button => button.disabled = true);
-        $('modeNotice').textContent = 'Layout preview';
-        preview(1);
+        const modeSwitch = document.querySelector<HTMLElement>('.mode-switch');
+        if (modeSwitch) modeSwitch.style.display = 'none';
         return;
     }
 

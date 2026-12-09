@@ -128,21 +128,7 @@ async function setupInitialDownloadFolder(path: unknown) {
     });
     const api = window.vidButler;
     try {
-        let folder: string;
-        if (choice === true) {
-            try {
-                folder = await api.setupDownloadFolder('create');
-            } catch (error) {
-                const choose = await showConfirmModal({
-                    title: classicText('folderAccessFailed'),
-                    message: classicText('folderCreateFailed') + '\n' + classicErrorMessage(error),
-                    confirmText: classicText('selectExistingFolder')
-                });
-                folder = await api.setupDownloadFolder(choose ? 'choose' : 'cancel');
-            }
-        } else {
-            folder = await api.setupDownloadFolder(choice === 'secondary' ? 'choose' : 'cancel');
-        }
+        const folder = await api.setupDownloadFolder(choice === true ? 'create' : choice === 'secondary' ? 'choose' : 'cancel');
         if (folder) classicElement<HTMLInputElement>('downloadFolder').value = folder;
     } catch (error) {
         window.alert(classicText('errorDetail', { detail: classicErrorMessage(error) }));

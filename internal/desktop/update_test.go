@@ -12,7 +12,10 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/Shawshank01/VidButler-GO/internal/backend"
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/endpoint"
 )
@@ -117,6 +120,56 @@ func (f *fakeInstaller) DownloadAndInstall(context.Context) error {
 func (f *fakeInstaller) Restart(context.Context) error {
 	f.restarts++
 	return nil
+}
+
+type blockingInstaller struct {
+	fakeInstaller
+	started chan struct{}
+	release chan struct{}
+}
+
+func (i *blockingInstaller) DownloadAndInstall(ctx context.Context) error {
+	close(i.started)
+	select {
+	case <-i.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestUpdateDownloadAndDeleteDataAreMutuallyExclusive(t *testing.T) {
+	const version = "5.5.0"
+	installer := &blockingInstaller{started: make(chan struct{}), release: make(chan struct{})}
+	d := Desktop{core: backend.New(t.TempDir(), ""), updates: &appUpdates{installer: installer, offered: version}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ctx = context.WithValue(ctx, application.WindowKey, queryTestWindow{id: 1})
+	d.updateCleanup.Lock()
+	err := d.DownloadAppUpdate(ctx, version)
+	d.updateCleanup.Unlock()
+	if !errors.Is(err, errOperationBusy) {
+		t.Fatal("download should wait for cleanup to finish", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- d.DownloadAppUpdate(ctx, version) }()
+	select {
+	case <-installer.started:
+	case <-ctx.Done():
+		t.Fatal("download did not start")
+	}
+	result, err := d.DeleteData(ctx)
+	if err != nil || result["ok"] != false || result["error"] == "" {
+		t.Fatal("cleanup should report the update download as busy", result, err)
+	}
+	close(installer.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	d.clearWebData = true
+	if err := d.DownloadAppUpdate(ctx, version); !errors.Is(err, errOperationBusy) {
+		t.Fatal("download was allowed after cleanup", err)
+	}
 }
 
 func TestAppUpdateInstallGates(t *testing.T) {
