@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -28,12 +29,52 @@ func TestDownloadValidation(t *testing.T) {
 	if e != nil || !slices.Contains(args, "*2.5-4.25") || args[len(args)-2] != "--" {
 		t.Fatal(args, e)
 	}
-	if _, e = clip.flags("download_section", Context{Proxy: "socks5://localhost:1234"}); e == nil {
-		t.Fatal("SOCKS clip accepted")
+	if _, e = clip.flags("download_section", Context{Proxy: "socks5://localhost:1234"}); Diagnostic(e) != "Clipping is unavailable with a SOCKS proxy. Disable the proxy or use an HTTP proxy." {
+		t.Fatal("expected SOCKS clip diagnostic", e)
 	}
+	clip.Playlist = true
+	if _, e = clip.flags("download_section", c); Diagnostic(e) != "Clipping is only available for a single video or audio source." {
+		t.Fatal("expected playlist clip diagnostic", e)
+	}
+	clip.Playlist = false
 	clip.End = "0:02"
 	if _, e = clip.flags("download_section", c); e == nil {
 		t.Fatal("reversed range accepted")
+	}
+}
+
+func TestDownloadEmptyOutputDiagnostics(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses an executable shell fixture")
+	}
+	tools := t.TempDir()
+	const script = `#!/bin/sh
+case "$*" in
+  */empty-file) : > output ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(tools, "yt-dlp"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	r := Runner{ToolsDir: tools}
+	for _, tt := range []struct {
+		kind, want string
+		options    DownloadOptions
+	}{
+		{"download_section", "No clip was saved. Check that both timestamps are within the source duration.",
+			DownloadOptions{MediaType: "video", Container: "webm", Start: "1", End: "2"}},
+		{"download_thumbnail", "yt-dlp reported no saved thumbnail file.", DownloadOptions{}},
+	} {
+		for _, path := range []string{"no-file", "empty-file"} {
+			t.Run(tt.kind+"/"+path, func(t *testing.T) {
+				options := tt.options
+				options.URL = "https://example.test/" + path
+				result, err := r.Download(t.Context(), Context{Folder: t.TempDir()}, tt.kind, options)
+				if len(result.Files) != 0 || !errors.Is(err, errNoOutput) || Diagnostic(err) != tt.want {
+					t.Fatalf("got files %v and error %v, want %q", result.Files, err, tt.want)
+				}
+			})
+		}
 	}
 }
 

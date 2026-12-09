@@ -65,7 +65,10 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 	clip := kind == "download_section"
 	var template, span, variant string
 	if clip {
-		if strings.HasPrefix(c.Proxy, "socks") || o.Playlist {
+		if o.Playlist {
+			return nil, ValidationError("Clipping is only available for a single video or audio source.")
+		}
+		if strings.HasPrefix(c.Proxy, "socks") {
 			return nil, ValidationError("Clipping is unavailable with a SOCKS proxy. Disable the proxy or use an HTTP proxy.")
 		}
 		start, e := seconds(o.Start)
@@ -232,7 +235,11 @@ func (r *Runner) fetch(ctx context.Context, c Context, kind string, o DownloadOp
 		a = slices.DeleteFunc(a, func(arg string) bool { return arg == unusedFlag })
 		return r.saveSubtitle(ctx, c, o.Lang, a, false, reused)
 	}
-	return r.stageDownload(ctx, c, func(dir string) error { _, e := r.run(ctx, "yt-dlp", dir, a); return e }, nil, nil, reused)
+	files, err := r.stageDownload(ctx, c, func(dir string) error { _, e := r.run(ctx, "yt-dlp", dir, a); return e }, nil, nil, reused)
+	if kind == "download_thumbnail" && errors.Is(err, errNoOutput) {
+		return nil, &diagnosticError{tool: "yt-dlp", detail: "yt-dlp reported no saved thumbnail file.", cause: err}
+	}
+	return files, err
 }
 
 // Stage in the destination filesystem. Link publishes without replacing existing files.

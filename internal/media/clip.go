@@ -65,14 +65,17 @@ type ytdlpProbeOutput struct {
 }
 
 func clipBitrateKbps(height int) int {
+	if height <= 0 {
+		return 12000
+	}
 	for _, tier := range []struct {
 		max, kbps int
-	}{{480, 2500}, {720, 5000}, {1080, 8000}, {1440, 16000}, {2160, 24000}, {4320, 40000}} {
-		if height > 0 && height <= tier.max {
+	}{{480, 2500}, {720, 5000}, {1080, 8000}, {1440, 16000}, {2160, 24000}} {
+		if height <= tier.max {
 			return tier.kbps
 		}
 	}
-	return 12000
+	return 40000
 }
 
 func clipBitrate(height int) string {
@@ -253,6 +256,8 @@ func (r *Runner) clip(ctx context.Context, c Context, o DownloadOptions, base []
 		case at && errors.Is(e, errAudioEncoder):
 			at = false
 			message = "AudioToolbox could not encode this clip. Retrying with FFmpeg’s native AAC encoder…"
+		case errors.Is(e, errNoOutput):
+			return nil, &diagnosticError{tool: "yt-dlp", detail: "No clip was saved. Check that both timestamps are within the source duration.", cause: e}
 		default:
 			return files, e
 		}

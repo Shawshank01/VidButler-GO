@@ -19,6 +19,8 @@ func TestClipVideoBitrateSizing(t *testing.T) {
 	}{
 		{"uncapped fallback", 0, nil, "12000k"},
 		{"requested height fallback", 1080, nil, "8000k"},
+		{"above 4320p uses highest tier", 0, &clipStreamInfo{Width: 10240, Height: 5760}, "40000k"},
+		{"above 4320p caps source bitrate", 0, &clipStreamInfo{Width: 10240, Height: 5760, VBR: 35000}, "40000k"},
 		{"portrait shorter edge", 0, &clipStreamInfo{Width: 1080, Height: 1920}, "8000k"},
 		{"capped at tier ceiling", 0, &clipStreamInfo{Width: 1920, Height: 1080, VBR: 9500, VCodec: "avc1"}, "8000k"},
 		{"floored at minimum", 0, &clipStreamInfo{Width: 1920, Height: 1080, VBR: 200, VCodec: "avc1"}, "500k"},
