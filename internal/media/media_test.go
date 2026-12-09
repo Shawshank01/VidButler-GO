@@ -49,7 +49,7 @@ func TestMediaRoundTrip(t *testing.T) {
 	}
 	folder := t.TempDir()
 	src := filepath.Join(t.TempDir(), "tone.wav")
-	if b, e := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=0.2", src).CombinedOutput(); e != nil {
+	if b, e := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=0.2", "-c:a", "pcm_s24le", src).CombinedOutput(); e != nil {
 		t.Fatal(string(b), e)
 	}
 	data, _ := os.ReadFile(src)
@@ -71,6 +71,14 @@ func TestMediaRoundTrip(t *testing.T) {
 	if _, e := r.Audio(t.Context(), c, "tone.wav", "mp3"); !errors.Is(e, errOutputConflict) {
 		t.Fatal("expected occupied output names to be protected", e)
 	}
+	name, e = r.Audio(t.Context(), c, "tone.wav", "wav")
+	if e != nil || name != "tone_audio.wav" {
+		t.Fatal(name, e)
+	}
+	codec, e := exec.Command("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", filepath.Join(folder, name)).CombinedOutput()
+	if e != nil || strings.TrimSpace(string(codec)) != "pcm_s16le" {
+		t.Fatalf("expected 16-bit PCM WAV, got %q: %v", codec, e)
+	}
 	if _, e := exec.LookPath("yt-dlp"); e != nil {
 		t.Skip("requires yt-dlp")
 	}
@@ -86,6 +94,56 @@ func TestMediaRoundTrip(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestAudioEncodingArguments(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixtures")
+	}
+	tools := t.TempDir()
+	for tool, script := range map[string]string{
+		"ffprobe": `printf '{"streams":[{"codec_name":"%s"}]}\n' "$VIDBUTLER_TEST_AUDIO_CODEC"`,
+		"ffmpeg": `for output do :; done
+printf '%s\n' "$@" > "$output"`,
+	} {
+		if err := os.WriteFile(filepath.Join(tools, tool), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := Runner{ToolsDir: tools}
+	for _, tc := range []struct {
+		format, source string
+		want           []string
+	}{
+		{"mp3", "aac", []string{"libmp3lame", "-q:a", "2"}},
+		{"m4a", "alac", []string{"aac", "-b:a", "192k"}},
+		{"opus", "aac", []string{"libopus", "-b:a", "160k"}},
+		{"wav", "pcm_s24le", []string{"pcm_s16le"}},
+		{"mp3", "mp3", []string{"copy"}},
+		{"m4a", "aac", []string{"copy"}},
+		{"opus", "opus", []string{"copy"}},
+		{"best", "pcm_s24le", []string{"copy"}},
+	} {
+		t.Run(tc.format+"/"+tc.source, func(t *testing.T) {
+			t.Setenv("VIDBUTLER_TEST_AUDIO_CODEC", tc.source)
+			folder := t.TempDir()
+			if err := os.WriteFile(filepath.Join(folder, "clip.mkv"), []byte("fixture"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			file, err := r.Audio(t.Context(), Context{Folder: folder}, "clip.mkv", tc.format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args, err := os.ReadFile(filepath.Join(folder, file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(args), "\n-c:a\n"+strings.Join(tc.want, "\n")+"\n-n\n") {
+				t.Fatalf("want audio options %v, got %q", tc.want, args)
+			}
+		})
+	}
+}
+
 func TestCancelTree(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix process fixture")

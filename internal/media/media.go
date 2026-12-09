@@ -329,8 +329,15 @@ func (r *Runner) Audio(ctx context.Context, c Context, name, format string) (str
 	if format == "" {
 		format = "best"
 	}
-	codec := map[string]string{"mp3": "libmp3lame", "m4a": "aac", "opus": "libopus", "flac": "flac", "wav": "pcm_s16le", "best": "copy"}[format]
-	if codec == "" {
+	encoding := map[string][]string{
+		"mp3":  {"-c:a", "libmp3lame", "-q:a", "2"},
+		"m4a":  {"-c:a", "aac", "-b:a", "192k"},
+		"opus": {"-c:a", "libopus", "-b:a", "160k"},
+		"flac": {"-c:a", "flac"},
+		"wav":  {"-c:a", "pcm_s16le"},
+		"best": {"-c:a", "copy"},
+	}[format]
+	if encoding == nil {
 		return "", errors.New("invalid audio format")
 	}
 	var outputName string
@@ -378,17 +385,20 @@ func (r *Runner) Audio(ctx context.Context, c Context, name, format string) (str
 		if strings.HasPrefix(audioCodec, "pcm_") {
 			nativeExt = "wav"
 		}
+		audioArgs := encoding
 		if format == "best" {
 			ext = nativeExt
 			if ext == "" {
 				ext = "m4a"
 			}
-		} else if nativeExt == format && audioCodec != "alac" {
-			codec = "copy"
+		} else if format != "wav" && nativeExt == format && audioCodec != "alac" {
+			audioArgs = []string{"-c:a", "copy"}
 		}
 		base := strings.TrimSuffix(name, filepath.Ext(name))
 		outputName = base + "." + ext
-		_, e = r.run(ctx, "ffmpeg", dir, append(inputArgs(), "-map", "0:a:0", "-vn", "-c:a", codec, "-n", filepath.Join(dir, outputName)), input)
+		args := append(inputArgs(), "-map", "0:a:0", "-vn")
+		args = append(args, audioArgs...)
+		_, e = r.run(ctx, "ffmpeg", dir, append(args, "-n", filepath.Join(dir, outputName)), input)
 		return e
 	}, func(root *os.Root, dir string, entries []os.DirEntry) ([]string, error) {
 		files, err := publishOutputs(ctx, root, dir, entries, nil, nil)
