@@ -12,14 +12,14 @@ subtitles. This repository contains the Go and Wails 3 version of VidButler.
 
 ## Install
 
-Choose the package for your operating system and CPU from
-[GitHub Releases](https://github.com/Shawshank01/VidButler-GO/releases). The
-x64 and ARM64 packages bundle yt-dlp, FFmpeg, ffprobe, and Deno.
+The x64 and ARM64 packages bundle yt-dlp, FFmpeg, ffprobe, and Deno.
+Download macOS and Linux packages from
+[GitHub Releases](https://github.com/Shawshank01/VidButler-GO/releases).
 
 | Platform | Package |
 | --- | --- |
 | macOS | Open the `.dmg` and drag VidButler into Applications. A `.zip` is also available. |
-| Windows | Run the `.exe` installer for your CPU. GitHub installers are unsigned. |
+| Windows | Install the Go version from the Microsoft Store once Microsoft certifies it. |
 | Linux | Make the `.AppImage` executable and run it. |
 
 On macOS, Homebrew can install the ad hoc–signed app and clear its quarantine

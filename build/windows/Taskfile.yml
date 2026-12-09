@@ -95,20 +95,12 @@ tasks:
         sh: 'wails3 tool docker-mounts'
 
   package:
-    desc: Builds the MSIX for Microsoft Partner Center
+    desc: Builds and validates an MSIX for signing by Microsoft through Partner Center
+    platforms: [windows]
+    deps:
+      - task: build
     cmds:
-      - task: '{{if eq (.FORMAT | default "msix") "nsis"}}create:nsis:installer{{else}}create:msix:package{{end}}'
-        vars:
-          INSTALL_SCOPE: '{{.INSTALL_SCOPE | default "machine"}}'
-    vars:
-      FORMAT: '{{.FORMAT | default "msix"}}'
-      INSTALL_SCOPE: '{{.INSTALL_SCOPE | default "machine"}}'
-
-  release:
-    desc: Builds the versioned Windows installer for GitHub Releases
-    cmds:
-      - task: create:nsis:installer
-      - node build/release/package.mjs windows-installer "{{.ARCH | default ARCH}}" "{{.BIN_DIR}}"
+      - node build/release/package.mjs windows "{{.ARCH | default ARCH}}" "{{.BIN_DIR}}"
 
   generate:syso:
     summary: Generates Windows `.syso` file
@@ -119,39 +111,6 @@ tasks:
       - wails3 generate syso -arch {{.ARCH}} -icon windows/icon.ico -manifest windows/wails.exe.manifest -info "../{{.BIN_DIR}}/windows-info-{{.ARCH}}.json" -out ../wails_windows_{{.ARCH}}.syso
     vars:
       ARCH: '{{.ARCH | default ARCH}}'
-
-  create:nsis:installer:
-    summary: Creates an NSIS installer
-    dir: build/windows/nsis
-    deps:
-      - task: build
-    preconditions:
-      - sh: '[ "{{.INSTALL_SCOPE}}" = "user" ] || [ "{{.INSTALL_SCOPE}}" = "machine" ]'
-        msg: "INSTALL_SCOPE must be 'user' or 'machine', got '{{.INSTALL_SCOPE}}'"
-    cmds:
-      # Create the Microsoft WebView2 bootstrapper if it doesn't exist
-      - wails3 generate webview2bootstrapper -dir "{{.ROOT_DIR}}/build/windows/nsis"
-      - node "{{.ROOT_DIR}}/build/release/media-tools.mjs" stage "windows-{{.ARCH}}" "{{.ROOT_DIR}}/{{.BIN_DIR}}/nsis-tools-{{.ARCH}}"
-      - |
-        {{if eq OS "windows"}}
-        makensis -DINFO_PRODUCTVERSION="{{.RELEASE_VERSION}}" {{if eq .INSTALL_SCOPE "user"}}-DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user {{end}}-DVIDBUTLER_TOOLS="{{.ROOT_DIR}}/{{.BIN_DIR}}/nsis-tools-{{.ARCH}}" -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}\{{.BIN_DIR}}\{{.APP_NAME}}.exe" project.nsi
-        {{else}}
-        makensis -DINFO_PRODUCTVERSION="{{.RELEASE_VERSION}}" {{if eq .INSTALL_SCOPE "user"}}-DWAILS_INSTALL_SCOPE=user -DREQUEST_EXECUTION_LEVEL=user {{end}}-DVIDBUTLER_TOOLS="{{.ROOT_DIR}}/{{.BIN_DIR}}/nsis-tools-{{.ARCH}}" -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}.exe" project.nsi
-        {{end}}
-    vars:
-      ARCH: '{{.ARCH | default ARCH}}'
-      ARG_FLAG: '{{if eq .ARCH "amd64"}}AMD64{{else}}ARM64{{end}}'
-      INSTALL_SCOPE: '{{.INSTALL_SCOPE | default "machine"}}'
-      RELEASE_VERSION:
-        sh: 'node "{{.ROOT_DIR}}/build/release/package.mjs" version'
-
-  create:msix:package:
-    desc: Creates and validates an unsigned MSIX with the existing VidButler Store identity
-    platforms: [windows]
-    deps:
-      - task: build
-    cmds:
-      - node build/release/package.mjs windows "{{.ARCH | default ARCH}}" "{{.BIN_DIR}}"
 
   install:msix:tools:
     summary: Installs tools required for MSIX packaging
@@ -175,19 +134,3 @@ tasks:
       # Certificate vars are optional: if unset, `wails3 tool sign` falls back to
       # the certificate configured globally via `wails3 setup`.
       - wails3 tool sign --input "{{.BIN_DIR}}/{{.APP_NAME}}.exe" {{if .SIGN_CERTIFICATE}}--certificate "{{.SIGN_CERTIFICATE}}"{{end}} {{if .SIGN_THUMBPRINT}}--thumbprint "{{.SIGN_THUMBPRINT}}"{{end}} {{if .TIMESTAMP_SERVER}}--timestamp "{{.TIMESTAMP_SERVER}}"{{end}}
-
-  sign:installer:
-    summary: Signs the NSIS installer
-    desc: |
-      Creates and signs the NSIS installer.
-      Set SIGN_CERTIFICATE or SIGN_THUMBPRINT to override the certificate
-      configured globally via `wails3 setup` (~/.config/wails/defaults.yaml).
-      Password is retrieved from system keychain (run: wails3 setup signing)
-    deps:
-      - task: create:nsis:installer
-        vars:
-          INSTALL_SCOPE: '{{.INSTALL_SCOPE | default "machine"}}'
-    vars:
-      INSTALL_SCOPE: '{{.INSTALL_SCOPE | default "machine"}}'
-    cmds:
-      - wails3 tool sign --input "build/windows/nsis/{{.APP_NAME}}-installer.exe" {{if .SIGN_CERTIFICATE}}--certificate "{{.SIGN_CERTIFICATE}}"{{end}} {{if .SIGN_THUMBPRINT}}--thumbprint "{{.SIGN_THUMBPRINT}}"{{end}} {{if .TIMESTAMP_SERVER}}--timestamp "{{.TIMESTAMP_SERVER}}"{{end}}

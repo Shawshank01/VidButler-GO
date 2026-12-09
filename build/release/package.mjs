@@ -157,13 +157,6 @@ if (import.meta.main) {
         }
         case 'mac': await packageMac(arch, resolve(bin)); break;
         case 'windows': await packageWindows(arch, resolve(bin)); break;
-        case 'windows-installer': {
-            const name = `VidButler-win-${releaseArch(arch)}-${version}-installer.exe`;
-            const directory = join(bin, 'release');
-            await mkdir(directory, { recursive: true });
-            await copyFile(join(bin, `VidButler-${arch}-installer.exe`), join(directory, name));
-            break;
-        }
         case 'windows-info': {
             const info = JSON.parse(await readFile(join(root, 'build/windows/info.json'), 'utf8'));
             Object.assign(info.fixed, { file_version: version, product_version: version });

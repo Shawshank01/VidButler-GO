@@ -57,8 +57,7 @@ verifies media tools using the version and checksum pins.
 | Platform | Extra dependencies | Command | Output |
 | --- | --- | --- | --- |
 | macOS | Xcode command line tools and `brew install cmake meson ninja pkgconf nasm` | `wails3 task darwin:release` | DMG and ZIP in `bin/release` |
-| Windows | NSIS | `wails3 task windows:release` | Installer in `bin/release` |
-| Windows Store | Windows SDK | `wails3 task windows:package` | Unsigned MSIX in `bin/store` |
+| Windows | Windows SDK | `wails3 task windows:package` | Partner Center MSIX in `bin/store` |
 | Linux | GTK4 and WebKitGTK 6 development libraries, `patchelf`, `file`, `desktop-file-utils`, and `unzip` | `wails3 task linux:package` | AppImage in `bin/release` |
 
 `wails3 task build` builds the app alone. The packaged app looks for media
@@ -71,10 +70,11 @@ executable on Windows and Linux, then searches system paths.
 2. Open **Actions → Package VidButler → Run workflow** on `main` and enable
    **Build all platforms and publish a GitHub Release from the default branch**.
 
-The workflow checks the version, builds x64 and ARM64 packages on native
-runners, and publishes macOS DMGs and ZIPs, Windows NSIS installers, and Linux
-AppImages after all required builds pass. It tags the commit it built and
-uses GitHub-generated release notes. The NSIS installers are unsigned.
+The workflow checks the version and builds x64 and ARM64 packages on native
+runners. After all required builds pass, it tags the commit it built and
+publishes macOS DMGs and ZIPs and Linux AppImages with GitHub-generated release
+notes. The Windows builds produce Partner Center upload packages in the
+`store-windows-*` workflow artifacts.
 [Release workflow](.github/workflows/release.yml)
 
 ```sh
@@ -91,15 +91,18 @@ The macOS app inside the DMG is ad hoc–signed. The Go cask clears the
 quarantine attribute on its installed app and uses its own `vidbutler-go`
 entry in the shared tap.
 Configure `HOMEBREW_TAP_TOKEN` with contents write access to
-`Shawshank01/homebrew-tap` to update the cask after each release.
+`Shawshank01/homebrew-tap` before publishing the first Go release. The
+workflow writes the cask to the tap after publishing both macOS DMGs and pins
+their SHA-256 checksums.
 
 ### Microsoft Store
 
 Windows MSIX artifacts use the existing VidButler Store identity. Upload both
-unsigned packages to the existing Partner Center listing, or run
+packages to the existing Partner Center listing, or run
 **Package VidButler** on `main` with **Submit the Windows packages for Microsoft
-certification** enabled. Microsoft signs the packages during submission. The
-version must be higher than the published Store version.
+certification** enabled. Partner Center accepts unsigned MSIX uploads and
+Microsoft signs the packages for distribution. The version must be higher
+than the published Store version.
 [Microsoft Store signing](https://learn.microsoft.com/en-us/windows/msix/package/sign-msix-package-guide#production-microsoft-store-distribution)
 
 For submission from Actions, configure the `microsoft-store` GitHub
@@ -123,6 +126,5 @@ digest as base64 in `digest` and the signature over the raw digest as base64 in
 `signature`. Keep the private signing key outside the repository and app.
 [Wails updater guide](https://docs-preview.wails.io/guides/updater/)
 
-Use a ZIP containing one signed `VidButler.app` on macOS, an AppImage on Linux,
-or a replacement `VidButler.exe` on Windows. Deliver changes to Windows files
-beside the executable, including bundled tools, through the installer.
+Use a ZIP containing one signed `VidButler.app` on macOS or an AppImage on
+Linux. Deliver Windows app and bundled tool updates through the Store.
