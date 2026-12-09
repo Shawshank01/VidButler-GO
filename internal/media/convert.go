@@ -302,7 +302,7 @@ func existingConversionOutput(root *os.Root, name string) (os.FileInfo, error) {
 }
 
 func (r *Runner) encodeClassic(ctx context.Context, dir string, input *os.File, out, art, sub, codec, position string) error {
-	data, e := r.run(ctx, "ffprobe", "", append(inputArgs(), "-select_streams", "V:0", "-show_entries", "stream=width,height:format=duration", "-of", "json"), input)
+	data, e := r.runProbe(ctx, input, []string{"-select_streams", "V:0", "-show_entries", "stream=width,height:format=duration", "-of", "json"})
 	if e != nil {
 		return e
 	}

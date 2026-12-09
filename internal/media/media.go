@@ -352,7 +352,7 @@ func (r *Runner) Audio(ctx context.Context, c Context, name, format string) (str
 			return e
 		}
 		defer input.Close()
-		native, e := r.run(ctx, "ffprobe", "", append(inputArgs(), "-select_streams", "a:0", "-show_entries", "stream=codec_name,duration:format=duration", "-of", "json"), input)
+		native, e := r.runProbe(ctx, input, []string{"-select_streams", "a:0", "-show_entries", "stream=codec_name,duration:format=duration", "-of", "json"})
 		if e != nil {
 			return e
 		}

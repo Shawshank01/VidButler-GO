@@ -76,13 +76,16 @@ func (r *Runner) LocalInfo(ctx context.Context, c Context, hint string) (LocalIn
 	}
 	info := LocalInfo{
 		OK: true, File: file, Format: optionalText(probe.Format.Name),
-		SizeMB:          roundedNumber(probe.Format.Size, 1<<20, 10),
-		BitRate:         roundedNumber(probe.Format.BitRate, 1000, 1),
-		DurationSeconds: roundedNumber(probe.Format.Duration, 1, 100),
+		SizeMB:  roundedNumber(probe.Format.Size, 1<<20, 10),
+		BitRate: roundedNumber(probe.Format.BitRate, 1000, 1),
 	}
 	if duration, err := strconv.ParseFloat(probe.Format.Duration, 64); err == nil && duration >= 0 && duration < math.MaxInt64 {
 		display := displayDuration(math.Round(duration))
 		info.Duration = &display
+		if duration > 0 {
+			seconds := math.Round(duration*100) / 100
+			info.DurationSeconds = &seconds
+		}
 	}
 	for _, stream := range probe.Streams {
 		codec := stream.Codec
@@ -156,6 +159,11 @@ func frameRate(stream probeStream) *float64 {
 		rate = stream.FrameRate
 	}
 	num, den, _ := strings.Cut(rate, "/")
-	divisor, _ := strconv.ParseFloat(den, 64)
-	return roundedNumber(num, divisor, 100)
+	numerator, numErr := strconv.ParseInt(num, 10, 64)
+	divisor, denErr := strconv.ParseInt(den, 10, 64)
+	if numErr != nil || denErr != nil || numerator <= 0 || divisor <= 0 {
+		return nil
+	}
+	fps := math.Round(float64(numerator)/float64(divisor)*100) / 100
+	return &fps
 }

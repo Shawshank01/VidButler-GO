@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 type Format struct {
@@ -215,13 +216,25 @@ func (r *Runner) Probe(ctx context.Context, c Context, hint string) (json.RawMes
 	return r.probeFile(ctx, c, name)
 }
 
+var errProbeTimeout = errors.New("ffprobe timed out after 15 seconds.")
+
+func (r *Runner) runProbe(ctx context.Context, input *os.File, args []string) ([]byte, error) {
+	probeCtx, cancel := context.WithTimeoutCause(ctx, 15*time.Second, errProbeTimeout)
+	defer cancel()
+	data, err := r.run(probeCtx, "ffprobe", "", append(inputArgs(), args...), input)
+	if errors.Is(err, context.DeadlineExceeded) && context.Cause(probeCtx) == errProbeTimeout {
+		return nil, &diagnosticError{tool: "ffprobe", detail: errProbeTimeout.Error(), cause: err}
+	}
+	return data, err
+}
+
 func (r *Runner) probeFile(ctx context.Context, c Context, name string) (json.RawMessage, error) {
 	f, e := openInput(c.Folder, name)
 	if e != nil {
 		return nil, e
 	}
 	defer f.Close()
-	b, e := r.run(ctx, "ffprobe", "", append(inputArgs(), "-show_entries", "stream=codec_name,codec_type,width,height,channels,channel_layout,sample_rate,bit_rate,avg_frame_rate,r_frame_rate,display_aspect_ratio,pix_fmt:stream_disposition=attached_pic,still_image,forced,default:stream_tags=language,title:format=duration,size,format_name,bit_rate", "-of", "json"), f)
+	b, e := r.runProbe(ctx, f, []string{"-show_entries", "stream=codec_name,codec_type,width,height,channels,channel_layout,sample_rate,bit_rate,avg_frame_rate,r_frame_rate,display_aspect_ratio,pix_fmt:stream_disposition=attached_pic,still_image,forced,default:stream_tags=language,title:format=duration,size,format_name,bit_rate", "-of", "json"})
 	if e == nil && !json.Valid(b) {
 		return nil, errors.New("invalid probe output")
 	}
