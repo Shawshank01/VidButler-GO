@@ -32,27 +32,7 @@ var extraToolPaths = sync.OnceValue(func() []string {
 			paths = append(paths, filepath.Join(home, dir))
 		}
 	}
-	paths = append(paths, "/usr/local/bin", "/usr/local/sbin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
-	if runtime.GOOS == "darwin" {
-		paths = append(paths, "/opt/local/bin", "/opt/local/sbin", "/opt/homebrew/bin", "/opt/homebrew/sbin", "/Library/Apple/usr/bin",
-			"/opt/homebrew/opt/ffmpeg-full/bin", "/opt/homebrew/opt/ffmpeg/bin", "/usr/local/opt/ffmpeg-full/bin", "/usr/local/opt/ffmpeg/bin")
-		files := []string{"/etc/paths"}
-		if entries, err := os.ReadDir("/etc/paths.d"); err == nil {
-			for _, entry := range entries {
-				if entry.Type().IsRegular() {
-					files = append(files, filepath.Join("/etc/paths.d", entry.Name()))
-				}
-			}
-		}
-		for _, file := range files {
-			if data, err := os.ReadFile(file); err == nil {
-				paths = append(paths, strings.Split(string(data), "\n")...)
-			}
-		}
-	} else {
-		paths = append(paths, "/snap/bin", "/var/lib/flatpak/exports/bin", "/nix/var/nix/profiles/default/bin", "/run/current-system/sw/bin")
-	}
-	return paths
+	return append(paths, platformToolPaths()...)
 })
 
 func loginShellPaths() []string {
