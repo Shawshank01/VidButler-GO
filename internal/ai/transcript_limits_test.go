@@ -77,6 +77,31 @@ func TestTranscriptOverridesAreSavedByServerAndModel(t *testing.T) {
 	}
 }
 
+func TestFixedProviderTranscriptLimitKeysMatchElectron(t *testing.T) {
+	for _, tc := range []struct{ provider, settingsBase, requestURL string }{
+		{"gemini", "", "https://generativelanguage.googleapis.com/v1beta/interactions"},
+		{"cohere", "https://api.cohere.com/v2", "https://api.cohere.com/v2/chat"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			cfg := settings.Config{Model: "fixture"}
+			if key := TranscriptLimitKey(tc.provider, cfg); key != tc.provider+"\n"+tc.settingsBase+"\nfixture" {
+				t.Fatalf("unexpected transcript limit key %q", key)
+			}
+			view := ProviderView(tc.provider, cfg, true)
+			if view["baseUrl"] != tc.settingsBase || view["defaultBaseUrl"] != tc.settingsBase {
+				t.Fatalf("unexpected provider settings addresses %q, %q", view["baseUrl"], view["defaultBaseUrl"])
+			}
+			client, err := NewClient(tc.provider, cfg, "fixture-key")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if client.endpoint != tc.requestURL {
+				t.Fatalf("unexpected provider request URL %q", client.endpoint)
+			}
+		})
+	}
+}
+
 func TestTranscriptSummaryRebatchesFromSelectedPage(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses an executable shell fixture")

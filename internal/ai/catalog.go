@@ -3,7 +3,8 @@ package ai
 import "github.com/Shawshank01/VidButler-GO/internal/settings"
 
 func TranscriptLimitKey(id string, c settings.Config) string {
-	return id + "\n" + ServerAddress(id, c) + "\n" + first(c.Model, endpoints[id].model)
+	server := settings.TranscriptLimitServer(id, ServerAddress(id, c))
+	return id + "\n" + server + "\n" + first(c.Model, endpoints[id].model)
 }
 
 func ProviderView(id string, c settings.Config, hasKey bool) map[string]any {
@@ -18,5 +19,7 @@ func ProviderView(id string, c settings.Config, hasKey bool) map[string]any {
 	if id == "xai" {
 		reasoning = first(c.Reasoning, "none")
 	}
-	return map[string]any{"label": labels[id], "model": first(c.Model, ep.model), "defaultModel": ep.model, "baseUrl": providerBase(id, c), "defaultBaseUrl": ep.base, "editableBaseUrl": local, "needsApiKey": !local, "supportsThinkingLevel": google, "supportsReasoningEffort": id == "xai", "thinkingLevel": thinking, "reasoningEffort": reasoning, "hasApiKey": hasKey}
+	base := settings.TranscriptLimitServer(id, providerBase(id, c))
+	defaultBase := settings.TranscriptLimitServer(id, ep.base)
+	return map[string]any{"label": labels[id], "model": first(c.Model, ep.model), "defaultModel": ep.model, "baseUrl": base, "defaultBaseUrl": defaultBase, "editableBaseUrl": local, "needsApiKey": !local, "supportsThinkingLevel": google, "supportsReasoningEffort": id == "xai", "thinkingLevel": thinking, "reasoningEffort": reasoning, "hasApiKey": hasKey}
 }

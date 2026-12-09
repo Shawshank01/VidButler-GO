@@ -117,6 +117,28 @@ func (p Preferences) Validate() error {
 	return nil
 }
 
+// TranscriptLimitServer returns the server identifier shared with Electron profiles.
+func TranscriptLimitServer(provider, server string) string {
+	switch provider {
+	case "gemini":
+		return ""
+	case "cohere":
+		return "https://api.cohere.com/v2"
+	default:
+		return server
+	}
+}
+
+func normalizeTranscriptLimitKey(key string) string {
+	provider, rest, _ := strings.Cut(key, "\n")
+	server, model, ok := strings.Cut(rest, "\n")
+	if ok && (provider == "gemini" && server == "https://generativelanguage.googleapis.com/v1beta" ||
+		provider == "cohere" && server == "https://api.cohere.com") {
+		return provider + "\n" + TranscriptLimitServer(provider, server) + "\n" + model
+	}
+	return key
+}
+
 // SetTranscriptLimit stores an override or restores automatic sizing for this model.
 func (p *Preferences) SetTranscriptLimit(key string, limit int) {
 	if limit == 0 {
@@ -206,7 +228,11 @@ func (s *Store) read() (Preferences, error) {
 		for key, raw := range limits {
 			var limit int
 			if decodeField(raw, &limit) && limit >= MinTranscriptInputChars && limit <= MaxTranscriptInputChars {
-				p.SetTranscriptLimit(key, limit)
+				canonical := normalizeTranscriptLimitKey(key)
+				// If both forms exist, keep the value already saved under the shared key.
+				if _, exists := p.TranscriptLimits[canonical]; !exists || key == canonical {
+					p.SetTranscriptLimit(canonical, limit)
+				}
 			}
 		}
 	}

@@ -753,8 +753,9 @@
         let value: number | undefined;
         if (info) {
             try {
-                const url = new URL(els.baseUrlInput.value.trim() || info.defaultBaseUrl);
-                const server = url.origin + url.pathname.replace(/\/+$/, '');
+                const base = els.baseUrlInput.value.trim() || info.defaultBaseUrl;
+                const url = base ? new URL(base) : undefined;
+                const server = url ? url.origin + url.pathname.replace(/\/+$/, '') : '';
                 const model = els.modelInput.value.trim() || info.defaultModel;
                 value = settings?.transcriptLimits?.[`${id}\n${server}\n${model}`];
             } catch { /* The server URL is validated when saved. */ }

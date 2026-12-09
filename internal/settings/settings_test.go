@@ -1,7 +1,9 @@
 package settings
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -92,6 +94,49 @@ func TestAtomicUpdates(t *testing.T) {
 		t.Fatal("missing preferences")
 	}
 }
+
+func TestReadMigratesFixedProviderTranscriptLimits(t *testing.T) {
+	store := New(t.TempDir())
+	const profile = `{"aiTranscriptLimits":{
+		"gemini\nhttps://generativelanguage.googleapis.com/v1beta\ngemini-fixture":12000,
+		"cohere\nhttps://api.cohere.com\ncommand-fixture":13000,
+		"cohere\nhttps://api.cohere.com\ncommand-another":15000,
+		"cohere\nhttps://api.cohere.com/v2\ncommand-fixture":14000,
+		"openai-compatible\nhttps://other.test/v1\nlarge":24000
+	}}`
+	if err := os.WriteFile(store.path, []byte(profile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const geminiKey = "gemini\n\ngemini-fixture"
+	const cohereKey = "cohere\nhttps://api.cohere.com/v2\ncommand-fixture"
+	want := map[string]int{
+		geminiKey: 12000, cohereKey: 14000,
+		"cohere\nhttps://api.cohere.com/v2\ncommand-another": 15000,
+		"openai-compatible\nhttps://other.test/v1\nlarge":    24000,
+	}
+	p, err := store.Read()
+	if err != nil || !maps.Equal(p.TranscriptLimits, want) {
+		t.Fatal(p.TranscriptLimits, err)
+	}
+	if err := store.Update(func(p *Preferences) error {
+		p.SetTranscriptLimit(geminiKey, 0)
+		p.SetTranscriptLimit(cohereKey, 16000)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	delete(want, geminiKey)
+	want[cohereKey] = 16000
+	data, err := os.ReadFile(store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved Preferences
+	if err := json.Unmarshal(data, &saved); err != nil || !maps.Equal(saved.TranscriptLimits, want) {
+		t.Fatal(saved.TranscriptLimits, err)
+	}
+}
+
 func TestKeys(t *testing.T) {
 	k := NewKeys()
 	var saved string
