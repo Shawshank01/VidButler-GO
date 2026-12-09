@@ -221,7 +221,7 @@ func (d *Desktop) Chat(ctx context.Context, text string) (view, error) {
 }
 
 func chatFailure(err error) view {
-	detail := view{"kind": ai.FailureKind(err), "message": logging.RedactSecrets(err.Error())}
+	detail := view{"kind": ai.FailureKind(err), "message": err.Error()}
 	var contextErr *settings.ContextError
 	var historyChoice *backend.HistoryChoiceRequired
 	switch {

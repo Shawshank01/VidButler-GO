@@ -17,7 +17,15 @@ func TestRedactedLogging(t *testing.T) {
 			t.Fatal("log contained secret material")
 		}
 	}
-	if !strings.Contains(output.String(), "https://example.test/v1") || RedactSecrets("prefix token", "token") != "prefix ***" {
-		t.Fatal("log lost diagnostic context or explicit redaction failed")
+	if !strings.Contains(output.String(), "https://example.test/v1") {
+		t.Fatal("log lost diagnostic context")
+	}
+}
+
+func TestRedactSecretsMinimumLength(t *testing.T) {
+	const text = "The token remains. 你好. token1-long and token1. Bearer he."
+	const want = "The token remains. 你好. *** and ***. Bearer ***"
+	if got := RedactSecrets(text, "token1", "token1-long", "a", "he", "你好", "token"); got != want {
+		t.Fatalf("redacted text = %q, want %q", got, want)
 	}
 }

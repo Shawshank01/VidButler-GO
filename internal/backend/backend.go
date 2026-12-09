@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/Shawshank01/VidButler-GO/internal/ai"
+	"github.com/Shawshank01/VidButler-GO/internal/logging"
 	"github.com/Shawshank01/VidButler-GO/internal/media"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
 )
@@ -42,12 +43,31 @@ func New(profile, bundledTools string) *Backend {
 	return &Backend{Preferences: settings.New(profile), Keys: settings.NewKeys(), Media: &media.Runner{ToolsDir: bundledTools, CacheDir: filepath.Join(profile, "tool-data")}}
 }
 
+type redactedChatError struct {
+	cause   error
+	message string
+}
+
+func (e *redactedChatError) Error() string { return e.message }
+func (e *redactedChatError) Unwrap() error { return e.cause }
+
 // Send accepts user text only. Paths, network settings, and confirmation policy are loaded locally.
-func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, delta func(string)) (ai.TurnResult, error) {
+func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, delta func(string)) (_ ai.TurnResult, err error) {
 	if !b.mu.TryLock() {
 		return ai.TurnResult{}, ai.ErrBusy
 	}
 	defer b.mu.Unlock()
+	var secret string
+	defer func() {
+		if err != nil && !errors.Is(err, context.Canceled) {
+			// The key used for this request may have been replaced while it was running.
+			secrets := append(b.Keys.Secrets(), secret)
+			message := logging.RedactSecrets(err.Error(), secrets...)
+			if message != err.Error() {
+				err = &redactedChatError{cause: err, message: message}
+			}
+		}
+	}()
 	p, e := b.Preferences.Read()
 	if e != nil {
 		return ai.TurnResult{}, e
@@ -65,7 +85,6 @@ func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, del
 	if b.agent.HasHistory() && (b.provider != p.Provider || b.server != server) {
 		return ai.TurnResult{}, historyChoice(p.Provider, cfg)
 	}
-	var secret string
 	if p.Provider != "ollama" {
 		secret, e = b.Keys.Lookup(p.Provider)
 		if e != nil {

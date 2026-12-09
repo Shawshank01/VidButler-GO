@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"github.com/Shawshank01/VidButler-GO/internal/backend"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/zalando/go-keyring"
 )
 
 type chatTestWindow struct{ queryTestWindow }
@@ -66,5 +68,60 @@ func TestChatReportsStopReasonAndSteps(t *testing.T) {
 				t.Fatal(result, err)
 			}
 		})
+	}
+}
+
+func TestChatRedactsStoredAndInFlightKeys(t *testing.T) {
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	d := &Desktop{core: backend.New(t.TempDir(), "")}
+	const activeKey, otherKey = "fixture-primary-key", "fixture-secondary-key"
+	const provider = "openai-compatible"
+	if _, err := d.SaveKey(provider, activeKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.SaveKey("cohere", otherKey); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+activeKey {
+			t.Error("provider did not receive the active credential")
+		}
+		if _, err := d.SaveKey(provider, "fixture-replacement-key"); err != nil {
+			t.Error(err)
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+		fmt.Fprintf(w, `{"error":{"message":"quota reached","details":[{"violations":[{"quotaId":%q},{"quotaId":%q}]}]}}`, activeKey, otherKey)
+	}))
+	defer server.Close()
+	if err := d.core.Preferences.Update(func(p *settings.Preferences) error {
+		p.Provider = provider
+		p.Configs[provider] = settings.Config{BaseURL: server.URL, Model: "fixture"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), application.WindowKey, chatTestWindow{queryTestWindow{id: 1}})
+	result, err := d.Chat(ctx, "Hello")
+	failure, _ := result["error"].(view)
+	message, _ := failure["message"].(string)
+	if err != nil || result["ok"] != false || failure["kind"] != "rate_limit" || !strings.Contains(message, "[***, ***]") ||
+		strings.Contains(message, activeKey) || strings.Contains(message, otherKey) {
+		t.Fatal("expected a redacted rate limit failure", failure["kind"], err)
+	}
+}
+
+func TestConnectionErrorPreservesWordsMatchingShortKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	d := &Desktop{core: backend.New(t.TempDir(), "")}
+	baseURL, model := server.URL, "fixture"
+	_, err := d.TestConnection(t.Context(), Connection{
+		ProviderUpdate: ProviderUpdate{Type: "openai-compatible", BaseURL: &baseURL, Model: &model}, APIKey: "he",
+	})
+	if err == nil || !strings.HasPrefix(err.Error(), "The provider denied access") {
+		t.Fatal(err)
 	}
 }

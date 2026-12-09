@@ -8,7 +8,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
+
+// Short strings can match ordinary words. Structured credentials are always masked.
+const minSecretLength = 6
 
 var webAddress = regexp.MustCompile(`(?i)(?:https?|socks[45]h?)://[^\s<>"']+`)
 var authHeader = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[^\s"',}]+`)
@@ -19,7 +23,7 @@ func RedactSecrets(text string, secrets ...string) string {
 	keys := slices.Clone(secrets)
 	slices.SortFunc(keys, func(a, b string) int { return len(b) - len(a) })
 	for _, key := range keys {
-		if key != "" {
+		if utf8.RuneCountInString(key) >= minSecretLength {
 			text = strings.ReplaceAll(text, key, "***")
 		}
 	}

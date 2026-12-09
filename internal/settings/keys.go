@@ -54,6 +54,17 @@ func (k *Keys) Lookup(provider string) (string, error) {
 	return key, err
 }
 
+// Secrets collects saved and session credentials for redacting native diagnostics.
+func (k *Keys) Secrets() []string {
+	var secrets []string
+	for _, provider := range providerIDs {
+		if key, _ := k.Lookup(provider); key != "" {
+			secrets = append(secrets, key)
+		}
+	}
+	return secrets
+}
+
 func (k *Keys) Status(provider string) (hasKey, secure bool) {
 	key, secure, _ := k.lookup(provider)
 	return key != "", secure

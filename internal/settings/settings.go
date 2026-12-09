@@ -51,9 +51,9 @@ type Preferences struct {
 	WindowSize       *WindowSize       `json:"windowSize,omitempty"`
 }
 
-func KnownProvider(s string) bool {
-	return slices.Contains([]string{"cohere", "gemini", "vertex-ai", "xai", "ollama", "openai-compatible"}, s)
-}
+var providerIDs = [...]string{"cohere", "gemini", "vertex-ai", "xai", "ollama", "openai-compatible"}
+
+func KnownProvider(s string) bool { return slices.Contains(providerIDs[:], s) }
 func defaults() Preferences {
 	return Preferences{Mode: "ai", Provider: "cohere", Confirm: "risky", ProxyType: "socks5", Language: "auto", SubtitlePosition: "bottom", Configs: map[string]Config{}}
 }
