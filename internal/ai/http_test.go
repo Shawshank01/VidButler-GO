@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -259,6 +260,58 @@ func TestConnectionReportsModelVerification(t *testing.T) {
 			}
 			if message, err := c.TestConnection(t.Context()); err != nil || message != tc.message {
 				t.Fatalf("connection check = %q, %v", message, err)
+			}
+		})
+	}
+}
+
+func TestGoogleModelPrefixes(t *testing.T) {
+	const model = "gemini-2.5-flash"
+	const vertexPath = "/v1/publishers/google/models/" + model
+	for _, tc := range []struct {
+		provider, prefix, chatPath, checkPath, checkMethod, reply string
+	}{
+		{"gemini", "models/", "/v1beta/interactions", "/v1beta/models/" + model, http.MethodGet,
+			`{"id":"fixture","output_text":"Ready"}`},
+		{"vertex-ai", "models/", vertexPath + ":streamGenerateContent?alt=sse", vertexPath + ":countTokens", http.MethodPost,
+			`{"candidates":[{"content":{"parts":[{"text":"Ready"}]},"finishReason":"STOP"}]}`},
+		{"vertex-ai", "publishers/google/models/", vertexPath + ":streamGenerateContent?alt=sse", vertexPath + ":countTokens", http.MethodPost,
+			`{"candidates":[{"content":{"parts":[{"text":"Ready"}]},"finishReason":"STOP"}]}`},
+	} {
+		t.Run(tc.provider+"/"+tc.prefix, func(t *testing.T) {
+			client, err := NewClient(tc.provider, settings.Config{Model: tc.prefix + model}, "fixture")
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, err := url.Parse(client.endpoint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodPost && r.RequestURI == tc.chatPath:
+					if tc.provider == "gemini" {
+						var payload object
+						if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload["model"] != model {
+							t.Errorf("Gemini chat model = %v, %v", payload["model"], err)
+						}
+					}
+					io.WriteString(w, tc.reply)
+				case r.Method == tc.checkMethod && r.RequestURI == tc.checkPath:
+					io.WriteString(w, `{"totalTokens":1}`)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.RequestURI)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer server.Close()
+			client.endpoint = server.URL + target.RequestURI()
+			if reply, err := client.Chat(t.Context(), []Message{{Role: "user", Text: "Hi"}}, nil, nil); err != nil || reply.Text != "Ready" {
+				t.Fatal(reply, err)
+			}
+			if message, err := client.TestConnection(t.Context()); err != nil || !strings.HasSuffix(message, "using "+model+".") {
+				t.Fatal(message, err)
 			}
 		})
 	}

@@ -49,6 +49,13 @@ func NewClient(id string, c settings.Config, key string) (*Client, error) {
 	if c.Model != "" {
 		ep.model = c.Model
 	}
+	const vertexModelPrefix = "publishers/google/models/"
+	switch {
+	case id == "vertex-ai" && strings.HasPrefix(ep.model, vertexModelPrefix):
+		ep.model = strings.TrimPrefix(ep.model, vertexModelPrefix)
+	case id == "gemini" || id == "vertex-ai":
+		ep.model = strings.TrimPrefix(ep.model, "models/")
+	}
 	if ep.model == "" {
 		return nil, &SettingsError{Message: "Set a model in AI Settings."}
 	}
@@ -57,7 +64,7 @@ func NewClient(id string, c settings.Config, key string) (*Client, error) {
 		return nil, &SettingsError{Message: "Set the provider’s API key in AI Settings."}
 	}
 	if id == "vertex-ai" {
-		ep.path = "/publishers/google/models/" + url.PathEscape(ep.model) + ":streamGenerateContent?alt=sse"
+		ep.path = "/" + vertexModelPrefix + url.PathEscape(ep.model) + ":streamGenerateContent?alt=sse"
 	}
 	timeout := 4 * time.Minute
 	if id == "ollama" {
