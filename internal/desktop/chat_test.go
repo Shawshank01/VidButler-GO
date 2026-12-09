@@ -8,16 +8,63 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/Shawshank01/VidButler-GO/internal/ai"
 	"github.com/Shawshank01/VidButler-GO/internal/backend"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/zalando/go-keyring"
 )
 
-type chatTestWindow struct{ queryTestWindow }
+type chatTestWindow struct {
+	queryTestWindow
+	onEvent func(*application.CustomEvent)
+}
 
-func (chatTestWindow) DispatchWailsEvent(*application.CustomEvent) {}
+func (w chatTestWindow) DispatchWailsEvent(event *application.CustomEvent) {
+	if w.onEvent != nil {
+		w.onEvent(event)
+	}
+}
+
+func TestExpiredApprovalIsClearedAndCannotBeConfirmed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &Desktop{}
+		ctx := context.WithValue(t.Context(), application.WindowKey, chatTestWindow{queryTestWindow: queryTestWindow{id: 1}})
+		taskCtx, task, finish, err := d.begin(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer finish()
+		wait, cancel := context.WithTimeout(taskCtx, time.Minute)
+		defer cancel()
+		d.requestApproval(wait, task, ai.Approval{Name: "download_video"})
+		d.mu.Lock()
+		expiredID := task.approval.id
+		d.mu.Unlock()
+		<-wait.Done()
+		synctest.Wait()
+		d.mu.Lock()
+		retained := task.approval != nil
+		d.mu.Unlock()
+		if retained || d.Confirm(ctx, expiredID, true) {
+			t.Fatal("expired approval was retained or accepted")
+		}
+
+		answer := d.requestApproval(taskCtx, task, ai.Approval{Name: "download_audio"})
+		d.mu.Lock()
+		currentID := task.approval.id
+		d.mu.Unlock()
+		if d.Confirm(ctx, expiredID, true) || !d.Confirm(ctx, currentID, true) || d.Confirm(ctx, currentID, true) {
+			t.Fatal("expected only the current approval to be accepted once")
+		}
+		if !<-answer {
+			t.Fatal("current approval did not deliver the answer")
+		}
+	})
+}
 
 func TestChatReturnsBusyFailure(t *testing.T) {
 	d := &Desktop{}
@@ -44,8 +91,15 @@ func TestChatReportsStopReasonAndSteps(t *testing.T) {
 		{"aborted", "", "Stopped.", 1},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.WithValue(t.Context(), application.WindowKey, chatTestWindow{queryTestWindow{id: 1}}))
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			w := chatTestWindow{queryTestWindow: queryTestWindow{id: 1}, onEvent: func(event *application.CustomEvent) {
+				data, _ := event.Data.(view)
+				if tc.reason == "max_steps" && data["type"] == "assistant_text" {
+					cancel()
+				}
+			}}
+			ctx = context.WithValue(ctx, application.WindowKey, w)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if tc.reason == "aborted" {
 					cancel()
@@ -101,7 +155,7 @@ func TestChatRedactsStoredAndInFlightKeys(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.WithValue(t.Context(), application.WindowKey, chatTestWindow{queryTestWindow{id: 1}})
+	ctx := context.WithValue(t.Context(), application.WindowKey, chatTestWindow{queryTestWindow: queryTestWindow{id: 1}})
 	result, err := d.Chat(ctx, "Hello")
 	failure, _ := result["error"].(view)
 	message, _ := failure["message"].(string)

@@ -193,7 +193,8 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 						if confirm != nil {
 							wait, cancel := context.WithTimeout(ctx, 5*time.Minute)
 							select {
-							case allowed = <-confirm(wait, Approval{call.Name, action.URL, args, foreignURL, action.Risky}):
+							case approved := <-confirm(wait, Approval{call.Name, action.URL, args, foreignURL, action.Risky}):
+								allowed = approved && wait.Err() == nil
 							case <-wait.Done():
 							}
 							cancel()
@@ -299,6 +300,9 @@ func finishInterruptedTurn(history []Message, status string) []Message {
 			}
 		}
 		break
+	}
+	if len(history) == 0 || history[len(history)-1].Role == "assistant" {
+		return history
 	}
 	return append(history, Message{Role: "assistant", Text: status})
 }

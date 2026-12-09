@@ -95,6 +95,22 @@ func TestInterruptedTurnKeepsCompletedToolResults(t *testing.T) {
 	}
 }
 
+func TestLateCancellationPreservesAssistantReply(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var agent Agent
+	provider := chatFunc(func(context.Context, []Message) (Message, error) {
+		cancel()
+		return Message{Text: "Here is the answer."}, nil
+	})
+	if _, err := agent.Turn(ctx, provider, nil, "What happened?", "never", nil, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if len(agent.history) != 2 || agent.history[1].Role != "assistant" || agent.history[1].Text != "Here is the answer." {
+		t.Fatalf("expected just the original assistant reply, got %+v", agent.history)
+	}
+}
+
 func TestEmptyReplyRetriesOnce(t *testing.T) {
 	var agent Agent
 	attempts := 0

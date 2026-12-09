@@ -23,12 +23,18 @@ type view = map[string]any
 var errOperationBusy = errors.New("another operation is running")
 
 type activeTask struct {
-	window     application.Window
-	cancel     context.CancelFunc
-	ai         bool
-	approvalID string
-	answer     chan bool
+	window   application.Window
+	cancel   context.CancelFunc
+	ai       bool
+	approval *pendingApproval
 }
+
+type pendingApproval struct {
+	id     string
+	ctx    context.Context
+	answer chan bool
+}
+
 type Desktop struct {
 	cleanupFolder string
 	cleanupOwner  uint
@@ -155,14 +161,46 @@ func (d *Desktop) Confirm(ctx context.Context, id string, allow bool) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	t := d.task
-	if t == nil || w.ID() != t.window.ID() || t.approvalID != id || t.answer == nil {
+	if t == nil || w.ID() != t.window.ID() || t.approval == nil || t.approval.id != id {
 		return false
 	}
-	t.answer <- allow
-	t.answer = nil
-	t.approvalID = ""
+	approval := t.approval
+	t.approval = nil
+	if approval.ctx.Err() != nil {
+		return false
+	}
+	approval.answer <- allow
 	return true
 }
+
+func (d *Desktop) requestApproval(wait context.Context, t *activeTask, a ai.Approval) <-chan bool {
+	approval := &pendingApproval{id: rand.Text(), ctx: wait, answer: make(chan bool, 1)}
+	d.mu.Lock()
+	if wait.Err() != nil {
+		d.mu.Unlock()
+		return nil
+	}
+	t.approval = approval
+	d.mu.Unlock()
+	context.AfterFunc(wait, func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if t.approval == approval {
+			t.approval = nil
+		}
+	})
+	desc := a.Name + " " + string(a.Args)
+	if a.Name == "reencode_mp4" {
+		desc += " (replaces an MP4 input)"
+	}
+	risk := "low"
+	if a.Risky || a.Foreign {
+		risk = "high"
+	}
+	emit(t.window, "ai-event", view{"type": "confirm_request", "requestId": approval.id, "name": a.Name, "args": a.Args, "risk": risk, "description": desc, "foreign": a.Foreign})
+	return approval.answer
+}
+
 func emit(w application.Window, event string, data any) {
 	w.DispatchWailsEvent(&application.CustomEvent{Name: event, Data: data})
 }
@@ -191,31 +229,18 @@ func (d *Desktop) Chat(ctx context.Context, text string) (view, error) {
 	defer finish()
 	ctx = ai.WithEvents(ctx, func(data map[string]any) { emit(t.window, "ai-event", data) })
 	result, e := d.core.Send(ctx, text, func(wait context.Context, a ai.Approval) <-chan bool {
-		id := rand.Text()
-		ch := make(chan bool, 1)
-		d.mu.Lock()
-		t.approvalID = id
-		t.answer = ch
-		d.mu.Unlock()
-		desc := a.Name + " " + string(a.Args)
-		if a.Name == "reencode_mp4" {
-			desc += " (replaces an MP4 input)"
-		}
-		risk := "low"
-		if a.Risky || a.Foreign {
-			risk = "high"
-		}
-		emit(t.window, "ai-event", view{"type": "confirm_request", "requestId": id, "name": a.Name, "args": a.Args, "risk": risk, "description": desc, "foreign": a.Foreign})
-		return ch
+		return d.requestApproval(wait, t, a)
 	}, func(chunk string) {
 		if ctx.Err() == nil {
 			emit(t.window, "ai-event", view{"type": "assistant_delta", "text": chunk})
 		}
 	})
-	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(e, context.Canceled) {
-		result.Text, result.StoppedBecause = ai.StoppedText, "aborted"
-	} else if e != nil {
-		return view{"ok": false, "error": chatFailure(e)}, nil
+	if e != nil {
+		if errors.Is(ctx.Err(), context.Canceled) || errors.Is(e, context.Canceled) {
+			result.Text, result.StoppedBecause = ai.StoppedText, "aborted"
+		} else {
+			return view{"ok": false, "error": chatFailure(e)}, nil
+		}
 	}
 	return view{"ok": true, "text": result.Text, "stoppedBecause": result.StoppedBecause, "steps": result.Steps}, nil
 }
