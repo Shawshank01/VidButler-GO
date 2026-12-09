@@ -166,6 +166,8 @@ func TestChatRedactsStoredAndInFlightKeys(t *testing.T) {
 }
 
 func TestConnectionErrorPreservesWordsMatchingShortKey(t *testing.T) {
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
@@ -177,5 +179,42 @@ func TestConnectionErrorPreservesWordsMatchingShortKey(t *testing.T) {
 	})
 	if err == nil || !strings.HasPrefix(err.Error(), "The provider denied access") {
 		t.Fatal(err)
+	}
+}
+
+func TestConnectionRedactsStoredAndTypedKeys(t *testing.T) {
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	d := &Desktop{core: backend.New(t.TempDir(), "")}
+	const storedKey, typedKey = "fixture-stored-key", "fixture-typed-key"
+	if _, err := d.SaveKey("cohere", storedKey); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []int{http.StatusOK, http.StatusTooManyRequests} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer "+typedKey {
+					t.Error("connection test did not use the typed API key")
+				}
+				w.WriteHeader(status)
+				if status == http.StatusOK {
+					fmt.Fprintf(w, `{"data":[{"id":%q}]}`, storedKey)
+				} else {
+					fmt.Fprintf(w, `{"error":{"message":"quota reached","details":[{"violations":[{"quotaId":%q},{"quotaId":%q}]}]}}`, storedKey, typedKey)
+				}
+			}))
+			defer server.Close()
+			baseURL, model := server.URL, storedKey
+			message, err := d.TestConnection(t.Context(), Connection{
+				ProviderUpdate: ProviderUpdate{Type: "openai-compatible", BaseURL: &baseURL, Model: &model}, APIKey: typedKey,
+			})
+			if status == http.StatusOK {
+				if err != nil || message != `Model "***" is available.` {
+					t.Fatal("expected the stored key to be redacted from the success message")
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "[***, ***]") || strings.Contains(err.Error(), storedKey) || strings.Contains(err.Error(), typedKey) {
+				t.Fatal("expected both keys to be redacted from the error")
+			}
+		})
 	}
 }

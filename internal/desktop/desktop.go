@@ -446,11 +446,12 @@ func (d *Desktop) TestConnection(ctx context.Context, o Connection) (string, err
 	if e != nil {
 		return "", e
 	}
+	secrets := append(d.core.Keys.Secrets(), o.APIKey)
 	message, e := p.TestConnection(ctx)
 	if e != nil {
-		return "", errors.New(logging.RedactSecrets(e.Error(), o.APIKey))
+		return "", errors.New(logging.RedactSecrets(e.Error(), secrets...))
 	}
-	return logging.RedactSecrets(message, o.APIKey), nil
+	return logging.RedactSecrets(message, secrets...), nil
 }
 func (d *Desktop) OpenExternal(address string) bool {
 	u, e := url.Parse(address)
