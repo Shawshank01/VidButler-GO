@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -12,6 +13,8 @@ import (
 var invalid = &classifiedError{kind: "bad_response", message: "The provider returned an invalid or incomplete response."}
 var streamInterrupted = &classifiedError{kind: "network", message: "The connection to the provider was interrupted."}
 var emptyReply = &classifiedError{kind: "bad_response", message: "The model returned an empty response."}
+var invalidCohereCall = &classifiedError{kind: "bad_response", message: "Cohere returned an invalid tool call."}
+var vertexBlockReason = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 
 type fragment struct{ id, name, args string }
 type streamState struct {
@@ -47,6 +50,18 @@ func arguments(v any) string {
 	}
 	return ""
 }
+
+func cohereArguments(v any) (string, error) {
+	switch v.(type) {
+	case nil:
+		return "", nil
+	case string, map[string]any:
+		return arguments(v), nil
+	default:
+		return "", invalidCohereCall
+	}
+}
+
 func (s *streamState) emit(t string) {
 	if t == "" {
 		return
@@ -167,6 +182,9 @@ func (s *streamState) event(data []byte) error {
 		return streamInterrupted
 	}
 	if e["error"] != nil {
+		if s.id == "ollama" && ollamaToolsUnsupported(str(e["error"])) {
+			return errOllamaToolsUnsupported
+		}
 		return invalid
 	}
 	d := obj(e["delta"])
@@ -175,10 +193,12 @@ func (s *streamState) event(data []byte) error {
 	case "ollama":
 		m := obj(e["message"])
 		s.emit(str(m["content"]))
-		for _, val := range list(m["tool_calls"]) {
-			f := obj(obj(val)["function"])
-			n := len(s.calls)
-			s.calls[n] = &fragment{fmt.Sprintf("local-%d", n), str(f["name"]), arguments(f["arguments"])}
+		if calls := list(m["tool_calls"]); len(calls) > 0 {
+			clear(s.calls)
+			for i, val := range calls {
+				f := obj(obj(val)["function"])
+				s.calls[i] = &fragment{fmt.Sprintf("local-%d", i), str(f["name"]), arguments(f["arguments"])}
+			}
 		}
 		s.done = e["done"] == true
 	case "openai-compatible":
@@ -202,13 +222,21 @@ func (s *streamState) event(data []byte) error {
 			if s.calls[i] != nil {
 				return invalid
 			}
-			s.calls[i] = &fragment{str(tc["id"]), str(fn["name"]), str(fn["arguments"])}
+			args, err := cohereArguments(fn["arguments"])
+			if err != nil {
+				return err
+			}
+			s.calls[i] = &fragment{str(tc["id"]), str(fn["name"]), args}
 			s.pending[i] = true
 		case "tool-call-delta":
 			if !s.pending[i] {
 				return invalid
 			}
-			s.calls[i].args += str(fn["arguments"])
+			args, err := cohereArguments(fn["arguments"])
+			if err != nil {
+				return err
+			}
+			s.calls[i].args += args
 		case "tool-call-end":
 			delete(s.pending, i)
 		case "message-end":
@@ -289,6 +317,13 @@ func (s *streamState) event(data []byte) error {
 			}
 		}
 	case "vertex-ai":
+		if reason := str(obj(e["promptFeedback"])["blockReason"]); reason != "" {
+			message := "Vertex AI Express blocked the prompt."
+			if vertexBlockReason.MatchString(reason) {
+				message = fmt.Sprintf("Vertex AI Express blocked the prompt (%s).", reason)
+			}
+			return &classifiedError{kind: "bad_response", message: message}
+		}
 		for _, v := range list(e["candidates"]) {
 			cand := obj(v)
 			for _, v := range list(obj(cand["content"])["parts"]) {
@@ -341,6 +376,9 @@ func (s *streamState) finish() (Message, error) {
 			return Message{}, invalid
 		}
 		if json.Unmarshal([]byte(args), &o) != nil || o == nil {
+			if s.id == "cohere" {
+				return Message{}, invalidCohereCall
+			}
 			args = "{}"
 		}
 		seen[id] = true

@@ -3,13 +3,17 @@ package ai
 import (
 	"context"
 	"encoding/json"
-	"github.com/Shawshank01/VidButler-GO/internal/media"
-	"github.com/Shawshank01/VidButler-GO/internal/settings"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Shawshank01/VidButler-GO/internal/media"
+	"github.com/Shawshank01/VidButler-GO/internal/settings"
 )
 
 func TestProviderStreams(t *testing.T) {
@@ -67,6 +71,95 @@ func TestProviderStreams(t *testing.T) {
 		})
 	}
 }
+
+func TestVertexToolResultsUseObjectResponses(t *testing.T) {
+	client := Client{id: "vertex-ai"}
+	for _, tc := range []struct{ text, want string }{
+		{` {"ok":true,"bytes":9007199254740993} `, `{"ok":true,"bytes":9007199254740993}`},
+		{`"done"`, `{"result":"done"}`},
+		{`["file.mp4"]`, `{"result":["file.mp4"]}`},
+	} {
+		history := []Message{{Role: "tool", Name: "fixture", Text: tc.text, ID: "fixture-id"}}
+		contents := client.payload("", history, nil)["contents"].([]object)
+		part := contents[0]["parts"].([]object)[0]
+		response := obj(part["functionResponse"])
+		got, err := json.Marshal(response["response"])
+		if err != nil || string(got) != tc.want || response["id"] != "fixture-id" {
+			t.Fatalf("tool result %q became %s, error %v", tc.text, got, err)
+		}
+	}
+}
+
+func TestVertexReportsPromptBlockReason(t *testing.T) {
+	const blocked = `{"promptFeedback":{"blockReason":"SAFETY"}}`
+	client := Client{id: "vertex-ai"}
+	_, streamErr := client.stream(strings.NewReader("data: "+blocked+"\n\n"), nil)
+	_, documentErr := client.document(strings.NewReader(blocked), nil)
+	for _, err := range []error{streamErr, documentErr} {
+		if FailureKind(err) != "bad_response" || !strings.Contains(err.Error(), "blocked the prompt (SAFETY)") {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCohereRejectsMalformedToolArguments(t *testing.T) {
+	client := Client{id: "cohere"}
+	for _, args := range []string{`{"file":`, `[]`, `null`, `false`} {
+		t.Run(args, func(t *testing.T) {
+			const end = "data: {\"type\":\"tool-call-end\",\"index\":0}\n\n" +
+				"data: {\"type\":\"message-end\",\"delta\":{\"finish_reason\":\"TOOL_CALL\"}}\n\n"
+			const start = `{"type":"tool-call-start","index":0,"delta":{"message":{"tool_calls":{"id":"a","function":{"name":"fixture"}}}}}`
+			delta := fmt.Sprintf(`{"type":"tool-call-delta","index":0,"delta":{"message":{"tool_calls":{"function":{"arguments":%q}}}}}`, args)
+			doc := fmt.Sprintf(`{"message":{"tool_calls":[{"id":"a","function":{"name":"fixture","arguments":%q}}]}}`, args)
+			_, streamErr := client.stream(strings.NewReader("data: "+start+"\n\ndata: "+delta+"\n\n"+end), nil)
+			_, documentErr := client.document(strings.NewReader(doc), nil)
+			for _, err := range []error{streamErr, documentErr} {
+				if FailureKind(err) != "bad_response" || !errors.Is(err, invalidCohereCall) {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestOllamaUsesLatestToolCalls(t *testing.T) {
+	const body = `{"message":{"content":"I will ","tool_calls":[{"function":{"name":"fixture","arguments":{"file":"old.mp4"}}},{"function":{"name":"obsolete"}}]}}
+{"message":{"content":"check the file.","tool_calls":[{"function":{"name":"fixture","arguments":{"file":"new.mp4"}}}]}}
+{"message":{"content":"","tool_calls":[]},"done":true}
+`
+	client := Client{id: "ollama"}
+	message, err := client.stream(strings.NewReader(body), nil)
+	if err != nil || message.Text != "I will check the file." || len(message.Calls) != 1 ||
+		message.Calls[0].Name != "fixture" || string(message.Calls[0].Args) != `{"file":"new.mp4"}` {
+		t.Fatal(message, err)
+	}
+}
+
+func TestOllamaExplainsModelsWithoutTools(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusOK} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				io.WriteString(w, `{"error":"fixture/private-details DOES NOT SUPPORT TOOLS"}`+"\n")
+			}))
+			defer server.Close()
+			client, err := NewClient("ollama", settings.Config{BaseURL: server.URL, Model: "fixture"}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.Chat(t.Context(), nil, nil, nil)
+			if FailureKind(err) != "bad_request" || !strings.Contains(err.Error(), `Ollama model "fixture" does not support tool calling`) ||
+				!strings.Contains(err.Error(), "Choose a model with tool support") || strings.Contains(err.Error(), "private-details") {
+				t.Fatal(err)
+			}
+			var httpErr *ProviderHTTPError
+			if status != http.StatusOK && (!errors.As(err, &httpErr) || httpErr.Status != status) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestTruncationAndRetryLimits(t *testing.T) {
 	client := Client{id: "cohere"}
 	if _, e := client.stream(strings.NewReader("data: {}\n\n"), nil); e == nil {

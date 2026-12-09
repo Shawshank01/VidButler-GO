@@ -204,11 +204,17 @@ func (c *Client) chat(ctx context.Context, system string, h []Message, tools []D
 				if ctx.Err() != nil {
 					return Message{}, ctx.Err()
 				}
+				if errors.Is(err, errOllamaToolsUnsupported) {
+					return Message{}, &classifiedError{kind: "bad_request", message: ollamaToolsGuidance(c.model)}
+				}
 				return reply, err
 			}
 			failure, bodySnippet = providerHTTPFailure(res)
 			after = res.Header.Get("Retry-After")
 			res.Body.Close()
+			if c.id == "ollama" && failure.Kind() == "bad_request" && ollamaToolsUnsupported(string(bodySnippet)) {
+				failure.message = ollamaToolsGuidance(c.model)
+			}
 			if status == http.StatusBadRequest && !failure.contextLimit && !failure.invalidKey && (payload["generation_config"] != nil || payload["generationConfig"] != nil) && bytes.Contains(bytes.ToLower(bodySnippet), []byte("thinking")) {
 				delete(payload, "generation_config")
 				delete(payload, "generationConfig")

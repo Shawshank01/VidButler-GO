@@ -82,7 +82,7 @@ func (c *Client) payload(system string, h []Message, tools []Declaration) object
 					_ = json.Unmarshal(m.Native, &parts)
 				}
 			case "tool":
-				response := object{"name": m.Name, "response": object{"result": json.RawMessage(m.Text)}}
+				response := object{"name": m.Name, "response": vertexToolResponse(m.Text)}
 				if !strings.HasPrefix(m.ID, "local-") {
 					response["id"] = m.ID
 				}
@@ -145,6 +145,17 @@ func (c *Client) payload(system string, h []Message, tools []Declaration) object
 		}
 	}
 	return b
+}
+
+func vertexToolResponse(text string) any {
+	raw := json.RawMessage(strings.TrimSpace(text))
+	if json.Valid(raw) {
+		if raw[0] == '{' {
+			return raw
+		}
+		return object{"result": raw}
+	}
+	return object{"result": text}
 }
 
 // Carry completed work across model sessions without replaying native tool calls or signatures.

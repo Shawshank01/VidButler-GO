@@ -42,7 +42,11 @@ func (c *Client) document(body io.Reader, onText func(string)) (Message, error) 
 		for i, v := range list(m["tool_calls"]) {
 			tc := obj(v)
 			f := obj(tc["function"])
-			s.calls[i] = &fragment{str(tc["id"]), str(f["name"]), arguments(f["arguments"])}
+			args, err := cohereArguments(f["arguments"])
+			if err != nil {
+				return Message{}, err
+			}
+			s.calls[i] = &fragment{str(tc["id"]), str(f["name"]), args}
 		}
 		s.done = true
 	case "openai-compatible":

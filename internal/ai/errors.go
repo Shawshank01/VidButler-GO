@@ -26,9 +26,18 @@ func (e *classifiedError) Kind() string  { return e.kind }
 func (e *classifiedError) Error() string { return e.message }
 
 var (
-	ErrBusy               = &classifiedError{kind: "busy", message: "The assistant is still working on the previous request."}
-	errProviderConnection = &classifiedError{kind: "network", message: "Could not connect to the provider. Check the server address and try again."}
+	ErrBusy                   = &classifiedError{kind: "busy", message: "The assistant is still working on the previous request."}
+	errProviderConnection     = &classifiedError{kind: "network", message: "Could not connect to the provider. Check the server address and try again."}
+	errOllamaToolsUnsupported = &classifiedError{kind: "bad_request", message: "The Ollama model does not support tool calling."}
 )
+
+func ollamaToolsUnsupported(detail string) bool {
+	return strings.Contains(strings.ToLower(detail), "does not support tools")
+}
+
+func ollamaToolsGuidance(model string) string {
+	return fmt.Sprintf("The Ollama model %q does not support tool calling. Choose a model with tool support (for example qwen3 or llama3.1).", model)
+}
 
 // FailureKind identifies request errors that the UI can report or act on.
 func FailureKind(err error) string {
@@ -53,6 +62,7 @@ type ProviderHTTPError struct {
 	contextLimit bool
 	retryAfter   time.Duration
 	quotaHint    string
+	message      string
 }
 
 var (
@@ -197,6 +207,9 @@ func (e *ProviderHTTPError) Kind() string {
 }
 
 func (e *ProviderHTTPError) Error() string {
+	if e.message != "" {
+		return e.message
+	}
 	switch e.Kind() {
 	case "auth":
 		return fmt.Sprintf("The provider denied access (HTTP %d). Check your API key and permissions in AI Settings.", e.Status)
