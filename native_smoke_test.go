@@ -220,6 +220,8 @@ func nativeSmoke() error {
  $('aiSettingsCancelBtn').click();
  $('modeClassicBtn').click();await wait(()=>document.body.dataset.mode==='classic','classic mode');
  if($('subtitlePosition').value!=='bottom'||(await window.vidButler.getSettings()).subtitlePosition!=='bottom')throw Error('default subtitle position');
+ const saveError=await window.vidButler.setSettings({downloadFolder:folderBefore+'/rejected'}).then(()=>'',String);
+ if(!saveError.includes('choose the folder using the native picker'))throw Error('expected settings rejection: '+saveError);
  $('url').value=` + fmt.Sprintf("%q", srv.URL+"/fixture.wav") + `;
  $('action').value='List Formats';$('runCommandBtn').click();
  await wait(()=>$('action').value==='Download (Custom Format)','format listing');

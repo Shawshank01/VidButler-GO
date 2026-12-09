@@ -45,8 +45,9 @@ const bridge: DesktopAPI = {
         await Native.OpenExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders'),
     getSettings: () => result(Native.ClassicSettings()),
     setSettings: (updates) => {
-        const save = pendingSettings.catch(() => {}).then(() => Native.SaveClassic(updates));
-        pendingSettings = save;
+        const save = pendingSettings.then(() => Native.SaveClassic(updates));
+        // The caller sees the save error. Later operations only wait for the attempt to finish.
+        pendingSettings = save.catch(() => {});
         return result(save);
     },
     cancelCommand: Native.Cancel,
