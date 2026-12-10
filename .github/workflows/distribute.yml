@@ -1,4 +1,4 @@
-name: Distribute VidButler
+name: 02 Distribute VidButler
 
 on:
   workflow_dispatch:

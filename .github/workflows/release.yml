@@ -58,12 +58,12 @@ jobs:
             tag="v$version"
             release_tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
             if grep -Fxq "$tag" <<< "$release_tags"; then
-              echo "::error::A release for $tag already exists. Run Prepare VidButler Release to bump the version."
+              echo "::error::A release for $tag already exists. Run 01 Prepare VidButler Release to bump the version."
               exit 1
             fi
             tag_ref="refs/tags/$tag"
             if git show-ref --verify --quiet "$tag_ref" && [[ "$(git rev-parse "$tag_ref^{commit}")" != "$commit" ]]; then
-              echo "::error::Tag $tag belongs to a different commit. Run Prepare VidButler Release to bump the version."
+              echo "::error::Tag $tag belongs to a different commit. Run 01 Prepare VidButler Release to bump the version."
               exit 1
             fi
           fi

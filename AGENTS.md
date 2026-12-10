@@ -76,14 +76,14 @@ node build/release/update-tool-versions.mjs --check
 
 ## Publish a GitHub release
 
-1. Run **Actions → Prepare VidButler Release** on `main`. Enter `patch`,
+1. Run **Actions → 01 Prepare VidButler Release** on `main`. Enter `patch`,
    `minor`, `major`, or an exact version such as `6.1.0`. Review and merge
    the version pull request. This workflow uses the same repository setting
    for Action-created pull requests as **Check bundled tools**.
 2. The version bump on `main` automatically starts **Package VidButler**.
    It checks release availability before building x64 and ARM64 packages on
    native runners. Copy the successful workflow’s run ID from the URL.
-3. Run **Distribute VidButler** on `main` with that run ID and choose
+3. Run **02 Distribute VidButler** on `main` with that run ID and choose
    **github-draft**. The workflow signs the macOS update metadata and creates
    a draft with both macOS DMGs, both Linux AppImages, and generated notes.
 4. Review the draft, keep its `vidbutler-macos-update` HTML comment if you edit
@@ -98,7 +98,7 @@ gh workflow run prepare-release.yml --ref main -f version=patch
 gh workflow run distribute.yml --ref main -f build_run_id=RUN_ID -f destination=github-draft
 ```
 
-**Prepare VidButler Release** uses `build/release/package.mjs bump-version`
+**01 Prepare VidButler Release** uses `build/release/package.mjs bump-version`
 to update the version files. **Package VidButler** also supports manual runs
 for testing, including a rebuild option for an existing version.
 
@@ -117,7 +117,7 @@ pins the SHA-256 checksums of both public DMGs.
 ### Microsoft Store
 
 Windows MSIX artifacts use the existing VidButler Store identity. To submit
-them through Entra, run **Distribute VidButler** on `main` with the same build
+them through Entra, run **02 Distribute VidButler** on `main` with the same build
 run ID and choose **microsoft-store**. You can also download the two
 `store-windows-*` artifacts and upload them through Partner Center.
 Partner Center accepts unsigned MSIX uploads and

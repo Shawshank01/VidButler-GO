@@ -1,4 +1,4 @@
-name: Prepare VidButler Release
+name: 01 Prepare VidButler Release
 
 on:
   workflow_dispatch:
@@ -58,7 +58,7 @@ jobs:
           body: |
             Updates all platform version files for VidButler ${{ steps.version.outputs.number }}.
 
-            Merging this pull request starts Package VidButler. Use its run ID in Distribute VidButler when the packages are ready.
+            Merging this pull request starts Package VidButler. Use its run ID in 02 Distribute VidButler when the packages are ready.
       - name: Link to the release pull request
         if: steps.pr.outputs.pull-request-url != ''
         env:
