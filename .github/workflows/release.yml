@@ -1,7 +1,15 @@
 name: Package VidButler
 
 on:
+  push:
+    branches: [main]
+    paths: [build/config.yml]
   workflow_dispatch:
+    inputs:
+      rebuild_existing_version:
+        description: Rebuild a published or previously tagged version for testing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,6 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -26,12 +35,44 @@ jobs:
           package-manager-cache: false
       - name: Validate release version and record source commit
         id: release
+        env:
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          REBUILD_EXISTING_VERSION: ${{ inputs.rebuild_existing_version }}
         run: |
-          node build/release/package.mjs version
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$BEFORE" =~ ^0+$ ]]; then
+              echo 'No previous commit to compare. Skipping package builds.'
+              exit 0
+            fi
+            change=$(node build/release/package.mjs version-change "$BEFORE")
+            if [[ "$change" == unchanged ]]; then
+              echo 'Release version is unchanged. Skipping package builds.'
+              exit 0
+            fi
+          fi
+
+          version=$(node build/release/package.mjs version)
+          commit=$(git rev-parse HEAD)
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$REBUILD_EXISTING_VERSION" != true ]]; then
+            tag="v$version"
+            release_tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+            if grep -Fxq "$tag" <<< "$release_tags"; then
+              echo "::error::A release for $tag already exists. Run Prepare VidButler Release to bump the version."
+              exit 1
+            fi
+            tag_ref="refs/tags/$tag"
+            if git show-ref --verify --quiet "$tag_ref" && [[ "$(git rev-parse "$tag_ref^{commit}")" != "$commit" ]]; then
+              echo "::error::Tag $tag belongs to a different commit. Run Prepare VidButler Release to bump the version."
+              exit 1
+            fi
+          fi
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
       - name: Test macOS update signing and the Partner Center submission flow
+        if: steps.release.outputs.commit != ''
         run: node --test test/*.test.mjs
       - name: Select package targets
+        if: steps.release.outputs.commit != ''
         id: targets
         env:
           TARGETS: >-
@@ -49,6 +90,7 @@ jobs:
   package:
     name: Package ${{ matrix.name }}
     needs: validate
+    if: needs.validate.outputs.commit != ''
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.validate.outputs.targets) }}

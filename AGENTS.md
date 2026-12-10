@@ -76,27 +76,31 @@ node build/release/update-tool-versions.mjs --check
 
 ## Publish a GitHub release
 
-1. Run `node build/release/package.mjs bump-version patch` and merge the
-   version change to `main`. On macOS, you can also double-click
-   `update-version-patch.command`. Use `minor`, `major`, or an exact version
-   such as `6.1.0` for other releases. The command updates the local version
-   files. The GitHub draft workflow handles tagging.
-2. Run **Actions → Package VidButler** on `main`. It builds x64 and ARM64
-   packages on native runners. Copy the completed workflow’s run ID from the
-   URL.
+1. Run **Actions → Prepare VidButler Release** on `main`. Enter `patch`,
+   `minor`, `major`, or an exact version such as `6.1.0`. Review and merge
+   the version pull request. This workflow uses the same repository setting
+   for Action-created pull requests as **Check bundled tools**.
+2. The version bump on `main` automatically starts **Package VidButler**.
+   It checks release availability before building x64 and ARM64 packages on
+   native runners. Copy the successful workflow’s run ID from the URL.
 3. Run **Distribute VidButler** on `main` with that run ID and choose
    **github-draft**. The workflow signs the macOS update metadata and creates
    a draft with both macOS DMGs, both Linux AppImages, and generated notes.
 4. Review the draft, keep its `vidbutler-macos-update` HTML comment if you edit
    the notes, then click **Publish release**. Homebrew sync starts on publication.
 
+[Version workflow](.github/workflows/prepare-release.yml)
 [Build workflow](.github/workflows/release.yml)
 [Distribution workflow](.github/workflows/distribute.yml)
 
 ```sh
-gh workflow run release.yml --ref main
+gh workflow run prepare-release.yml --ref main -f version=patch
 gh workflow run distribute.yml --ref main -f build_run_id=RUN_ID -f destination=github-draft
 ```
+
+**Prepare VidButler Release** uses `build/release/package.mjs bump-version`
+to update the version files. **Package VidButler** also supports manual runs
+for testing, including a rebuild option for an existing version.
 
 ### Homebrew
 

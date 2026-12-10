@@ -32,6 +32,7 @@ jobs:
         env:
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DESTINATION: ${{ inputs.destination }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" || ! "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]; then
@@ -41,12 +42,25 @@ jobs:
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID")
           commit=$(jq -er --arg branch "$DEFAULT_BRANCH" --arg repo "$GITHUB_REPOSITORY" '
             select(.path == ".github/workflows/release.yml" and .head_branch == $branch
-              and .head_repository.full_name == $repo and .event == "workflow_dispatch"
+              and .head_repository.full_name == $repo and (.event == "push" or .event == "workflow_dispatch")
               and .conclusion == "success") | .head_sha | select(test("^([a-f0-9]{40}|[a-f0-9]{64})$"))
           ' <<< "$run") || {
             echo "::error::Choose a successful Package VidButler run from $DEFAULT_BRANCH."
             exit 1
           }
+          artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID/artifacts?per_page=100")
+          if ! jq -e --arg destination "$DESTINATION" '
+            (if $destination == "microsoft-store" then
+              ["store-windows-amd64", "store-windows-arm64"]
+            else
+              ["release-darwin-amd64", "release-darwin-arm64", "release-linux-amd64", "release-linux-arm64"]
+            end) as $required |
+            [.artifacts[] | select(.expired == false and .size_in_bytes > 0) | .name] as $available |
+            ($required - $available | length) == 0
+          ' <<< "$artifacts" > /dev/null; then
+            echo "::error::Run $BUILD_RUN_ID has missing or expired packages for $DESTINATION. Choose a completed package build."
+            exit 1
+          fi
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
   github-draft:

@@ -5,10 +5,7 @@ import { appImageTool, hostTarget, root, run, sha256, stage, verifyTools, writeC
 
 const config = await readFile(join(root, 'build/config.yml'), 'utf8');
 const configVersion = /^(  version: ")([^"]+)(")/m;
-export const version = config.match(configVersion)?.[2];
-if (!isReleaseVersion(version)) {
-    throw new Error('Set a three-part numeric release version in build/config.yml');
-}
+export const version = readReleaseVersion(config);
 const manifest = await readFile(join(root, 'build/windows/msix/app_manifest.xml'), 'utf8');
 const identity = manifest.match(/<Identity Name="([^"]+)" Publisher="([^"]+)"/);
 if (!identity) throw new Error('The MSIX manifest is missing the Store identity');
@@ -19,6 +16,23 @@ export const windowsPackageName = arch => `VidButler-win-${arch}-${storePackageV
 function isReleaseVersion(value) {
     return typeof value === 'string' && /^[1-9]\d*\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value) &&
         value.split('.').every(part => Number(part) <= 65535);
+}
+
+function readReleaseVersion(contents) {
+    const value = contents.match(configVersion)?.[2];
+    if (!isReleaseVersion(value)) throw new Error('Set a three-part numeric release version in build/config.yml');
+    return value;
+}
+
+function versionChange(base) {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base)) throw new Error('Specify the previous commit SHA');
+    const previousConfig = run('git', ['show', `${base}:build/config.yml`], {
+        cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const previous = readReleaseVersion(previousConfig);
+    const order = version.localeCompare(previous, 'en', { numeric: true });
+    if (order < 0) throw new Error(`Release version ${version} is older than ${previous}`);
+    return order === 0 ? 'unchanged' : 'increased';
 }
 
 async function bumpVersion(target) {
@@ -212,6 +226,7 @@ if (import.meta.main) {
     const [command, arch, bin = 'bin', directory] = process.argv.slice(2);
     switch (command) {
         case 'version': console.log(version); break;
+        case 'version-change': console.log(versionChange(arch)); break;
         case 'bump-version': await bumpVersion(arch ?? 'patch'); break;
         case 'check-tag':
             if (arch !== `v${version}`) throw new Error(`Tag ${arch} does not match app version ${version}`);
