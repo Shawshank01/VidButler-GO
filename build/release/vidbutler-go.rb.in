@@ -24,4 +24,17 @@ cask "vidbutler-go" do
     run "/usr/bin/xattr",
         args: ["-dr", "com.apple.quarantine", "{{appdir}}/VidButler Go.app"]
   end
+
+  profile_dir = "~/Library/Application Support/VidButler-Go"
+  bundle_id = "de.michifumi.vidbutler.go"
+  zap trash: [
+        "#{profile_dir}/.settings-*",
+        "#{profile_dir}/tool-data",
+        "#{profile_dir}/user-settings.json",
+        "~/Library/Caches/#{bundle_id}",
+        "~/Library/Preferences/#{bundle_id}.plist",
+        "~/Library/Saved Application State/#{bundle_id}.savedState",
+        "~/Library/WebKit/#{bundle_id}",
+      ],
+      rmdir: profile_dir
 end
