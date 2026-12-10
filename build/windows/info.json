@@ -1,12 +1,12 @@
 {
 	"fixed": {
-		"file_version": "6.0.0",
-		"product_version": "6.0.0"
+		"file_version": "6.0.1",
+		"product_version": "6.0.1"
 	},
 	"info": {
 		"0409": {
-			"FileVersion": "6.0.0",
-			"ProductVersion": "6.0.0",
+			"FileVersion": "6.0.1",
+			"ProductVersion": "6.0.1",
 			"CompanyName": "Michifumi",
 			"FileDescription": "A VidButler application",
 			"LegalCopyright": "© 2026, Michifumi",
