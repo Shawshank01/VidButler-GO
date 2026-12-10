@@ -36,29 +36,38 @@ func (d *Desktop) manageWindow(app *application.App, win *application.WebviewWin
 		pending = settings.WindowSize{}
 	}
 
-	win.RegisterHook(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
+	restoreSize := func(*application.WindowEvent) {
 		application.InvokeSync(func() {
 			if ready || closing {
 				return
 			}
 			last.Width, last.Height = win.Size()
+			if !last.Valid() {
+				return
+			}
 			if prefs.WindowSize != nil {
+				size := *prefs.WindowSize
 				screen, err := win.GetScreen()
-				if err == nil && screen != nil && screen.WorkArea.Width > 0 && screen.WorkArea.Height > 0 {
-					size := *prefs.WindowSize
+				if err != nil || screen == nil || screen.WorkArea.Width <= 0 || screen.WorkArea.Height <= 0 {
+					screen = app.Screen.GetPrimary()
+				}
+				if screen != nil && screen.WorkArea.Width > 0 && screen.WorkArea.Height > 0 {
 					size.Width = min(size.Width, screen.WorkArea.Width)
 					size.Height = min(size.Height, screen.WorkArea.Height)
-					if size != last {
-						win.SetSize(size.Width, size.Height)
-						win.Center()
-					}
+				}
+				if size != last {
+					win.SetSize(size.Width, size.Height)
+					win.Center()
 					last = size
 				}
 			}
 			win.Focus()
 			ready = true
 		})
-	})
+	}
+	// The native window can be shown and closed before the WebView runtime starts.
+	win.RegisterHook(events.Common.WindowShow, restoreSize)
+	win.RegisterHook(events.Common.WindowRuntimeReady, restoreSize)
 
 	captureSize := func(final bool) {
 		application.InvokeSync(func() {
