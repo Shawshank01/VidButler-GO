@@ -79,7 +79,8 @@ func (d *Desktop) manageWindow(app *application.App, win *application.WebviewWin
 				return
 			}
 			var size settings.WindowSize
-			if !win.IsMinimised() && !win.IsMaximised() && !win.IsFullscreen() {
+			// A zoomed window still has a visible size the user chose.
+			if !win.IsMinimised() && !win.IsFullscreen() {
 				size.Width, size.Height = win.Size()
 			}
 			saveMu.Lock()
@@ -108,6 +109,7 @@ func (d *Desktop) manageWindow(app *application.App, win *application.WebviewWin
 		})
 	}
 	win.RegisterHook(events.Common.WindowDidResize, func(*application.WindowEvent) { captureSize(false) })
+	win.RegisterHook(events.Common.WindowMaximise, func(*application.WindowEvent) { captureSize(false) })
 	// The close hook runs before Wails destroys the window. App quit can take a separate path.
 	win.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) { captureSize(true) })
 	app.OnShutdown(func() { captureSize(true) })
