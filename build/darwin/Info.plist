@@ -10,11 +10,11 @@
         <key>CFBundleIdentifier</key>
             <string>de.michifumi.vidbutler.go</string>
         <key>CFBundleVersion</key>
-            <string>6.0.1</string>
+            <string>6.0.2</string>
         <key>CFBundleGetInfoString</key>
             <string>Video downloader and media processor built with Go and Wails.</string>
         <key>CFBundleShortVersionString</key>
-            <string>6.0.1</string>
+            <string>6.0.2</string>
         <key>CFBundleIconFile</key>
             <string>icons</string>
         <key>LSMinimumSystemVersion</key>
