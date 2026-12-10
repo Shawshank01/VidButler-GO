@@ -1,0 +1,45 @@
+name: Check bundled tools
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: vidbutler-tool-updates
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Update pinned tool versions and checksums
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node build/release/update-tool-versions.mjs
+      - name: Open or refresh the tool update pull request
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ github.token }}
+          add-paths: build/release/tool-versions.json
+          commit-message: Update bundled tool versions
+          title: Update bundled tool versions
+          body: |
+            Automated daily check of yt-dlp, Deno, FFmpeg and ffprobe, appimagetool, and the macOS FFmpeg source dependencies.
+
+            Review the new release tags and checksums before merging this pull request.
+          branch: automation/update-bundled-tools
+          delete-branch: true

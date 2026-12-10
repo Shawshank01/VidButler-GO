@@ -64,6 +64,16 @@ verifies media tools using the version and checksum pins.
 executables in `Contents/Resources/tools` on macOS and `tools/` beside the app
 executable on Windows and Linux, then searches system paths.
 
+The **Check bundled tools** workflow runs daily at 03:17 UTC and can also be
+started manually. It proposes pin and checksum updates in a pull request.
+Enable **Allow GitHub Actions to create and approve pull requests** in the
+repository’s Actions settings for the workflow to open the PR. The same
+check can run locally with Node.js.
+
+```sh
+node build/release/update-tool-versions.mjs --check
+```
+
 ## Publish a GitHub release
 
 1. Run `node build/release/package.mjs bump-version patch` and merge the
