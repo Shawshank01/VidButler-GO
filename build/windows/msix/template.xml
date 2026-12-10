@@ -17,7 +17,7 @@
         PackageDisplayName="VidButler"
         PublisherName="CN=Michifumi"
         PublisherDisplayName="Michifumi"
-        Version="6.0.1.0"
+        Version="6.0.2.0"
         PackageDescription="A VidButler application">
         <Capabilities>
             <Capability Name="runFullTrust" />
