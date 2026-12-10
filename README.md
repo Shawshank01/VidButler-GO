@@ -22,9 +22,9 @@ Download macOS and Linux packages from
 | Windows | Install the Go version from the Microsoft Store once Microsoft certifies it. |
 | Linux | Make the `.AppImage` executable and run it. |
 
-On macOS, Homebrew can install the ad hoc–signed app and clear its quarantine
-attribute once the Go cask is available. If the Electron cask already manages
-`VidButler.app`, uninstall that cask first.
+On macOS, the Homebrew cask installs the Go version as `VidButler Go.app` and
+clears its quarantine attribute. You can keep the Electron cask installed as
+`VidButler.app` alongside it.
 
 ```sh
 brew install --cask Shawshank01/tap/vidbutler-go
@@ -43,8 +43,9 @@ brew install --cask Shawshank01/tap/vidbutler-go
 Use **About VidButler → Check for Updates** to look for a newer GitHub release.
 On macOS, VidButler can install signed updates from the same DMG used for
 manual and Homebrew installs. In-app installation requires write access to
-the app’s installation folder. Homebrew users can also run
-`brew upgrade --cask Shawshank01/tap/vidbutler-go`.
+the app’s installation folder. The original macOS 6.0.0 build needs a one-time
+update through Homebrew or a manual DMG install to switch to the Go bundle ID.
+Homebrew users can run `brew upgrade --cask Shawshank01/tap/vidbutler-go`.
 Microsoft Store installations receive updates through the Store.
 
 VidButler stores preferences such as window size and AI provider in a

@@ -189,7 +189,7 @@ func stageMacUpdate(ctx context.Context, dmg, version string) error {
 	}
 	plist := filepath.Join(bundle, "Contents", "Info.plist")
 	for _, field := range []struct{ key, want string }{
-		{"CFBundleIdentifier", "com.vidbutler.app"},
+		{"CFBundleIdentifier", "de.michifumi.vidbutler.go"},
 		{"CFBundleVersion", version},
 	} {
 		out, err := exec.CommandContext(ctx, "/usr/bin/plutil", "-extract", field.key, "raw", "-o", "-", plist).Output()

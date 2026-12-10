@@ -102,7 +102,8 @@ gh workflow run distribute.yml --ref main -f build_run_id=RUN_ID -f destination=
 
 The macOS app inside the DMG is ad hoc–signed. The Go cask clears the
 quarantine attribute on its installed app and uses its own `vidbutler-go`
-entry in the shared tap.
+entry in the shared tap. It installs as `VidButler Go.app` so the Electron
+cask can continue to manage `VidButler.app`.
 Configure `HOMEBREW_TAP_TOKEN` with contents write access to
 `Shawshank01/homebrew-tap` before publishing the first Go release. The
 workflow writes the cask to the tap after the GitHub release is published and

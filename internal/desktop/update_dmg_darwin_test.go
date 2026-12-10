@@ -29,7 +29,7 @@ func TestStageMacUpdate(t *testing.T) {
 	}
 	plist := `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.vidbutler.app</string>
+<key>CFBundleIdentifier</key><string>de.michifumi.vidbutler.go</string>
 <key>CFBundleExecutable</key><string>VidButler</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>` + version + `</string>
