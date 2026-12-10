@@ -49,11 +49,15 @@ async function download({ url, sha256: digest }) {
 
 async function extract(archive, directory, strip = 0) {
     await mkdir(directory, { recursive: true });
-    // Windows and macOS ship bsdtar, which also handles ZIP archives.
     if (process.platform === 'linux' && archive.endsWith('.zip')) {
         run('unzip', ['-q', archive, '-d', directory]);
     } else {
-        run('tar', ['-xf', archive, '-C', directory, ...(strip ? [`--strip-components=${strip}`] : [])]);
+        // Git Bash can put GNU tar first on PATH. Windows' bsdtar supports ZIP
+        // archives and treats drive-letter paths as local files.
+        const tar = process.platform === 'win32'
+            ? join(process.env.SystemRoot || 'C:/Windows', 'System32', 'tar.exe')
+            : 'tar';
+        run(tar, ['-xf', archive, '-C', directory, ...(strip ? [`--strip-components=${strip}`] : [])]);
     }
 }
 

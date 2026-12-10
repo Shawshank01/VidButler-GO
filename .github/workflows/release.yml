@@ -36,17 +36,18 @@ jobs:
         env:
           TARGETS: >-
             [
-              {"os":"macos-15-intel","platform":"darwin","arch":"amd64","task":"darwin:release"},
-              {"os":"macos-15","platform":"darwin","arch":"arm64","task":"darwin:release"},
-              {"os":"windows-2025","platform":"windows","arch":"amd64","task":"windows:package"},
-              {"os":"windows-11-arm","platform":"windows","arch":"arm64","task":"windows:package"},
-              {"os":"ubuntu-24.04","platform":"linux","arch":"amd64","task":"linux:package"},
-              {"os":"ubuntu-24.04-arm","platform":"linux","arch":"arm64","task":"linux:package"}
+              {"name":"macOS Intel","os":"macos-15-intel","platform":"darwin","arch":"amd64","task":"darwin:release"},
+              {"name":"macOS ARM64","os":"macos-15","platform":"darwin","arch":"arm64","task":"darwin:release"},
+              {"name":"Windows x64","os":"windows-2025","platform":"windows","arch":"amd64","task":"windows:package"},
+              {"name":"Windows ARM64","os":"windows-11-arm","platform":"windows","arch":"arm64","task":"windows:package"},
+              {"name":"Linux x64","os":"ubuntu-24.04","platform":"linux","arch":"amd64","task":"linux:package"},
+              {"name":"Linux ARM64","os":"ubuntu-24.04-arm","platform":"linux","arch":"arm64","task":"linux:package"}
             ]
         run: |
           node -e 'console.log("matrix=" + JSON.stringify({ include: JSON.parse(process.env.TARGETS) }));' >> "$GITHUB_OUTPUT"
 
   package:
+    name: Package ${{ matrix.name }}
     needs: validate
     strategy:
       fail-fast: false

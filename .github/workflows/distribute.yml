@@ -42,7 +42,7 @@ jobs:
           commit=$(jq -er --arg branch "$DEFAULT_BRANCH" --arg repo "$GITHUB_REPOSITORY" '
             select(.path == ".github/workflows/release.yml" and .head_branch == $branch
               and .head_repository.full_name == $repo and .event == "workflow_dispatch"
-              and .conclusion == "success") | .head_sha | select(test("^[a-f0-9]{40}$"))
+              and .conclusion == "success") | .head_sha | select(test("^([a-f0-9]{40}|[a-f0-9]{64})$"))
           ' <<< "$run") || {
             echo "::error::Choose a successful Package VidButler run from $DEFAULT_BRANCH."
             exit 1
