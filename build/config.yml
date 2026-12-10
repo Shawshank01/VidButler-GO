@@ -32,7 +32,7 @@ info:
 
 # Raw Ed25519 public key in base64 for installing signed updates in-app. See AGENTS.md.
 updates:
-  publicKey: ""
+  publicKey: "QLYZaqCTHWLFLeJiGoOCd9NJpdcmvsmP63QFkRstMaQ="
 
 # Dev mode configuration
 dev_mode:
