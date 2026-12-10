@@ -66,7 +66,11 @@ executable on Windows and Linux, then searches system paths.
 
 ## Publish a GitHub release
 
-1. Update `info.version` in `build/config.yml` and merge the change to `main`.
+1. Run `node build/release/package.mjs bump-version patch` and merge the
+   version change to `main`. On macOS, you can also double-click
+   `update-version-patch.command`. Use `minor`, `major`, or an exact version
+   such as `6.1.0` for other releases. The command updates the local version
+   files. The GitHub draft workflow handles tagging.
 2. Run **Actions → Package VidButler** on `main`. It builds x64 and ARM64
    packages on native runners. Copy the completed workflow’s run ID from the
    URL.
@@ -102,8 +106,9 @@ them through Entra, run **Distribute VidButler** on `main` with the same build
 run ID and choose **microsoft-store**. You can also download the two
 `store-windows-*` artifacts and upload them through Partner Center.
 Partner Center accepts unsigned MSIX uploads and
-Microsoft signs the packages for distribution. The version must be higher
-than the published Store version.
+Microsoft signs the packages for distribution. Packaging derives the four-part
+MSIX version from `info.version` in `build/config.yml` by appending `.0`.
+The result must be higher than the published package it replaces.
 [Microsoft Store signing](https://learn.microsoft.com/en-us/windows/msix/package/sign-msix-package-guide#production-microsoft-store-distribution)
 
 For submission from Actions, configure the `microsoft-store` GitHub

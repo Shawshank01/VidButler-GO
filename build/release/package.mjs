@@ -4,15 +4,59 @@ import { basename, join, resolve } from 'node:path';
 import { appImageTool, hostTarget, root, run, sha256, stage, verifyTools, writeChecksums } from './media-tools.mjs';
 
 const config = await readFile(join(root, 'build/config.yml'), 'utf8');
-export const version = config.match(/^  version: "(\d+\.\d+\.\d+)"/m)?.[1];
-if (!version || version.split('.').some(part => Number(part) > 65535)) {
+const configVersion = /^(  version: ")([^"]+)(")/m;
+export const version = config.match(configVersion)?.[2];
+if (!isReleaseVersion(version)) {
     throw new Error('Set a three-part numeric release version in build/config.yml');
 }
 const manifest = await readFile(join(root, 'build/windows/msix/app_manifest.xml'), 'utf8');
 const identity = manifest.match(/<Identity Name="([^"]+)" Publisher="([^"]+)"/);
 if (!identity) throw new Error('The MSIX manifest is missing the Store identity');
 export const storeIdentity = { name: identity[1], publisher: identity[2] };
-export const windowsPackageName = arch => `VidButler-win-${arch}-${version}.msix`;
+export const storePackageVersion = `${version}.0`;
+export const windowsPackageName = arch => `VidButler-win-${arch}-${storePackageVersion}.msix`;
+
+function isReleaseVersion(value) {
+    return typeof value === 'string' && /^[1-9]\d*\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value) &&
+        value.split('.').every(part => Number(part) <= 65535);
+}
+
+async function bumpVersion(target) {
+    const component = ['major', 'minor', 'patch'].indexOf(target);
+    let next = target;
+    if (component !== -1) {
+        const parts = version.split('.').map(Number);
+        parts[component]++;
+        parts.fill(0, component + 1);
+        next = parts.join('.');
+    }
+    if (!isReleaseVersion(next)) throw new Error('Use major, minor, patch, or a release version such as 6.0.1');
+
+    const windowsVersion = `${next}.0`;
+    const plistVersion = /(<key>CFBundle(?:Version|ShortVersionString)<\/key>\s*<string>)[^<]+(<\/string>)/g;
+    const files = [
+        ['build/darwin/Info.plist', plistVersion, next],
+        ['build/darwin/Info.dev.plist', plistVersion, next],
+        ['build/linux/nfpm/nfpm.yaml', /^(version: ")[^"]+(")/m, next],
+        ['build/windows/info.json', /("(?:file_version|product_version|FileVersion|ProductVersion)": ")[^"]+(")/g, next],
+        ['build/windows/wails.exe.manifest', /(<assemblyIdentity type="win32" name="com\.vidbutler\.app" version=")[^"]+(")/, windowsVersion],
+        ['build/windows/msix/template.xml', /(<PackageInformation\b[^>]*\sVersion=")[^"]+(")/, windowsVersion],
+    ];
+    const updates = await Promise.all(files.map(async ([file, pattern, number]) => {
+        const path = join(root, file);
+        const contents = await readFile(path, 'utf8');
+        if (contents.search(pattern) === -1) throw new Error(`Missing version field in ${file}`);
+        return [path, contents.replace(pattern, (_, prefix, suffix) => prefix + number + suffix)];
+    }));
+    for (const [path, contents] of updates) {
+        await writeFile(path, contents);
+    }
+    // Write the source version last so an interrupted bump can be retried.
+    const updatedConfig = config.replace(configVersion, (_, prefix, _old, suffix) => prefix + next + suffix)
+        .replace(/^(#   version: ")[^"]+(")/m, (_, prefix, suffix) => prefix + next + suffix);
+    await writeFile(join(root, 'build/config.yml'), updatedConfig);
+    console.log(`VidButler ${next} (Windows MSIX ${windowsVersion})`);
+}
 
 function releaseArch(arch) {
     if (arch === 'amd64') return 'x64';
@@ -113,7 +157,7 @@ async function packageWindows(arch, bin) {
         await copyFile(join(bin, 'VidButler.exe'), join(payload, 'VidButler.exe'));
         await copyFile(join(root, 'LICENSE'), join(payload, 'LICENSE.txt'));
         await cp(join(root, 'build/windows/msix/Assets'), join(payload, 'Assets'), { recursive: true });
-        const rendered = manifest.replace('@VERSION@', `${version}.0`).replace('@ARCH@', msixArch);
+        const rendered = manifest.replace('@VERSION@', storePackageVersion).replace('@ARCH@', msixArch);
         await writeFile(join(payload, 'AppxManifest.xml'), rendered);
         const sdk = await makeAppx();
         run(sdk, ['pack', '/d', payload, '/p', packagePath]);
@@ -168,6 +212,7 @@ if (import.meta.main) {
     const [command, arch, bin = 'bin', directory] = process.argv.slice(2);
     switch (command) {
         case 'version': console.log(version); break;
+        case 'bump-version': await bumpVersion(arch ?? 'patch'); break;
         case 'check-tag':
             if (arch !== `v${version}`) throw new Error(`Tag ${arch} does not match app version ${version}`);
             break;

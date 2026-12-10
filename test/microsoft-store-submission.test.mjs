@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { submitMicrosoftStore } from '../build/release/submit-microsoft-store.mts';
 
 const execFileAsync = promisify(execFile);
-import { storeIdentity, version, windowsPackageName } from '../build/release/package.mjs';
+import { storeIdentity, storePackageVersion, windowsPackageName } from '../build/release/package.mjs';
 
 const names = ['x64', 'arm64'].map(windowsPackageName);
 const appUrl = 'https://manage.devcenter.microsoft.com/v1.0/my/applications/9N9B5B4KJXK6';
@@ -28,7 +28,7 @@ const published = {
         architecture,
         fileName: `old-${architecture}.appx`,
         fileStatus: 'Uploaded',
-        version: '0.1.0.0',
+        version: '5.4.1.0',
         minimumDirectXVersion: 'None',
         minimumSystemRam: 'None',
     })),
@@ -107,7 +107,7 @@ test('an existing Store draft prevents the workflow from creating another submis
 });
 
 test('an already-published version fails before creating a draft', async (t) => {
-    const applicationPackages = published.applicationPackages.map((item) => ({ ...item, version: `${version}.0` }));
+    const applicationPackages = published.applicationPackages.map((item) => ({ ...item, version: storePackageVersion }));
     const { requests, run } = await fixture(t, names, [{ access_token: 'token' }, app, { ...published, applicationPackages }]);
     await assert.rejects(run, /must exceed the published package version/);
     assert.equal(requests.length, 3);

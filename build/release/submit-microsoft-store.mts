@@ -9,12 +9,11 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 // Based on the Electron release submission flow (cdcfa93).
-import { storeIdentity, version, windowsPackageName } from './package.mjs';
+import { storeIdentity, storePackageVersion as packageVersion, windowsPackageName } from './package.mjs';
 const productId = '9N9B5B4KJXK6';
 const storeOrigin = 'https://manage.devcenter.microsoft.com';
 const appUrl = `${storeOrigin}/v1.0/my/applications/${productId}`;
 const architectures = ['x64', 'arm64'];
-const packageVersion = `${version}.0`;
 const packageNames = architectures.map(windowsPackageName);
 
 interface StorePackage {
@@ -73,7 +72,6 @@ export async function submitMicrosoftStore(packageDir: string, {
     if (!tenant || !client || !secret) {
         throw new Error('Set MSSTORE_TENANT_ID, MSSTORE_CLIENT_ID, and MSSTORE_CLIENT_SECRET in the microsoft-store environment.');
     }
-    versionParts(packageVersion);
     for (const name of packageNames) {
         const file = await stat(join(packageDir, name)).catch(() => null);
         if (!file?.isFile() || !file.size) throw new Error(`Missing verified Store package ${name}.`);
