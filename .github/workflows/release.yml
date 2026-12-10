@@ -1,29 +1,13 @@
 name: Package VidButler
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
-    inputs:
-      platform:
-        description: Packages to build
-        type: choice
-        options: [all, windows, darwin, linux]
-        default: all
-      publish_release:
-        description: Build all platforms and publish a GitHub Release from the default branch
-        type: boolean
-        default: false
-      submit_to_store:
-        description: Submit the Windows packages for Microsoft certification (main branch only)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ (github.ref_type == 'tag' || inputs.publish_release) && 'vidbutler-publish' || inputs.submit_to_store && 'vidbutler-store' || format('vidbutler-package-{0}-{1}', github.ref, inputs.platform) }}
+  group: vidbutler-package-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -31,7 +15,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       targets: ${{ steps.targets.outputs.matrix }}
-      tag: ${{ steps.release.outputs.tag }}
       commit: ${{ steps.release.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
@@ -41,45 +24,16 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Resolve release version and source commit
+      - name: Validate release version and record source commit
         id: release
-        shell: bash
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          PUBLISH_RELEASE: ${{ inputs.publish_release }}
-          SUBMIT_TO_STORE: ${{ inputs.submit_to_store }}
-          GH_TOKEN: ${{ github.token }}
         run: |
-          commit=$(git rev-parse HEAD)
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          if [[ "$PUBLISH_RELEASE" == true && "$SUBMIT_TO_STORE" == true ]]; then
-            echo "::error::Run GitHub publication and Microsoft Store submission separately."
-            exit 1
-          fi
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
-            node build/release/package.mjs check-tag "$GITHUB_REF_NAME"
-            tag="$GITHUB_REF_NAME"
-          elif [[ "$PUBLISH_RELEASE" == true ]]; then
-            if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
-              echo "::error::Run GitHub publication from $DEFAULT_BRANCH."
-              exit 1
-            fi
-            tag="v$(node build/release/package.mjs version)"
-          else
-            exit 0
-          fi
-          published_tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false) | .tag_name')
-          if grep -Fxq "$tag" <<< "$published_tags"; then
-            echo "::error::A release for $tag already exists. Update the version in build/config.yml first."
-            exit 1
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Test the Partner Center submission flow
-        run: node --test test/microsoft-store-submission.test.mjs
+          node build/release/package.mjs version
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Test macOS update signing and the Partner Center submission flow
+        run: node --test test/*.test.mjs
       - name: Select package targets
         id: targets
         env:
-          PLATFORM: ${{ steps.release.outputs.tag != '' && 'all' || inputs.submit_to_store && 'windows' || inputs.platform || 'all' }}
           TARGETS: >-
             [
               {"os":"macos-15-intel","platform":"darwin","arch":"amd64","task":"darwin:release"},
@@ -90,9 +44,7 @@ jobs:
               {"os":"ubuntu-24.04-arm","platform":"linux","arch":"arm64","task":"linux:package"}
             ]
         run: |
-          node -e 'const {PLATFORM, TARGETS} = process.env;
-            const targets = JSON.parse(TARGETS).filter(target => PLATFORM === "all" || target.platform === PLATFORM);
-            console.log("matrix=" + JSON.stringify({ include: targets }));' >> "$GITHUB_OUTPUT"
+          node -e 'console.log("matrix=" + JSON.stringify({ include: JSON.parse(process.env.TARGETS) }));' >> "$GITHUB_OUTPUT"
 
   package:
     needs: validate
@@ -146,7 +98,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: release-${{ env.VIDBUTLER_TARGET }}
-          path: bin/release/*
+          path: bin/release/*.${{ runner.os == 'macOS' && 'dmg' || 'AppImage' }}
           if-no-files-found: error
       - name: Upload Partner Center packages
         if: runner.os == 'Windows'
@@ -155,128 +107,3 @@ jobs:
           name: store-${{ env.VIDBUTLER_TARGET }}
           path: bin/store/*.msix
           if-no-files-found: error
-
-  publish:
-    if: needs.validate.outputs.tag != ''
-    needs: [validate, package]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.validate.outputs.commit }}
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: release-*
-          path: release-assets
-          merge-multiple: true
-      - name: Publish GitHub Release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
-          SOURCE_COMMIT: ${{ needs.validate.outputs.commit }}
-        run: |
-          version="${RELEASE_TAG#v}"
-          assets=()
-          for arch in x64 arm64; do
-            assets+=(
-              "release-assets/VidButler-mac-$arch-$version.dmg"
-              "release-assets/VidButler-mac-$arch-$version.zip"
-              "release-assets/VidButler-linux-$arch-$version.AppImage"
-            )
-          done
-          for asset in "${assets[@]}"; do
-            if [[ ! -s "$asset" ]]; then
-              echo "::error::Missing release asset $asset."
-              exit 1
-            fi
-          done
-          tag_ref="refs/tags/$RELEASE_TAG"
-          tag_commit=$(git ls-remote origin "$tag_ref" "${tag_ref}^{}" |
-            awk 'NR == 1 || /\^\{\}$/ { commit = $1 } END { print commit }')
-          if [[ -n "$tag_commit" && "$tag_commit" == "$SOURCE_COMMIT" ]]; then
-            tag_args=(--verify-tag)
-          elif [[ -z "$tag_commit" && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            tag_args=(--target "$SOURCE_COMMIT")
-          else
-            echo "::error::Remote tag $RELEASE_TAG does not match the commit that was built."
-            exit 1
-          fi
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --generate-notes "${tag_args[@]}" "${assets[@]}"
-
-  homebrew:
-    needs: [validate, publish]
-    runs-on: ubuntu-latest
-    concurrency: vidbutler-go-cask
-    env:
-      HAS_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
-    steps:
-      - name: Report missing Homebrew tap token
-        if: env.HAS_TAP_TOKEN != 'true'
-        run: echo 'Set HOMEBREW_TAP_TOKEN to update the vidbutler-go cask on release.' >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/checkout@v7
-        if: env.HAS_TAP_TOKEN == 'true'
-        with:
-          ref: ${{ needs.validate.outputs.commit }}
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        if: env.HAS_TAP_TOKEN == 'true'
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - uses: actions/download-artifact@v8
-        if: env.HAS_TAP_TOKEN == 'true'
-        with:
-          pattern: release-darwin-*
-          path: release-assets
-          merge-multiple: true
-      - uses: actions/checkout@v7
-        if: env.HAS_TAP_TOKEN == 'true'
-        with:
-          repository: Shawshank01/homebrew-tap
-          ref: main
-          path: homebrew-tap
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-      - name: Update the vidbutler-go cask
-        if: env.HAS_TAP_TOKEN == 'true'
-        env:
-          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
-        run: |
-          mkdir -p homebrew-tap/Casks
-          node build/release/package.mjs cask "$GITHUB_REPOSITORY" "$RELEASE_TAG" release-assets > homebrew-tap/Casks/vidbutler-go.rb
-          ruby -c homebrew-tap/Casks/vidbutler-go.rb
-          git -C homebrew-tap config user.name 'github-actions[bot]'
-          git -C homebrew-tap config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git -C homebrew-tap add Casks/vidbutler-go.rb
-          if ! git -C homebrew-tap diff --cached --quiet; then
-            git -C homebrew-tap commit -m "Update vidbutler-go to $RELEASE_TAG"
-            git -C homebrew-tap push origin main
-          fi
-
-  microsoft-store:
-    if: github.event_name == 'workflow_dispatch' && inputs.submit_to_store && github.ref == 'refs/heads/main'
-    needs: package
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: microsoft-store
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: store-windows-*
-          path: store-packages
-          merge-multiple: true
-      - name: Submit to Partner Center for certification
-        env:
-          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
-          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
-          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
-        run: node build/release/submit-microsoft-store.mts store-packages

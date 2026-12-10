@@ -141,7 +141,7 @@ tasks:
       - task: create:dmg
 
   release:
-    desc: Builds the architecture-specific DMG and ZIP for Homebrew and GitHub Releases
+    desc: Builds the architecture-specific DMG for Homebrew and GitHub Releases
     platforms: [darwin]
     deps:
       - task: package:dmg

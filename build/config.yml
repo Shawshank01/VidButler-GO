@@ -30,9 +30,9 @@ info:
 #   # Additional comments to embed in Info.plist metadata
 #   comments: "Some Product Comments"
 
-# Optional raw Ed25519 public key in base64 for installing signed updates in-app. See AGENTS.md.
-# updates:
-#   publicKey: ""
+# Raw Ed25519 public key in base64 for installing signed updates in-app. See AGENTS.md.
+updates:
+  publicKey: ""
 
 # Dev mode configuration
 dev_mode:

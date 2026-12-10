@@ -1,4 +1,5 @@
-import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
+import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { appImageTool, hostTarget, root, run, sha256, stage, verifyTools, writeChecksums } from './media-tools.mjs';
 
@@ -37,23 +38,51 @@ async function signMacTools(directory, target) {
 async function packageMac(arch, bin) {
     const artifact = `VidButler-mac-${releaseArch(arch)}-${version}`;
     const app = join(bin, 'VidButler.app');
+    const dmg = join(bin, 'VidButler.dmg');
     const out = join(bin, 'release');
     await mkdir(out, { recursive: true });
     run('codesign', ['--verify', '--strict', '--deep', '--all-architectures', app]);
-    run('hdiutil', ['verify', join(bin, 'VidButler.dmg')]);
-    const scratch = await mkdtemp(join(bin, 'mac-release-'));
+    run('hdiutil', ['verify', dmg]);
+    const mount = await mkdtemp(join(bin, 'mac-release-'));
+    let mounted = false;
     try {
-        const zip = join(scratch, `${artifact}.zip`);
-        run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip]);
-        run('ditto', ['-x', '-k', zip, scratch]);
-        const unpacked = join(scratch, basename(app));
-        run('codesign', ['--verify', '--strict', '--deep', '--all-architectures', unpacked]);
-        await verifyTools(join(unpacked, 'Contents', 'Resources', 'tools'), `darwin-${arch}`);
-        await copyFile(join(bin, 'VidButler.dmg'), join(out, `${artifact}.dmg`));
-        await rename(zip, join(out, basename(zip)));
+        run('hdiutil', ['attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', mount, dmg]);
+        mounted = true;
+        const bundle = join(mount, basename(app));
+        run('codesign', ['--verify', '--strict', '--deep', '--all-architectures', bundle]);
+        await verifyTools(join(bundle, 'Contents', 'Resources', 'tools'), `darwin-${arch}`);
     } finally {
-        await rm(scratch, { recursive: true, force: true });
+        if (mounted) run('hdiutil', ['detach', mount]);
+        await rmdir(mount).catch(error => {
+            if (error.code !== 'ENOENT') throw error;
+        });
     }
+    await copyFile(dmg, join(out, `${artifact}.dmg`));
+}
+
+export async function signedMacUpdateNotes(directory, publicKey, privateKey) {
+    if (!publicKey || !privateKey) {
+        throw new Error('Set updates.publicKey in build/config.yml and the VIDBUTLER_UPDATE_PRIVATE_KEY GitHub secret before preparing a release');
+    }
+    let key;
+    try {
+        key = createPrivateKey({ key: Buffer.from(privateKey, 'base64'), format: 'der', type: 'pkcs8' });
+    } catch {
+        throw new Error('VIDBUTLER_UPDATE_PRIVATE_KEY must be an Ed25519 PKCS#8 private key encoded as base64');
+    }
+    const { x } = createPublicKey(key).export({ format: 'jwk' });
+    if (key.asymmetricKeyType !== 'ed25519' || Buffer.from(x, 'base64url').toString('base64') !== publicKey) {
+        throw new Error('VIDBUTLER_UPDATE_PRIVATE_KEY does not match the Ed25519 key in build/config.yml');
+    }
+    const artifacts = {};
+    for (const arch of ['amd64', 'arm64']) {
+        const path = join(directory, `VidButler-mac-${releaseArch(arch)}-${version}.dmg`);
+        const { size } = await stat(path);
+        if (size <= 0 || size > 2 ** 31) throw new Error(`Invalid macOS update size for ${basename(path)}`);
+        const digest = Buffer.from(await sha256(path), 'hex');
+        artifacts[arch] = { size, digest: digest.toString('base64'), signature: sign(null, digest, key).toString('base64') };
+    }
+    return `<!-- vidbutler-macos-update: ${JSON.stringify({ version, artifacts })} -->\n\n`;
 }
 
 async function makeAppx() {
@@ -156,6 +185,11 @@ if (import.meta.main) {
             break;
         }
         case 'mac': await packageMac(arch, resolve(bin)); break;
+        case 'mac-update-notes': {
+            const publicKey = config.match(/^updates:\r?\n  publicKey: "([A-Za-z0-9+/=]+)"/m)?.[1];
+            process.stdout.write(await signedMacUpdateNotes(resolve(arch), publicKey, process.env.VIDBUTLER_UPDATE_PRIVATE_KEY));
+            break;
+        }
         case 'windows': await packageWindows(arch, resolve(bin)); break;
         case 'windows-info': {
             const info = JSON.parse(await readFile(join(root, 'build/windows/info.json'), 'utf8'));

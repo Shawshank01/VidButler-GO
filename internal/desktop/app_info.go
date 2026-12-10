@@ -45,7 +45,7 @@ func detectPackaging(executable string, production bool) packaging {
 		if filepath.Base(dir) == "MacOS" && filepath.Base(contents) == "Contents" &&
 			strings.HasSuffix(bundle, ".app") && !strings.HasSuffix(bundle, ".dev.app") {
 			if _, err := os.Stat(filepath.Join(contents, "Info.plist")); err == nil {
-				return packaging{installed: true, artifact: ".zip"}
+				return packaging{installed: true, artifact: ".dmg"}
 			}
 		}
 	case "linux":

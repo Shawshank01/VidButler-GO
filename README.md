@@ -18,7 +18,7 @@ Download macOS and Linux packages from
 
 | Platform | Package |
 | --- | --- |
-| macOS | Open the `.dmg` and drag VidButler into Applications. A `.zip` is also available. |
+| macOS | Open the `.dmg` and drag VidButler into Applications. |
 | Windows | Install the Go version from the Microsoft Store once Microsoft certifies it. |
 | Linux | Make the `.AppImage` executable and run it. |
 
@@ -41,6 +41,10 @@ brew install --cask Shawshank01/tap/vidbutler-go
 ## Updates and local data
 
 Use **About VidButler → Check for Updates** to look for a newer GitHub release.
+On macOS, VidButler can install signed updates from the same DMG used for
+manual and Homebrew installs. In-app installation requires write access to
+the app’s installation folder. Homebrew users can also run
+`brew upgrade --cask Shawshank01/tap/vidbutler-go`.
 Microsoft Store installations receive updates through the Store.
 
 VidButler stores preferences such as window size and AI provider in a

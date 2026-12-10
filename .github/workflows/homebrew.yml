@@ -1,0 +1,68 @@
+name: Update VidButler Homebrew cask
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vidbutler-go-cask
+  cancel-in-progress: false
+
+jobs:
+  homebrew:
+    if: '!github.event.release.prerelease'
+    runs-on: ubuntu-latest
+    env:
+      HAS_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+    steps:
+      - name: Report missing Homebrew tap token
+        if: env.HAS_TAP_TOKEN != 'true'
+        run: echo 'Set HOMEBREW_TAP_TOKEN to update the vidbutler-go cask on release.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v7
+        if: env.HAS_TAP_TOKEN == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        if: env.HAS_TAP_TOKEN == 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Download the latest public DMGs
+        id: assets
+        if: env.HAS_TAP_TOKEN == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [[ "$RELEASE_TAG" != "$latest" ]]; then
+            echo "Skipping cask update for $RELEASE_TAG because $latest is the latest release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'VidButler-mac-*.dmg' --dir release-assets
+          echo 'downloaded=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        if: steps.assets.outputs.downloaded == 'true'
+        with:
+          repository: Shawshank01/homebrew-tap
+          ref: main
+          path: homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      - name: Update the vidbutler-go cask
+        if: steps.assets.outputs.downloaded == 'true'
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir -p homebrew-tap/Casks
+          node build/release/package.mjs cask "$GITHUB_REPOSITORY" "$RELEASE_TAG" release-assets > homebrew-tap/Casks/vidbutler-go.rb
+          ruby -c homebrew-tap/Casks/vidbutler-go.rb
+          git -C homebrew-tap config user.name 'github-actions[bot]'
+          git -C homebrew-tap config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C homebrew-tap add Casks/vidbutler-go.rb
+          if ! git -C homebrew-tap diff --cached --quiet; then
+            git -C homebrew-tap commit -m "Update vidbutler-go to $RELEASE_TAG"
+            git -C homebrew-tap push origin main
+          fi

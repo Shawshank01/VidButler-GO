@@ -56,7 +56,7 @@ verifies media tools using the version and checksum pins.
 
 | Platform | Extra dependencies | Command | Output |
 | --- | --- | --- | --- |
-| macOS | Xcode command line tools and `brew install cmake meson ninja pkgconf nasm` | `wails3 task darwin:release` | DMG and ZIP in `bin/release` |
+| macOS | Xcode command line tools and `brew install cmake meson ninja pkgconf nasm` | `wails3 task darwin:release` | DMG in `bin/release` |
 | Windows | Windows SDK | `wails3 task windows:package` | Partner Center MSIX in `bin/store` |
 | Linux | GTK4 and WebKitGTK 6 development libraries, `patchelf`, `file`, `desktop-file-utils`, and `unzip` | `wails3 task linux:package` | AppImage in `bin/release` |
 
@@ -67,23 +67,22 @@ executable on Windows and Linux, then searches system paths.
 ## Publish a GitHub release
 
 1. Update `info.version` in `build/config.yml` and merge the change to `main`.
-2. Open **Actions → Package VidButler → Run workflow** on `main` and enable
-   **Build all platforms and publish a GitHub Release from the default branch**.
+2. Run **Actions → Package VidButler** on `main`. It builds x64 and ARM64
+   packages on native runners. Copy the completed workflow’s run ID from the
+   URL.
+3. Run **Distribute VidButler** on `main` with that run ID and choose
+   **github-draft**. The workflow signs the macOS update metadata and creates
+   a draft with both macOS DMGs, both Linux AppImages, and generated notes.
+4. Review the draft, keep its `vidbutler-macos-update` HTML comment if you edit
+   the notes, then click **Publish release**. Homebrew sync starts on publication.
 
-The workflow checks the version and builds x64 and ARM64 packages on native
-runners. After all required builds pass, it tags the commit it built and
-publishes macOS DMGs and ZIPs and Linux AppImages with GitHub-generated release
-notes. The Windows builds produce Partner Center upload packages in the
-`store-windows-*` workflow artifacts.
-[Release workflow](.github/workflows/release.yml)
+[Build workflow](.github/workflows/release.yml)
+[Distribution workflow](.github/workflows/distribute.yml)
 
 ```sh
-gh workflow run release.yml --ref main -f publish_release=true
+gh workflow run release.yml --ref main
+gh workflow run distribute.yml --ref main -f build_run_id=RUN_ID -f destination=github-draft
 ```
-
-Pushing a `vX.Y.Z` tag that matches the version in `build/config.yml` also
-triggers publication. Leave publishing disabled to build workflow artifacts
-for testing.
 
 ### Homebrew
 
@@ -92,15 +91,17 @@ quarantine attribute on its installed app and uses its own `vidbutler-go`
 entry in the shared tap.
 Configure `HOMEBREW_TAP_TOKEN` with contents write access to
 `Shawshank01/homebrew-tap` before publishing the first Go release. The
-workflow writes the cask to the tap after publishing both macOS DMGs and pins
-their SHA-256 checksums.
+workflow writes the cask to the tap after the GitHub release is published and
+pins the SHA-256 checksums of both public DMGs.
+[Homebrew workflow](.github/workflows/homebrew.yml)
 
 ### Microsoft Store
 
-Windows MSIX artifacts use the existing VidButler Store identity. Upload both
-packages to the existing Partner Center listing, or run
-**Package VidButler** on `main` with **Submit the Windows packages for Microsoft
-certification** enabled. Partner Center accepts unsigned MSIX uploads and
+Windows MSIX artifacts use the existing VidButler Store identity. To submit
+them through Entra, run **Distribute VidButler** on `main` with the same build
+run ID and choose **microsoft-store**. You can also download the two
+`store-windows-*` artifacts and upload them through Partner Center.
+Partner Center accepts unsigned MSIX uploads and
 Microsoft signs the packages for distribution. The version must be higher
 than the published Store version.
 [Microsoft Store signing](https://learn.microsoft.com/en-us/windows/msix/package/sign-msix-package-guide#production-microsoft-store-distribution)
@@ -113,18 +114,33 @@ Partner Center.
 ## In-app updater
 
 The app compares its bundled version with the latest stable GitHub release.
-Without a compatible signed update, it offers the GitHub release page. Store
-builds use the Store’s update channel.
+On macOS, the GitHub draft workflow signs the SHA-256 digest of each DMG
+using an Ed25519 key. It embeds the signatures in a comment in the release
+notes. The app verifies the selected DMG, mounts it read-only, and stages the
+ad hoc–signed bundle for replacement on restart. The Homebrew cask consumes
+the same DMGs. Neither update path requires an Apple Developer membership.
+Without a compatible signed update, the app offers the GitHub release page.
 
-To enable in-app installation, set `updates.publicKey` in `build/config.yml`
-to the base64 encoding of the raw 32-byte Ed25519 public key before building.
-Attach an endpoint manifest named `vidbutler-update.json` to the GitHub
-release. Match its version to the release tag. Each artifact entry identifies
-the target OS and architecture and uses a versioned GitHub asset URL. Set
-`digestAlgo: "sha256"` and `signatureAlgo: "ed25519"`. Encode the SHA-256
-digest as base64 in `digest` and the signature over the raw digest as base64 in
-`signature`. Keep the private signing key outside the repository and app.
+Configure signing once before building the first release with in-app updates.
+Generate the key in a private directory outside the repository. Copy the
+public key output into `updates.publicKey` in `build/config.yml` and keep a
+secure backup of the private key. The last command sends the PKCS#8 private
+key to the GitHub Actions secret used to sign updates.
+
+```sh
+umask 077
+openssl genpkey -algorithm ED25519 -out vidbutler-update-key.pem
+openssl pkey -in vidbutler-update-key.pem -pubout -outform DER | tail -c 32 | openssl base64 -A
+openssl pkcs8 -topk8 -nocrypt -in vidbutler-update-key.pem -outform DER |
+  openssl base64 -A | gh secret set VIDBUTLER_UPDATE_PRIVATE_KEY --repo Shawshank01/VidButler-GO
+```
+
+Existing packages built without the pinned key need a one-time update through
+Homebrew or a manual DMG install. Keep using the same key for later releases.
+
+On Linux, Wails can install a signed AppImage when the GitHub release includes
+an endpoint manifest named `vidbutler-update.json`. Set the artifact’s
+`digestAlgo` to `sha256` and its `signatureAlgo` to `ed25519`, with the raw
+digest and signature encoded as base64. Windows Store builds receive updates
+through the Microsoft Store.
 [Wails updater guide](https://docs-preview.wails.io/guides/updater/)
-
-Use a ZIP containing one signed `VidButler.app` on macOS or an AppImage on
-Linux. Deliver Windows app and bundled tool updates through the Store.

@@ -73,11 +73,18 @@ func initInstaller(native *updater.Updater, build BuildInfo, pkg packaging) (upd
 	if err != nil || len(key) != ed25519.PublicKeySize {
 		return nil, errors.New("invalid Ed25519 update public key")
 	}
-	p, err := endpoint.New(endpoint.Config{
-		URL: releasesPage + "/latest/download/vidbutler-update.json", HTTPClient: http.DefaultClient,
-	})
-	if err != nil {
-		return nil, err
+	var p updater.Provider
+	var installer updateInstaller = native
+	if pkg.artifact == ".dmg" {
+		p = &macUpdateProvider{key: key, client: http.DefaultClient, endpoint: releaseAPI, downloads: releasesPage + "/download/"}
+		installer = &macUpdateInstaller{native: native}
+	} else {
+		p, err = endpoint.New(endpoint.Config{
+			URL: releasesPage + "/latest/download/vidbutler-update.json", HTTPClient: http.DefaultClient,
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	err = native.Init(updater.Config{
 		CurrentVersion: strings.TrimPrefix(build.Version, "v"),
@@ -86,7 +93,7 @@ func initInstaller(native *updater.Updater, build BuildInfo, pkg packaging) (upd
 	if err != nil {
 		return nil, err
 	}
-	return native, nil
+	return installer, nil
 }
 
 func (d *Desktop) CheckAppUpdate(ctx context.Context, onLaunch bool) UpdateCheck {
@@ -141,35 +148,43 @@ func (u *appUpdates) latestRelease(ctx context.Context) (string, string, error) 
 	if !semver.IsValid(versionTag(u.current)) {
 		return "", "", errors.New("The running build has an invalid version.")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.endpoint, nil)
+	release, err := fetchGitHubRelease(ctx, u.client, u.endpoint)
+	notes, _ := macUpdateNotes(release.Body)
+	return release.Tag, notes, err
+}
+
+type githubRelease struct {
+	Tag        string `json:"tag_name"`
+	Body       string `json:"body"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+}
+
+func fetchGitHubRelease(ctx context.Context, client *http.Client, address string) (githubRelease, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return "", "", err
+		return githubRelease{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := u.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", errors.New("Could not reach GitHub Releases.")
+		return githubRelease{}, errors.New("Could not reach GitHub Releases.")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return "", "", errors.New("GitHub did not return a public release for VidButler-GO.")
+		return githubRelease{}, errors.New("GitHub did not return a public release for VidButler-GO.")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("GitHub Releases returned HTTP %d.", resp.StatusCode)
+		return githubRelease{}, fmt.Errorf("GitHub Releases returned HTTP %d.", resp.StatusCode)
 	}
-	var release struct {
-		Tag        string `json:"tag_name"`
-		Body       string `json:"body"`
-		Draft      bool   `json:"draft"`
-		Prerelease bool   `json:"prerelease"`
-	}
+	var release githubRelease
 	const maxRelease = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxRelease+1))
 	if err != nil || len(data) > maxRelease || json.Unmarshal(data, &release) != nil ||
 		release.Draft || release.Prerelease || !semver.IsValid(versionTag(release.Tag)) {
-		return "", "", errors.New("GitHub did not return valid release information.")
+		return githubRelease{}, errors.New("GitHub did not return valid release information.")
 	}
-	return release.Tag, strings.TrimSpace(release.Body), nil
+	return release, nil
 }
 
 func (u *appUpdates) canInstall(release *updater.Release, tag string) bool {

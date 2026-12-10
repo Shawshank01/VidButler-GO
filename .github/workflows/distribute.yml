@@ -1,0 +1,143 @@
+name: Distribute VidButler
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Run ID of a successful Package VidButler build on the default branch
+        type: string
+        required: true
+      destination:
+        description: Where to send the packages
+        type: choice
+        options: [github-draft, microsoft-store]
+        default: github-draft
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: vidbutler-distribute-${{ inputs.destination }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.build.outputs.commit }}
+    steps:
+      - name: Confirm build provenance
+        id: build
+        env:
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" || ! "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::Run this workflow from $DEFAULT_BRANCH with a numeric build run ID."
+            exit 1
+          fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID")
+          commit=$(jq -er --arg branch "$DEFAULT_BRANCH" --arg repo "$GITHUB_REPOSITORY" '
+            select(.path == ".github/workflows/release.yml" and .head_branch == $branch
+              and .head_repository.full_name == $repo and .event == "workflow_dispatch"
+              and .conclusion == "success") | .head_sha | select(test("^[a-f0-9]{40}$"))
+          ' <<< "$run") || {
+            echo "::error::Choose a successful Package VidButler run from $DEFAULT_BRANCH."
+            exit 1
+          }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  github-draft:
+    if: inputs.destination == 'github-draft'
+    needs: source
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run_id }}
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Sign the macOS update metadata
+        env:
+          VIDBUTLER_UPDATE_PRIVATE_KEY: ${{ secrets.VIDBUTLER_UPDATE_PRIVATE_KEY }}
+        run: node build/release/package.mjs mac-update-notes release-assets > "$RUNNER_TEMP/vidbutler-notes.md"
+      - name: Prepare GitHub Release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
+        run: |
+          version=$(node build/release/package.mjs version)
+          tag="v$version"
+          assets=()
+          for arch in x64 arm64; do
+            assets+=(
+              "release-assets/VidButler-mac-$arch-$version.dmg"
+              "release-assets/VidButler-linux-$arch-$version.AppImage"
+            )
+          done
+          for asset in "${assets[@]}"; do
+            if [[ ! -s "$asset" ]]; then
+              echo "::error::Missing release asset $asset."
+              exit 1
+            fi
+          done
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::A release for $tag already exists."
+            exit 1
+          fi
+          tag_ref="refs/tags/$tag"
+          tag_commit=$(git ls-remote origin "$tag_ref" "${tag_ref}^{}" |
+            awk 'NR == 1 || /\^\{\}$/ { commit = $1 } END { print commit }')
+          tag_args=(--target "$SOURCE_COMMIT")
+          if [[ "$tag_commit" == "$SOURCE_COMMIT" ]]; then
+            tag_args=(--verify-tag)
+          elif [[ -n "$tag_commit" ]]; then
+            echo "::error::Remote tag $tag does not match the commit that was built."
+            exit 1
+          fi
+          draft_url=$(gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --generate-notes \
+            --notes-file "$RUNNER_TEMP/vidbutler-notes.md" "${tag_args[@]}" "${assets[@]}")
+          echo "[Review and publish the draft]($draft_url)" >> "$GITHUB_STEP_SUMMARY"
+
+  microsoft-store:
+    if: inputs.destination == 'microsoft-store'
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: microsoft-store
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run_id }}
+          pattern: store-windows-*
+          path: store-packages
+          merge-multiple: true
+      - name: Submit to Partner Center for certification
+        env:
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+        run: node build/release/submit-microsoft-store.mts store-packages
