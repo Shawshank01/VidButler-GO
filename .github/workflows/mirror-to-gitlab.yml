@@ -9,6 +9,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      force:
+        description: Force-push refs if GitLab was initialized with a default README commit
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,15 +40,23 @@ jobs:
           GIT_TERMINAL_PROMPT: '0'
           REF_TYPE: ${{ github.event_name == 'release' && 'tag' || github.ref_type }}
           REF_NAME: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref_name }}
+          FORCE_PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}
         run: |
           if [[ -z "$GITLAB_TOKEN" ]]; then
             echo "::error::Set the GITLAB_TOKEN repository secret to sync pushes to GitLab."
             exit 1
           fi
 
-          remote_url="https://oauth2:${GITLAB_TOKEN}@gitlab.com/michifumi/VidButler-GO.git"
+          remote_url="https://oauth2:${GITLAB_TOKEN}@gitlab.com/michifumi/vidbutler-go.git"
           if [[ "$REF_TYPE" == "branch" ]]; then
-            git push "$remote_url" "refs/remotes/origin/${REF_NAME}:refs/heads/${REF_NAME}"
+            refspec="refs/remotes/origin/${REF_NAME}:refs/heads/${REF_NAME}"
           else
-            git push "$remote_url" "refs/tags/${REF_NAME}:refs/tags/${REF_NAME}"
+            refspec="refs/tags/${REF_NAME}:refs/tags/${REF_NAME}"
           fi
+
+          push_args=()
+          if [[ "$FORCE_PUSH" == "true" ]]; then
+            push_args+=(--force)
+          fi
+
+          git push ${push_args[@]+"${push_args[@]}"} "$remote_url" "$refspec"
