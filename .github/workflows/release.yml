@@ -115,9 +115,22 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
-      - name: Install macOS tool build dependencies
-        if: runner.os == 'macOS'
+      - name: Install macOS ARM64 tool build dependencies
+        if: env.VIDBUTLER_TARGET == 'darwin-arm64'
         run: brew install cmake meson ninja pkgconf nasm
+      - name: Install macOS Intel tool build dependencies
+        if: env.VIDBUTLER_TARGET == 'darwin-amd64'
+        run: |
+          # Homebrew no longer provides Intel bottles for current formulae.
+          package="$RUNNER_TEMP/MacPorts-2.12.7-15-Sequoia.pkg"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://distfiles.macports.org/MacPorts/MacPorts-2.12.7-15-Sequoia.pkg \
+            -o "$package"
+          printf '%s  %s\n' 87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63 "$package" | shasum -a 256 -c -
+          sudo installer -pkg "$package" -target /
+          sudo /opt/local/bin/port sync
+          sudo /opt/local/bin/port install cmake meson ninja pkgconfig nasm
+          echo /opt/local/bin >> "$GITHUB_PATH"
       - name: Install Linux packaging dependencies
         if: runner.os == 'Linux'
         run: |
