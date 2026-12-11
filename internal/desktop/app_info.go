@@ -2,21 +2,24 @@ package desktop
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
 const repositoryURL = "https://github.com/" + repository
 
 type BuildInfo struct {
-	Name            string `yaml:"productName"`
-	Version         string `yaml:"version"`
-	Developer       string `yaml:"companyName"`
-	UpdatePublicKey string `yaml:"-"`
+	Name            string            `yaml:"productName"`
+	Version         string            `yaml:"version"`
+	Developer       string            `yaml:"companyName"`
+	UpdatePublicKey string            `yaml:"-"`
+	BundledTools    map[string]string `yaml:"-"`
 }
 
 type AppInfo struct {
@@ -69,10 +72,14 @@ func detectPackaging(executable string, production bool) packaging {
 func (d *Desktop) CurrentVersion() string { return d.build.Version }
 
 func (d *Desktop) GetAppInfo(ctx context.Context) AppInfo {
+	tools := maps.Clone(d.build.BundledTools)
+	if len(tools) == 0 {
+		tools = bundledToolVersions(ctx, d.core.Media.ToolsDir)
+	}
 	return AppInfo{
 		Name: d.build.Name, Version: d.build.Version, Developer: d.build.Developer,
 		Platform: runtime.GOOS, IsPackaged: d.packaging.installed, IsStoreBuild: d.packaging.store,
-		Repository: repositoryURL, BundledTools: bundledToolVersions(ctx, d.core.Media.ToolsDir),
+		Repository: repositoryURL, BundledTools: tools,
 	}
 }
 
@@ -83,14 +90,20 @@ func bundledToolVersions(ctx context.Context, dir string) map[string]string {
 	if !filepath.IsAbs(dir) {
 		return versions
 	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	var mu sync.Mutex
+	var checks sync.WaitGroup
 	for _, tool := range mediaTools {
 		path, err := exec.LookPath(filepath.Join(dir, tool))
 		if err != nil {
 			continue
 		}
-		if version, err := toolVersion(ctx, tool, path); err == nil && version != "" {
+		checks.Go(func() {
+			version, err := toolVersion(ctx, tool, path)
+			if err != nil || version == "" {
+				return
+			}
 			if tool == "ffmpeg" || tool == "ffprobe" || tool == "deno" {
 				fields := strings.Fields(strings.TrimPrefix(version, tool+" "))
 				if len(fields) > 0 && fields[0] == "version" {
@@ -100,9 +113,12 @@ func bundledToolVersions(ctx context.Context, dir string) map[string]string {
 					version = fields[0]
 				}
 			}
+			mu.Lock()
 			versions[tool] = version
-		}
+			mu.Unlock()
+		})
 	}
+	checks.Wait()
 	return versions
 }
 

@@ -194,6 +194,10 @@ func nativeSmoke() error {
 	if err != nil {
 		return err
 	}
+	expectedToolsJSON, err := json.Marshal(build.BundledTools)
+	if err != nil {
+		return err
+	}
 	app, win := desktop.NewApp(core, profile, mux, build)
 	var once sync.Once
 	win.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
@@ -216,8 +220,9 @@ func nativeSmoke() error {
  const wait=async(fn,label)=>{for(let i=0;i<300;i++){if(fn())return;await new Promise(r=>setTimeout(r,50))}throw Error(label+' '+($('output')?.innerText||'')+' '+($('aiMessages')?.innerText||''))};
  try{
  await wait(()=>!!window.vidButler,'native adapter');const settings=await window.vidButler.ai.getSettings();if(!settings.ok)throw Error('settings: '+settings.error+' '+location.origin);await wait(()=>document.body?.dataset.mode==='ai','initial mode');
+ const expectedTools=` + string(expectedToolsJSON) + `;
  const info=await window.vidButler.getAppInfo();
- if(info.version!==` + fmt.Sprintf("%q", build.Version) + `||info.version!==await window.vidButler.getCurrentVersion()||info.isPackaged||Object.keys(info.bundledTools).length)throw Error('native app info: '+JSON.stringify(info));
+ if(info.version!==` + fmt.Sprintf("%q", build.Version) + `||info.version!==await window.vidButler.getCurrentVersion()||info.isPackaged||Object.keys(info.bundledTools||{}).length!==Object.keys(expectedTools).length||Object.entries(expectedTools).some(([k,v])=>info.bundledTools?.[k]!==v))throw Error('native app info: '+JSON.stringify(info));
  await wait(()=>$('confirmModal').style.display==='flex','first-run folder prompt');
  if($('confirmSecondaryBtn').hidden)throw Error('folder picker choice missing');
  const api=window.vidButler, checkAppUpdate=api.checkAppUpdate, openExternal=api.openExternal;
@@ -240,7 +245,7 @@ func nativeSmoke() error {
   api.openExternal=openExternal;
  }
  $('appInfoBtn').click();await wait(()=>$('appInfoModal').style.display==='flex','About dialog');
- if($('appInfoVersion').textContent!=='v'+info.version||$('appInfoGithubLink').textContent!=='Shawshank01/VidButler-GO'||$('checkDependenciesBtn').style.display==='none'||$('bundledToolsSection').style.display!=='none')throw Error('About dialog metadata');
+ if($('appInfoVersion').textContent!=='v'+info.version||$('appInfoGithubLink').textContent!=='Shawshank01/VidButler-GO'||$('checkDependenciesBtn').style.display==='none'||$('bundledToolsSection').style.display==='none'||$('toolVerYtdlp').textContent!==expectedTools['yt-dlp']||$('toolVerFfmpeg').textContent!==expectedTools.ffmpeg||$('toolVerFfprobe').textContent!==expectedTools.ffprobe||$('toolVerDeno').textContent!==expectedTools.deno)throw Error('About dialog metadata');
  $('appInfoDoneBtn').click();
  for(let i=0;i<100&&(await window.vidButler.getSettings()).initialDownloadFolder;i++)await new Promise(r=>setTimeout(r,50));
  if(!(await fetch('/smoke-download-folder',{method:'POST'})).ok)throw Error('dismiss folder setup');

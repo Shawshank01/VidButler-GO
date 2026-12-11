@@ -2,10 +2,13 @@ package main
 
 import (
 	"embed"
+	"encoding/json"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/Shawshank01/VidButler-GO/internal/backend"
 	"github.com/Shawshank01/VidButler-GO/internal/desktop"
@@ -19,6 +22,9 @@ var assets embed.FS
 //go:embed build/config.yml
 var buildConfig []byte
 
+//go:embed build/release/tool-versions.json
+var toolVersionsConfig []byte
+
 func loadBuildInfo() (desktop.BuildInfo, error) {
 	var config struct {
 		Info    desktop.BuildInfo
@@ -26,9 +32,32 @@ func loadBuildInfo() (desktop.BuildInfo, error) {
 			PublicKey string `yaml:"publicKey"`
 		}
 	}
-	err := yaml.Unmarshal(buildConfig, &config)
+	if err := yaml.Unmarshal(buildConfig, &config); err != nil {
+		return desktop.BuildInfo{}, err
+	}
 	config.Info.UpdatePublicKey = config.Updates.PublicKey
-	return config.Info, err
+
+	var pins struct {
+		YtDlp  string `json:"yt-dlp"`
+		FFmpeg string `json:"ffmpeg"`
+		Deno   string `json:"deno"`
+	}
+	if err := json.Unmarshal(toolVersionsConfig, &pins); err != nil {
+		return desktop.BuildInfo{}, err
+	}
+	ytDlp := strings.TrimSpace(pins.YtDlp)
+	ffmpeg := strings.TrimSpace(pins.FFmpeg)
+	deno := strings.TrimSpace(pins.Deno)
+	if ytDlp == "" || ffmpeg == "" || deno == "" {
+		return desktop.BuildInfo{}, errors.New("build/release/tool-versions.json is missing required tool versions")
+	}
+	config.Info.BundledTools = map[string]string{
+		"yt-dlp":  ytDlp,
+		"ffmpeg":  ffmpeg,
+		"ffprobe": ffmpeg,
+		"deno":    deno,
+	}
+	return config.Info, nil
 }
 
 func main() {

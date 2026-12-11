@@ -1064,15 +1064,17 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
                 const bundledTools = info.bundledTools ?? {};
                 const tools = [['yt-dlp', 'toolVerYtdlp'], ['ffmpeg', 'toolVerFfmpeg'], ['ffprobe', 'toolVerFfprobe'], ['deno', 'toolVerDeno']];
+                let hasBundledTools = false;
                 for (const [tool, id] of tools) {
                     const value = document.getElementById(id);
                     const version = bundledTools[tool];
                     if (value) value.textContent = version ?? '';
                     const row = value?.closest<HTMLElement>('.app-info-row');
                     if (row) row.style.display = version ? '' : 'none';
+                    if (version) hasBundledTools = true;
                 }
                 const section = document.getElementById('bundledToolsSection');
-                if (section) section.style.display = Object.keys(bundledTools).length ? '' : 'none';
+                if (section) section.style.display = hasBundledTools ? '' : 'none';
                 if (checkDependenciesBtn) {
                     checkDependenciesBtn.style.display = info.isPackaged ? 'none' : '';
                 }
