@@ -438,7 +438,7 @@ async function handleCookiePermissionError(browserName: string) {
 }
 
 // Handle optional re-encode workflow following download
-async function handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, targetIdentifier }: { downloadFolder: string; commandLine: string; cleanResult: string; targetIdentifier: string }) {
+async function handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, targetIdentifier }: { downloadFolder: string; commandLine: string; cleanResult: string; targetIdentifier: string }): Promise<boolean> {
     const shouldReEncode = await showConfirmModal({
         title: classicText('reencodeTitle'),
         message: classicText('reencodeDetail'),
@@ -449,7 +449,7 @@ async function handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, 
     if (!shouldReEncode) {
         classicElement('output').textContent +=
             '\n\n' + classicText('reencodeSkipped');
-        return;
+        return false;
     }
 
     classicElement('output').textContent +=
@@ -458,7 +458,9 @@ async function handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, 
     if (!targetIdentifier) {
         classicElement('output').textContent +=
             classicText('videoNotFound');
-        return;
+        renderStatusBanner('error', '❌ ' + classicText('encodeFailed'));
+        resetDownloadProgress();
+        return true;
     }
 
     showCancelButton();
@@ -509,6 +511,7 @@ async function handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, 
     } finally {
         hideCancelButton();
     }
+    return true;
 }
 
 window.runCommand = async function () {
@@ -570,6 +573,7 @@ window.runCommand = async function () {
         const cleanResult = isFormatList ? resultOutput.trim() : cleanYtDlpResult(resultOutput);
         outputElement.textContent = commandLine + '\n' + cleanResult;
 
+        let handledReEncode = false;
         if (isFormatList) {
             handleFormatListSelection(resultOutput, isCancelled, isError);
         } else if (
@@ -581,13 +585,13 @@ window.runCommand = async function () {
             const targetIdentifier = typeof rawResult === 'object' && rawResult
                 ? rawResult.reencodeFile || ''
                 : cleanResult.trim();
-            await handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, targetIdentifier });
+            handledReEncode = await handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, targetIdentifier });
         }
 
         if (isError && isCookiePermissionError(res.error, res.output)) {
             renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
             await handleCookiePermissionError(browser);
-        } else if (!isFormatList) {
+        } else if (!isFormatList && !handledReEncode) {
             if (isCancelled) {
                 renderStatusBanner('cancelled', '❌ ' + classicText('downloadCancelled'));
                 resetDownloadProgress();

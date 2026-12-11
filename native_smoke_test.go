@@ -299,6 +299,24 @@ func nativeSmoke() error {
  if(!table.textContent.includes(window.UiLanguage.text('runningCommand'))||!table.textContent.includes('[info] Available formats for fixture:\n')||!table.textContent.includes('RESOLUTION')||!table.textContent.includes('wav')||getComputedStyle(table).whiteSpace!=='pre-wrap')throw Error('format table: '+$('output').textContent);
  $('action').value='Download Video (Best Quality)';$('action').dispatchEvent(new Event('change'));$('runCommandBtn').click();
  await wait(()=>$('output').innerText.includes('fixture')&&$('output').innerText.includes('.wav'),'classic download');
+ const origRunCommand=api.runCommand, origReEncode=api.reEncodeToMp4, origDeleteTemp=api.deleteTemporaryFiles;
+ try {
+  let deletedFiles=[];
+  api.runCommand=async()=>({success:true,cancelled:false,code:0,output:'fixture.webm\n',error:'',reencodeFile:'fixture.webm'});
+  api.reEncodeToMp4=async()=>({success:true,cancelled:false,message:'Re-encoded fixture.mp4',tmpFiles:['fixture.webm'],existingFiles:[]});
+  api.deleteTemporaryFiles=async(paths)=>{deletedFiles=paths};
+  $('action').value='Download & Re-encode as high quality MP4 (H.264/AAC)';$('action').dispatchEvent(new Event('change'));$('runCommandBtn').click();
+  await wait(()=>$('confirmModal').style.display==='flex','re-encode confirmation');
+  $('confirmAcceptBtn').click();
+  await wait(()=>$('cleanupModal').open,'re-encode cleanup modal');
+  $('deleteFilesBtn').click();
+  await wait(()=>$('output').querySelector('.completion-hint.success')?.textContent.includes(window.UiLanguage.text('encodeDone'))&&$('cancelActionControls').style.display==='none','re-encode completion banner');
+  if(!deletedFiles.includes('fixture.webm')||$('output').textContent.includes(window.UiLanguage.text('downloadDone'))||$('output').querySelectorAll('.completion-hint').length!==1)throw Error('re-encode output banners: '+$('output').innerText);
+ } finally {
+  api.runCommand=origRunCommand;
+  api.reEncodeToMp4=origReEncode;
+  api.deleteTemporaryFiles=origDeleteTemp;
+ }
  const missingSubtitle=await window.vidButler.downloadSubtitle($('url').value,'en','manual');
  if(missingSubtitle.success||missingSubtitle.errorKind!=='subtitle_unavailable')throw Error('missing subtitle: '+JSON.stringify(missingSubtitle));
  const listing=await window.vidButler.listSubtitles($('url').value);
