@@ -69,6 +69,10 @@ type metadata struct {
 }
 
 func (r *Runner) metadata(ctx context.Context, c Context, link string) (metadata, error) {
+	return r.metadataWithArgs(ctx, c, link)
+}
+
+func (r *Runner) metadataWithArgs(ctx context.Context, c Context, link string, extra ...string) (metadata, error) {
 	var m metadata
 	if !validURL(link) {
 		return m, errors.New("invalid media URL")
@@ -77,6 +81,7 @@ func (r *Runner) metadata(ctx context.Context, c Context, link string) (metadata
 	if e != nil {
 		return m, e
 	}
+	a = append(a, extra...)
 	// Dump the selected video itself, including when a URL refers only to a playlist.
 	data, e := r.run(ctx, "yt-dlp", "", append(a, "--playlist-items", "1", "--skip-download", "--dump-json", "--", link))
 	if e != nil {

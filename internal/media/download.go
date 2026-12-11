@@ -172,6 +172,7 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 		if err := ValidateLang(o.Lang); err != nil {
 			return nil, err
 		}
+		a = append(a, youtubeSubtitleArgs(o.URL)...)
 		a = append(a, "--write-subs", "--write-auto-subs", "--sub-langs", "^"+o.Lang+"$", "--skip-download", "--convert-subs", "vtt")
 	default:
 		return nil, errors.New("unknown media operation")
@@ -214,11 +215,22 @@ func (r *Runner) fetch(ctx context.Context, c Context, kind string, o DownloadOp
 			return nil, err
 		}
 		var err error
-		track, err = r.resolveSubtitle(ctx, c, o.URL, o.Lang)
+		track, c, err = r.resolveSubtitle(ctx, c, o.URL, o.Lang)
 		if err != nil {
 			return nil, err
 		}
 		o.Lang = track.Code
+		unusedFlag := "--write-auto-subs"
+		if track.Type == "auto-original" {
+			unusedFlag = "--write-subs"
+		}
+		return r.saveSubtitleWithFallback(ctx, c, o.URL, o.Lang, func(ctxOpts Context) ([]string, error) {
+			args, err := o.flags(kind, ctxOpts)
+			if err != nil {
+				return nil, err
+			}
+			return slices.DeleteFunc(args, func(arg string) bool { return arg == unusedFlag }), nil
+		}, false, reused)
 	}
 	a, e := o.flags(kind, c)
 	if e != nil {
@@ -226,14 +238,6 @@ func (r *Runner) fetch(ctx context.Context, c Context, kind string, o DownloadOp
 	}
 	if kind == "download_section" {
 		return r.clip(ctx, c, o, a, reused)
-	}
-	if kind == "download_subtitles" {
-		unusedFlag := "--write-auto-subs"
-		if track.Type == "auto-original" {
-			unusedFlag = "--write-subs"
-		}
-		a = slices.DeleteFunc(a, func(arg string) bool { return arg == unusedFlag })
-		return r.saveSubtitle(ctx, c, o.Lang, a, false, reused)
 	}
 	files, err := r.stageDownload(ctx, c, func(dir string) error { _, e := r.run(ctx, "yt-dlp", dir, a); return e }, nil, nil, reused)
 	if kind == "download_thumbnail" && errors.Is(err, errNoOutput) {

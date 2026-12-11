@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -86,8 +87,49 @@ func originalTracks(m metadata) []Track {
 	}
 	return exact
 }
+func isYouTubeURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "youtu.be" ||
+		host == "youtube.com" || strings.HasSuffix(host, ".youtube.com") ||
+		host == "youtube-nocookie.com" || strings.HasSuffix(host, ".youtube-nocookie.com") ||
+		host == "youtubekids.com" || strings.HasSuffix(host, ".youtubekids.com")
+}
+
+func youtubeSubtitleArgs(link string) []string {
+	if !isYouTubeURL(link) {
+		return nil
+	}
+	// Logged-in YouTube sessions use tv_downgraded+web, where tv_downgraded omits
+	// manual tracks and web discards them without a PO token. Including web_embedded
+	// recovers manual tracks while keeping cookies intact.
+	return []string{"--extractor-args", "youtube:player_client=default,web_embedded"}
+}
+
+func (r *Runner) subtitleMetadata(ctx context.Context, c Context, link string) (metadata, Context, error) {
+	m, err := r.metadataWithArgs(ctx, c, link, youtubeSubtitleArgs(link)...)
+	if err != nil || len(captionTracks(m.Subtitles, "manual")) > 0 || !isYouTubeURL(link) || c.Browser == "" {
+		return m, c, err
+	}
+	// Embedding-disabled or PO-token-gated logged-in sessions still expose manual
+	// tracks through unauthenticated clients such as visionos.
+	noCookies := c
+	noCookies.Browser = ""
+	fallback, fallbackErr := r.metadataWithArgs(ctx, noCookies, link, youtubeSubtitleArgs(link)...)
+	if ctx.Err() != nil {
+		return metadata{}, c, ctx.Err()
+	}
+	if fallbackErr == nil && len(captionTracks(fallback.Subtitles, "manual")) > 0 {
+		return fallback, noCookies, nil
+	}
+	return m, c, nil
+}
+
 func (r *Runner) ClassicTracks(ctx context.Context, c Context, link string) ([]ClassicTrack, error) {
-	m, e := r.metadata(ctx, c, link)
+	m, _, e := r.subtitleMetadata(ctx, c, link)
 	return classicTracks(m), e
 }
 func subtitleArgs(c Context, link, lang, kind string) ([]string, error) {
@@ -106,14 +148,48 @@ func subtitleArgs(c Context, link, lang, kind string) ([]string, error) {
 	if e != nil {
 		return nil, e
 	}
+	a = append(a, youtubeSubtitleArgs(link)...)
 	return append(a, "--playlist-items", "1", flag, "--sub-langs", "^"+lang+"$", "--convert-subs", "vtt"), nil
 }
-func (r *Runner) ClassicSubtitle(ctx context.Context, c Context, link, lang, kind string) ([]string, error) {
-	a, e := subtitleArgs(c, link, lang, kind)
-	if e != nil {
-		return nil, e
+
+func shouldRetrySubtitleWithoutCookies(c Context, link string, err error) bool {
+	return isYouTubeURL(link) && c.Browser != "" &&
+		(errors.Is(err, ErrSubtitleUnavailable) || errors.Is(err, ErrSubtitleNotSaved))
+}
+
+func (r *Runner) saveSubtitleWithFallback(ctx context.Context, c Context, link, lang string, buildArgs func(Context) ([]string, error), allowRefresh bool, reused *[]string) ([]string, error) {
+	args, err := buildArgs(c)
+	if err != nil {
+		return nil, err
 	}
-	return r.saveSubtitle(ctx, c, lang, append(a, "--skip-download", "--", link), true, nil)
+	files, err := r.saveSubtitle(ctx, c, lang, args, allowRefresh, reused)
+	if !shouldRetrySubtitleWithoutCookies(c, link, err) {
+		return files, err
+	}
+	noCookies := c
+	noCookies.Browser = ""
+	fallbackArgs, argErr := buildArgs(noCookies)
+	if argErr != nil {
+		return nil, err
+	}
+	fallbackFiles, fallbackErr := r.saveSubtitle(ctx, noCookies, lang, fallbackArgs, allowRefresh, reused)
+	if fallbackErr == nil {
+		return fallbackFiles, nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return nil, err
+}
+
+func (r *Runner) ClassicSubtitle(ctx context.Context, c Context, link, lang, kind string) ([]string, error) {
+	return r.saveSubtitleWithFallback(ctx, c, link, lang, func(ctxOpts Context) ([]string, error) {
+		a, e := subtitleArgs(ctxOpts, link, lang, kind)
+		if e != nil {
+			return nil, e
+		}
+		return append(a, "--skip-download", "--", link), nil
+	}, true, nil)
 }
 
 func (r *Runner) saveSubtitle(ctx context.Context, c Context, lang string, args []string, allowRefresh bool, reused *[]string) ([]string, error) {

@@ -26,7 +26,7 @@ type SubtitleListing struct {
 }
 
 func (r *Runner) Tracks(ctx context.Context, c Context, link string) ([]Track, error) {
-	m, e := r.metadata(ctx, c, link)
+	m, _, e := r.subtitleMetadata(ctx, c, link)
 	if e != nil {
 		return nil, e
 	}
@@ -76,23 +76,34 @@ func unavailableTrack(lang string, tracks []Track) error {
 	return fmt.Errorf("%w: %w", ErrSubtitleUnavailable, ValidationError(fmt.Sprintf("Subtitle language %q is not available for this video. Available: %s.", lang, strings.Join(available, ", "))))
 }
 
-func (r *Runner) resolveSubtitle(ctx context.Context, c Context, link, lang string) (Track, error) {
+func (r *Runner) resolveSubtitle(ctx context.Context, c Context, link, lang string) (Track, Context, error) {
 	lang = strings.TrimSpace(lang)
 	if err := ValidateLang(lang); err != nil {
-		return Track{}, err
+		return Track{}, c, err
 	}
-	tracks, err := r.Tracks(ctx, c, link)
+	m, subCtx, err := r.subtitleMetadata(ctx, c, link)
 	if err != nil {
-		return Track{}, err
+		return Track{}, c, err
 	}
+	tracks := classicTracks(m)
 	if track, found := findSubtitleTrack(tracks, lang); found {
-		return track, nil
+		return track, subCtx, nil
 	}
-	return Track{}, unavailableTrack(lang, tracks)
+	return Track{}, subCtx, unavailableTrack(lang, tracks)
+}
+
+func captionSaved(dir, code string) bool {
+	f, err := openInput(dir, "caption."+code+".vtt")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	return err == nil && info.Size() > 0
 }
 
 func (r *Runner) caption(ctx context.Context, c Context, link, lang, dir string) (Track, error) {
-	m, err := r.metadata(ctx, c, link)
+	m, subCtx, err := r.subtitleMetadata(ctx, c, link)
 	if err != nil {
 		return Track{}, err
 	}
@@ -124,11 +135,25 @@ func (r *Runner) caption(ctx context.Context, c Context, link, lang, dir string)
 		}
 		return Track{}, unavailableTrack(lang, append(manual, auto...))
 	}
-	args, err := subtitleArgs(c, link, track.Code, track.Type)
-	if err != nil {
-		return Track{}, err
+	runCaption := func(ctxOpts Context) error {
+		args, argErr := subtitleArgs(ctxOpts, link, track.Code, track.Type)
+		if argErr != nil {
+			return argErr
+		}
+		_, runErr := r.run(ctx, "yt-dlp", dir, append(args, "--skip-download", "--sub-format", "vtt/best", "-o", "caption.%(ext)s", "--", link))
+		return runErr
 	}
-	_, err = r.run(ctx, "yt-dlp", dir, append(args, "--skip-download", "--sub-format", "vtt/best", "-o", "caption.%(ext)s", "--", link))
+	err = runCaption(subCtx)
+	if (err != nil || !captionSaved(dir, track.Code)) && ctx.Err() == nil && isYouTubeURL(link) && subCtx.Browser != "" {
+		noCookies := subCtx
+		noCookies.Browser = ""
+		if fallbackErr := runCaption(noCookies); fallbackErr == nil && captionSaved(dir, track.Code) {
+			return track, nil
+		}
+		if ctx.Err() != nil {
+			return Track{}, ctx.Err()
+		}
+	}
 	return track, err
 }
 

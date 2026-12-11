@@ -91,7 +91,7 @@ func (r *Runner) HardsubResult(ctx context.Context, c Context, link, lang, codec
 }
 
 func (r *Runner) hardsubTrack(ctx context.Context, c Context, link, lang, codec, position string, output *string) (ClassicFiles, error) {
-	track, err := r.resolveSubtitle(ctx, c, link, lang)
+	track, _, err := r.resolveSubtitle(ctx, c, link, lang)
 	if err != nil {
 		return ClassicFiles{}, err
 	}
@@ -164,9 +164,10 @@ func (r *Runner) hardsubResult(ctx context.Context, c Context, link, lang, kind,
 		if e != nil {
 			return e
 		}
+		selection = append(selection, youtubeSubtitleArgs(link)...)
 		selection = append(selection, "--playlist-items", "1", "-f", "bestvideo+bestaudio/best")
 		return r.forEachClassicEntry(ctx, selection, link, func(name, info string) error {
-			return r.hardsubEntry(ctx, c, dir, name, info, lang, codec, position, a, pinned, &existing, &finished)
+			return r.hardsubEntry(ctx, c, dir, link, name, info, lang, kind, codec, position, a, pinned, &existing, &finished)
 		})
 	}, func(root *os.Root, dir string, files []os.DirEntry) ([]string, error) {
 		if replace {
@@ -182,7 +183,35 @@ func (r *Runner) hardsubResult(ctx context.Context, c Context, link, lang, kind,
 	}
 	return ClassicFiles{Files: files, Existing: existing}, nil
 }
-func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, name, info, lang, codec, position string, a []string, original *os.FileInfo, existing *[]string, output *string) error {
+
+func scanHardsubDir(dir string, hasInput bool, name string) (video, art, sub string, err error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", "", "", err
+	}
+	if hasInput {
+		video = name
+	}
+	for _, f := range entries {
+		if !f.Type().IsRegular() || !validName(f.Name()) {
+			return "", "", "", errors.New("unexpected downloaded file")
+		}
+		switch filepath.Ext(f.Name()) {
+		case ".vtt":
+			sub = f.Name()
+		case ".jpg":
+			art = filepath.Join(dir, f.Name())
+		default:
+			if video != "" {
+				return "", "", "", errors.New("ambiguous downloaded video")
+			}
+			video = f.Name()
+		}
+	}
+	return video, art, sub, nil
+}
+
+func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, link, name, info, lang, kind, codec, position string, a []string, original *os.FileInfo, existing *[]string, output *string) error {
 	var input *os.File
 	var root *os.Root
 	if original != nil {
@@ -229,28 +258,21 @@ func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, name, info, l
 	if e != nil {
 		return e
 	}
-	entries, e := os.ReadDir(dir)
+	video, art, sub, e := scanHardsubDir(dir, input != nil, name)
 	if e != nil {
 		return e
 	}
-	var video, art, sub string
-	if input != nil {
-		video = name
-	}
-	for _, f := range entries {
-		if !f.Type().IsRegular() || !validName(f.Name()) {
-			return errors.New("unexpected downloaded file")
-		}
-		switch filepath.Ext(f.Name()) {
-		case ".vtt":
-			sub = f.Name()
-		case ".jpg":
-			art = filepath.Join(dir, f.Name())
-		default:
-			if video != "" {
-				return errors.New("ambiguous downloaded video")
+	if video != "" && sub == "" && isYouTubeURL(link) && c.Browser != "" {
+		noCookies := c
+		noCookies.Browser = ""
+		if subArgs, subErr := subtitleArgs(noCookies, link, lang, kind); subErr == nil {
+			if _, subRunErr := r.run(ctx, "yt-dlp", dir, append(subArgs, "--skip-download", "--", link)); subRunErr != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+			} else if video, art, sub, e = scanHardsubDir(dir, input != nil, name); e != nil {
+				return e
 			}
-			video = f.Name()
 		}
 	}
 	if video == "" || sub == "" {

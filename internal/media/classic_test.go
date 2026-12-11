@@ -510,6 +510,202 @@ func TestClassicChoiceRules(t *testing.T) {
 	}
 }
 
+func TestYouTubeSubtitleClientAndCookieFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixtures")
+	}
+	for _, tc := range []struct {
+		url  string
+		want bool
+	}{
+		{"https://www.youtube.com/watch?v=8ZP5eqm4JqM", true},
+		{"https://youtu.be/8ZP5eqm4JqM", true},
+		{"https://music.youtube.com/watch?v=8ZP5eqm4JqM", true},
+		{"https://www.youtube-nocookie.com/embed/8ZP5eqm4JqM", true},
+		{"https://example.test/watch?v=8ZP5eqm4JqM", false},
+		{"https://youtube.com.evil.test/watch?v=8ZP5eqm4JqM", false},
+	} {
+		if got := isYouTubeURL(tc.url); got != tc.want {
+			t.Errorf("isYouTubeURL(%q) = %v, want %v", tc.url, got, tc.want)
+		}
+	}
+
+	const ytURL = "https://www.youtube.com/watch?v=8ZP5eqm4JqM"
+
+	t.Run("web_embedded recovers manual tracks with cookies", func(t *testing.T) {
+		tools := t.TempDir()
+		script := `case " $* " in
+  *' --dump-json '*)
+    case " $* " in
+      *' youtube:player_client=default,web_embedded '*)
+        printf '%s\n' '{"language":"ja","subtitles":{"zh-Hans":[{"name":"Chinese (Simplified)"}],"en":[{"name":"English"}],"live_chat":[{}]},"automatic_captions":{"ja-orig":[{"name":"Japanese (Original)"}]}}'
+        ;;
+      *)
+        printf '%s\n' '{"language":"ja","subtitles":{"live_chat":[{}]},"automatic_captions":{"ja-orig":[{"name":"Japanese (Original)"}]}}'
+        ;;
+    esac
+    exit ;;
+esac
+case " $* " in
+  *' youtube:player_client=default,web_embedded '*)
+    case " $* " in
+      *' -o caption.%(ext)s '*)
+        printf 'WEBVTT\n\n00:00.000 --> 00:01.000\nManual line\n' > 'caption.zh-Hans.vtt'
+        ;;
+      *)
+        printf 'WEBVTT\n\n00:00.000 --> 00:01.000\nManual line\n' > 'video.zh-Hans.vtt'
+        ;;
+    esac
+    exit ;;
+  *)
+    printf '[info] There are no subtitles for the requested languages\n'
+    exit 0 ;;
+esac`
+		if err := os.WriteFile(filepath.Join(tools, "yt-dlp"), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		r := Runner{ToolsDir: tools}
+		c := Context{Folder: t.TempDir(), Browser: "chrome"}
+
+		tracks, err := r.ClassicTracks(t.Context(), c, ytURL)
+		want := []ClassicTrack{
+			{Code: "en", Name: "English", Type: "manual"},
+			{Code: "zh-Hans", Name: "Chinese (Simplified)", Type: "manual"},
+		}
+		if err != nil || !slices.Equal(tracks, want) {
+			t.Fatalf("ClassicTracks = %v, %v; want %v", tracks, err, want)
+		}
+		aiTracks, err := r.Tracks(t.Context(), c, ytURL)
+		if err != nil || !slices.Equal(aiTracks, want) {
+			t.Fatalf("Tracks = %v, %v; want %v", aiTracks, err, want)
+		}
+		files, err := r.ClassicSubtitle(t.Context(), c, ytURL, "zh-Hans", "manual")
+		if err != nil || !slices.Equal(files, []string{"video.zh-Hans.vtt"}) {
+			t.Fatalf("ClassicSubtitle = %v, %v", files, err)
+		}
+		dl, err := r.Fetch(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, "download_subtitles", DownloadOptions{URL: ytURL, Lang: "zh-Hans"})
+		if err != nil || !slices.Equal(dl, []string{"video.zh-Hans.vtt"}) {
+			t.Fatalf("Fetch download_subtitles = %v, %v", dl, err)
+		}
+		transcript, err := r.TimedTranscript(t.Context(), c, ytURL, "zh-Hans")
+		if err != nil || transcript.Track.Type != "manual" || !strings.Contains(string(transcript.Text), "Manual line") {
+			t.Fatalf("TimedTranscript = %+v, %v", transcript, err)
+		}
+	})
+
+	t.Run("unauthenticated fallback recovers manual tracks when cookie clients omit them", func(t *testing.T) {
+		tools := t.TempDir()
+		ytdlpScript := `case " $* " in
+  *' --dump-json '*)
+    case " $* " in
+      *' --cookies-from-browser '*)
+        printf '%s\n' '{"language":"ja","subtitles":{"live_chat":[{}]},"automatic_captions":{"ja-orig":[{"name":"Japanese (Original)"}]}}'
+        ;;
+      *)
+        printf '%s\n' '{"language":"ja","subtitles":{"zh-Hans":[{"name":"Chinese (Simplified)"}]},"automatic_captions":{"ja-orig":[{"name":"Japanese (Original)"}]}}'
+        ;;
+    esac
+    exit ;;
+  *' --write-info-json '*)
+    printf '{"id":"8ZP5eqm4JqM","title":"fixture"}' > '1.info.json'
+    printf '1\t"fixture.mp4"\n'
+    exit ;;
+esac
+case " $* " in
+  *' --cookies-from-browser '*)
+    case " $* " in
+      *' --load-info-json '*)
+        printf 'video' > 'fixture.mp4'
+        printf 'jpg' > 'fixture.jpg'
+        printf '[info] There are no subtitles for the requested languages\n'
+        exit 0 ;;
+      *)
+        printf '[info] There are no subtitles for the requested languages\n'
+        exit 0 ;;
+    esac ;;
+  *)
+    case " $* " in
+      *' -o caption.%(ext)s '*)
+        printf 'WEBVTT\n\n00:00.000 --> 00:01.000\nFallback manual\n' > 'caption.zh-Hans.vtt'
+        ;;
+      *)
+        printf 'WEBVTT\n\n00:00.000 --> 00:01.000\nFallback manual\n' > 'fixture.zh-Hans.vtt'
+        ;;
+    esac
+    exit 0 ;;
+esac`
+		ffmpegScript := `case " $* " in
+  *' -filters '*) printf 'Filters:\n .. subtitles V->V Render text subtitles\n'; exit 0 ;;
+esac
+for out do :; done
+printf 'encoded' > "$out"`
+		ffprobeScript := `printf '{"streams":[{"width":1280,"height":720}],"format":{"duration":"10"}}'`
+		for name, script := range map[string]string{"yt-dlp": ytdlpScript, "ffmpeg": ffmpegScript, "ffprobe": ffprobeScript} {
+			if err := os.WriteFile(filepath.Join(tools, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r := Runner{ToolsDir: tools}
+		c := Context{Folder: t.TempDir(), Browser: "chrome"}
+
+		tracks, err := r.ClassicTracks(t.Context(), c, ytURL)
+		want := []ClassicTrack{{Code: "zh-Hans", Name: "Chinese (Simplified)", Type: "manual"}}
+		if err != nil || !slices.Equal(tracks, want) {
+			t.Fatalf("ClassicTracks = %v, %v; want %v", tracks, err, want)
+		}
+		files, err := r.ClassicSubtitle(t.Context(), c, ytURL, "zh-Hans", "manual")
+		if err != nil || !slices.Equal(files, []string{"fixture.zh-Hans.vtt"}) {
+			t.Fatalf("ClassicSubtitle = %v, %v", files, err)
+		}
+		dl, err := r.Fetch(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, "download_subtitles", DownloadOptions{URL: ytURL, Lang: "zh-Hans"})
+		if err != nil || !slices.Equal(dl, []string{"fixture.zh-Hans.vtt"}) {
+			t.Fatalf("Fetch download_subtitles = %v, %v", dl, err)
+		}
+		transcript, err := r.TimedTranscript(t.Context(), c, ytURL, "zh-Hans")
+		if err != nil || transcript.Track.Type != "manual" || !strings.Contains(string(transcript.Text), "Fallback manual") {
+			t.Fatalf("TimedTranscript = %+v, %v", transcript, err)
+		}
+		hardsub, err := r.ClassicHardsubResult(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, ytURL, "zh-Hans", "manual", "h264", "bottom")
+		if err != nil || !slices.Contains(hardsub.Files, "fixture_H264.mp4") || !slices.Contains(hardsub.Files, "fixture.zh-Hans.vtt") {
+			t.Fatalf("ClassicHardsubResult = %+v, %v", hardsub, err)
+		}
+	})
+
+	t.Run("cookie access error is not masked and genuine auto-only keeps original track", func(t *testing.T) {
+		tools := t.TempDir()
+		script := `case " $* " in
+  *' --cookies-from-browser chrome '*)
+    if [ "$VIDBUTLER_TEST_COOKIE_DENIED" = "1" ]; then
+      printf 'ERROR: could not copy the cookie database: Permission denied\n' >&2
+      exit 1
+    fi
+    printf '%s\n' '{"language":"ja","subtitles":{"live_chat":[{}]},"automatic_captions":{"ja-orig":[{"name":"Japanese (Original)"}]}}'
+    exit ;;
+  *)
+    printf 'ERROR: Sign in to confirm you are not a bot\n' >&2
+    exit 1 ;;
+esac`
+		if err := os.WriteFile(filepath.Join(tools, "yt-dlp"), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		r := Runner{ToolsDir: tools}
+		c := Context{Folder: t.TempDir(), Browser: "chrome"}
+
+		tracks, err := r.ClassicTracks(t.Context(), c, ytURL)
+		want := []ClassicTrack{{Code: "ja-orig", Name: "Japanese", Type: "auto-original"}}
+		if err != nil || !slices.Equal(tracks, want) {
+			t.Fatalf("ClassicTracks auto fallback = %v, %v; want %v", tracks, err, want)
+		}
+
+		t.Setenv("VIDBUTLER_TEST_COOKIE_DENIED", "1")
+		if _, err := r.ClassicTracks(t.Context(), c, ytURL); err == nil {
+			t.Fatal("expected cookie access error")
+		} else if access, ok := CookieAccessFromError(err); !ok || access.Browser != "Chrome" || !access.Denied {
+			t.Fatalf("expected Chrome cookie access error, got %v", err)
+		}
+	})
+}
+
 func TestClassicDownloadEmptyPlan(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses an executable shell fixture")
