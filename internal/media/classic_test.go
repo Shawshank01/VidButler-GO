@@ -409,7 +409,7 @@ func TestClassicWorkflows(t *testing.T) {
 		t.Fatal(subs, e)
 	}
 	freshRes, e := r.ClassicHardsubResult(t.Context(), Context{Folder: t.TempDir()}, page, tracks[0].Code, tracks[0].Type, "h264", "top")
-	if e != nil || len(freshRes.Files) != 4 || len(freshRes.Existing) != 0 {
+	if e != nil || len(freshRes.Files) != 4 || len(freshRes.Existing) != 0 || !strings.HasSuffix(freshRes.Output, "_en_H264_TOP.mp4") {
 		t.Fatal(freshRes, e)
 	}
 	corrected.Store(true)
@@ -443,7 +443,7 @@ func TestClassicWorkflows(t *testing.T) {
 	}
 	hardsubRes, e := r.ClassicHardsubResult(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "bottom")
 	files := hardsubRes.Files
-	if e != nil || len(files) != 1 || !strings.HasSuffix(files[0], "_H264.mp4") || len(hardsubRes.Existing) != 3 {
+	if e != nil || len(files) != 1 || !strings.HasSuffix(files[0], "_en_H264.mp4") || hardsubRes.Output != files[0] || len(hardsubRes.Existing) != 3 {
 		t.Fatal(hardsubRes, e)
 	}
 	for _, want := range []string{thumbs[0], source.ReencodeFile, subs[0]} {
@@ -452,8 +452,8 @@ func TestClassicWorkflows(t *testing.T) {
 		}
 	}
 	checkArt(files[0])
-	checkPosition := func(top bool) {
-		frame, e := exec.Command("ffmpeg", "-v", "error", "-ss", "0.3", "-i", filepath.Join(folder, files[0]), "-map", "0:V:0", "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1").Output()
+	checkPosition := func(output string, top bool) {
+		frame, e := exec.Command("ffmpeg", "-v", "error", "-ss", "0.3", "-i", filepath.Join(folder, output), "-map", "0:V:0", "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1").Output()
 		if e != nil || len(frame) != 320*180 {
 			t.Fatal("decode captioned frame", len(frame), e)
 		}
@@ -468,15 +468,20 @@ func TestClassicWorkflows(t *testing.T) {
 			}
 		}
 		if upper == lower || (upper > lower) != top {
-			t.Fatal("caption position", top, upper, lower)
+			t.Fatal("caption position", output, top, upper, lower)
 		}
 	}
-	checkPosition(false)
+	checkPosition(files[0], false)
 	rerun, e := r.ClassicHardsub(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "top")
-	if e != nil || !slices.Equal(files, rerun) {
+	if e != nil || len(rerun) != 1 || !strings.HasSuffix(rerun[0], "_en_H264_TOP.mp4") || rerun[0] == files[0] {
 		t.Fatal(rerun, e)
 	}
-	checkPosition(true)
+	checkPosition(rerun[0], true)
+	checkPosition(files[0], false)
+	rerunAgain, e := r.ClassicHardsub(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "top")
+	if e != nil || !slices.Equal(rerun, rerunAgain) {
+		t.Fatal(rerunAgain, e)
+	}
 	for name, st := range before {
 		now, e := os.Stat(filepath.Join(folder, name))
 		if e != nil || !os.SameFile(st, now) || !st.ModTime().Equal(now.ModTime()) {
@@ -507,6 +512,23 @@ func TestClassicChoiceRules(t *testing.T) {
 		!validClassicSelector("best[ext~='^mp4$']") ||
 		validClassicSelector("--exec") || validClassicSelector("best\n") || validClassicSelector("a\x00b") {
 		t.Fatal("format selector validation")
+	}
+	for _, tc := range []struct {
+		video, lang, codec, position, want string
+	}{
+		{"clip.mp4", "zh-Hans", "h264", "", "clip_zh-Hans_H264.mp4"},
+		{"clip.mp4", "zh-Hans", "h264", "bottom", "clip_zh-Hans_H264.mp4"},
+		{"clip.mp4", "zh-Hans", "h264", "top", "clip_zh-Hans_H264_TOP.mp4"},
+		{"clip.webm", "en", "hevc", "bottom", "clip_en_HEVC.mp4"},
+		{"clip.webm", "en", "hevc", "top", "clip_en_HEVC_TOP.mp4"},
+	} {
+		if got := hardsubOutputName(tc.video, tc.lang, tc.codec, tc.position); got != tc.want {
+			t.Errorf("hardsubOutputName(%q, %q, %q, %q) = %q, want %q", tc.video, tc.lang, tc.codec, tc.position, got, tc.want)
+		}
+	}
+	longOut := hardsubOutputName(strings.Repeat("あ", 85)+".mp4", "zh-Hans", "h264", "top")
+	if !validName(longOut) || len(longOut) > 255 || !strings.HasSuffix(longOut, "_zh-Hans_H264_TOP.mp4") {
+		t.Fatalf("unexpected truncated hardsub output: %q (%d bytes)", longOut, len(longOut))
 	}
 }
 
@@ -666,8 +688,12 @@ printf 'encoded' > "$out"`
 			t.Fatalf("TimedTranscript = %+v, %v", transcript, err)
 		}
 		hardsub, err := r.ClassicHardsubResult(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, ytURL, "zh-Hans", "manual", "h264", "bottom")
-		if err != nil || !slices.Contains(hardsub.Files, "fixture_H264.mp4") || !slices.Contains(hardsub.Files, "fixture.zh-Hans.vtt") {
+		if err != nil || hardsub.Output != "fixture_zh-Hans_H264.mp4" || !slices.Contains(hardsub.Files, "fixture_zh-Hans_H264.mp4") || !slices.Contains(hardsub.Files, "fixture.zh-Hans.vtt") {
 			t.Fatalf("ClassicHardsubResult = %+v, %v", hardsub, err)
+		}
+		hardsubTop, err := r.ClassicHardsubResult(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, ytURL, "zh-Hans", "manual", "h264", "top")
+		if err != nil || hardsubTop.Output != "fixture_zh-Hans_H264_TOP.mp4" || !slices.Contains(hardsubTop.Files, "fixture_zh-Hans_H264_TOP.mp4") {
+			t.Fatalf("ClassicHardsubResult top = %+v, %v", hardsubTop, err)
 		}
 	})
 

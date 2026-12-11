@@ -212,3 +212,55 @@ func TestProviderUpdateMergesOnlySuppliedFields(t *testing.T) {
 		t.Fatal("omitted thinking default differs from low")
 	}
 }
+
+func TestClassicHardsubExcludesFinishedOutputFromCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixtures")
+	}
+	tools := t.TempDir()
+	for tool, script := range map[string]string{
+		"yt-dlp": `case " $* " in
+  *' --write-info-json '*) printf '{}\n' > 1.info.json; printf '1\t"Talk.mp4"\n'; exit 0 ;;
+esac
+printf 'video' > Talk.mp4
+printf 'WEBVTT\n' > Talk.zh-Hans.vtt
+printf 'cover' > Talk.jpg`,
+		"ffprobe": `printf '{"streams":[{"width":640,"height":480}],"format":{"duration":"1"}}'`,
+		"ffmpeg": `case " $* " in
+  *' -filters '*) printf 'Filters:\n .. subtitles V->V Render text subtitles\n'; exit 0 ;;
+esac
+for out do :; done
+printf 'encoded' > "$out"`,
+	} {
+		if err := os.WriteFile(filepath.Join(tools, tool), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	folder := t.TempDir()
+	profile := t.TempDir()
+	d := &Desktop{profile: profile, core: backend.New(profile, tools)}
+	if err := d.core.Preferences.Update(func(p *settings.Preferences) error {
+		p.Folder = folder
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), application.WindowKey, queryTestWindow{id: 1})
+	res, err := d.Classic(ctx, ClassicRequest{
+		Action: "hardsub", URL: "https://example.test/video",
+		Lang: "zh-Hans", SubtitleType: "manual", Codec: "h264", Position: "top",
+	})
+	if err != nil || res["success"] != true {
+		t.Fatalf("Classic hardsub = %v, %v", res, err)
+	}
+	tmp, _ := res["tmpFiles"].([]string)
+	slices.Sort(tmp)
+	wantTmp := []string{"Talk.jpg", "Talk.mp4", "Talk.zh-Hans.vtt"}
+	if !slices.Equal(tmp, wantTmp) {
+		t.Fatalf("tmpFiles = %v, want %v (finished MP4 must not be offered for cleanup)", tmp, wantTmp)
+	}
+	files, _ := res["files"].([]string)
+	if !slices.Contains(files, "Talk_zh-Hans_H264_TOP.mp4") {
+		t.Fatalf("missing finished output in %v", files)
+	}
+}

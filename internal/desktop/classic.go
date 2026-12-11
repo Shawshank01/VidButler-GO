@@ -114,7 +114,7 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 		files = res.Files
 		if e == nil {
 			for _, n := range files {
-				if !strings.HasSuffix(n, "_H264.mp4") && !strings.HasSuffix(n, "_HEVC.mp4") {
+				if n != res.Output {
 					tmp = append(tmp, n)
 				}
 			}

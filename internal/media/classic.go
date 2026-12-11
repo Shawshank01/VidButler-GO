@@ -25,6 +25,7 @@ func validClassicSelector(code string) bool {
 type ClassicFiles struct {
 	Files, Existing, Messages []string
 	ReencodeFile              string
+	Output                    string
 }
 
 func (r *Runner) ClassicThumbnail(ctx context.Context, c Context, link string) ([]string, error) {

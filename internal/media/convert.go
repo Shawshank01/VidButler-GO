@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func (r *Runner) Reencode(ctx context.Context, c Context, name string) (string, error) {
@@ -181,7 +182,7 @@ func (r *Runner) hardsubResult(ctx context.Context, c Context, link, lang, kind,
 	if output != nil {
 		*output = finished
 	}
-	return ClassicFiles{Files: files, Existing: existing}, nil
+	return ClassicFiles{Files: files, Existing: existing, Output: finished}, nil
 }
 
 func scanHardsubDir(dir string, hasInput bool, name string) (video, art, sub string, err error) {
@@ -295,7 +296,7 @@ func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, link, name, i
 	if e = os.Rename(filepath.Join(dir, sub), alias); e != nil {
 		return e
 	}
-	out := strings.TrimSuffix(video, filepath.Ext(video)) + "_" + strings.ToUpper(codec) + ".mp4"
+	out := hardsubOutputName(video, lang, codec, position)
 	if original != nil {
 		*original, e = existingConversionOutput(root, out)
 		if e != nil {
@@ -307,6 +308,22 @@ func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, link, name, i
 	}
 	*output = out
 	return os.Rename(alias, filepath.Join(dir, sub))
+}
+
+func hardsubOutputName(video, lang, codec, position string) string {
+	suffix := "_" + lang + "_" + strings.ToUpper(codec)
+	if position == "top" {
+		suffix += "_TOP"
+	}
+	suffix += ".mp4"
+	stem := strings.TrimSuffix(video, filepath.Ext(video))
+	if maxStem := 255 - len(suffix); len(stem) > maxStem {
+		for len(stem) > maxStem {
+			_, size := utf8.DecodeLastRuneInString(stem)
+			stem = stem[:len(stem)-size]
+		}
+	}
+	return stem + suffix
 }
 
 func existingConversionOutput(root *os.Root, name string) (os.FileInfo, error) {

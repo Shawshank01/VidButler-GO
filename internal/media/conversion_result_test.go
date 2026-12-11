@@ -50,7 +50,7 @@ printf 'encoded' > "$output"`,
 
 func TestAIHardsubUsesFreshInputsAndPreservesExistingFiles(t *testing.T) {
 	r := conversionFixture(t)
-	const output = "Talk_H264.mp4"
+	const output = "Talk_en_H264.mp4"
 	for _, tc := range []struct {
 		name                string
 		present             map[string]string
@@ -92,7 +92,7 @@ func TestAIHardsubUsesFreshInputsAndPreservesExistingFiles(t *testing.T) {
 func TestAIHardsubPreservesDifferentFinishedOutput(t *testing.T) {
 	r := conversionFixture(t)
 	folder := t.TempDir()
-	const output = "Talk_H264.mp4"
+	const output = "Talk_en_H264.mp4"
 	if err := os.WriteFile(filepath.Join(folder, output), []byte("prior output"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func (c cancelAfterFileIsSaved) Err() error {
 
 func TestAIHardsubPublicationRollsBackOnCancellation(t *testing.T) {
 	folder := t.TempDir()
-	const finished = "Talk_H264.mp4"
+	const finished = "Talk_en_H264.mp4"
 	const original = "Talk.mp4"
 	const caption = "Talk.en.vtt"
 	stage, err := os.MkdirTemp(folder, ".vidbutler-")
