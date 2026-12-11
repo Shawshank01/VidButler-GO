@@ -33,10 +33,9 @@ func TestBundledToolVersions(t *testing.T) {
 
 func TestGetAppInfoUsesPinnedBundledTools(t *testing.T) {
 	pinned := map[string]string{
-		"yt-dlp":  "2026.12.06",
-		"ffmpeg":  "9.1",
-		"ffprobe": "9.1",
-		"deno":    "2.9.9",
+		"yt-dlp": "2026.12.06",
+		"ffmpeg": "9.1",
+		"deno":   "2.9.9",
 	}
 	d := &Desktop{
 		core:  backend.New(t.TempDir(), ""),

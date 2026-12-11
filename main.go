@@ -52,10 +52,9 @@ func loadBuildInfo() (desktop.BuildInfo, error) {
 		return desktop.BuildInfo{}, errors.New("build/release/tool-versions.json is missing required tool versions")
 	}
 	config.Info.BundledTools = map[string]string{
-		"yt-dlp":  ytDlp,
-		"ffmpeg":  ffmpeg,
-		"ffprobe": ffmpeg,
-		"deno":    deno,
+		"yt-dlp": ytDlp,
+		"ffmpeg": ffmpeg,
+		"deno":   deno,
 	}
 	return config.Info, nil
 }

@@ -1019,13 +1019,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     const checkDependenciesBtn = document.getElementById('checkDependenciesBtn') as HTMLButtonElement | null;
     const deleteLocalDataBtn = document.getElementById('deleteLocalDataBtn') as HTMLButtonElement | null;
     const depCheckResult = document.getElementById('depCheckResult');
+    const appInfoDeveloperLink = document.querySelector<HTMLAnchorElement>('#appInfoDeveloper');
     const appInfoGithubLink = document.querySelector<HTMLAnchorElement>('#appInfoGithubLink');
 
-    if (appInfoGithubLink) {
-        appInfoGithubLink.addEventListener('click', (e) => {
+    for (const link of [appInfoDeveloperLink, appInfoGithubLink]) {
+        link?.addEventListener('click', (e) => {
             e.preventDefault();
-            if (appInfoGithubLink.href && window.vidButler?.openExternal) {
-                void window.vidButler.openExternal(appInfoGithubLink.href);
+            if (link.href && window.vidButler?.openExternal) {
+                void window.vidButler.openExternal(link.href);
             }
         });
     }
@@ -1056,14 +1057,16 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (versionBadge && info.version) versionBadge.textContent = `v${info.version}`;
                 const updateVerBadge = document.getElementById('updateModalVersion');
                 if (updateVerBadge && info.version) updateVerBadge.textContent = `v${info.version}`;
-                const developer = document.getElementById('appInfoDeveloper');
-                if (developer) developer.textContent = info.developer;
+                if (appInfoDeveloperLink) {
+                    appInfoDeveloperLink.href = 'https://michifumi.de/';
+                    appInfoDeveloperLink.textContent = info.developer;
+                }
                 if (appInfoGithubLink) {
                     appInfoGithubLink.href = info.repository;
                     appInfoGithubLink.textContent = new URL(info.repository).pathname.slice(1);
                 }
                 const bundledTools = info.bundledTools ?? {};
-                const tools = [['yt-dlp', 'toolVerYtdlp'], ['ffmpeg', 'toolVerFfmpeg'], ['ffprobe', 'toolVerFfprobe'], ['deno', 'toolVerDeno']];
+                const tools = [['yt-dlp', 'toolVerYtdlp'], ['ffmpeg', 'toolVerFfmpeg'], ['deno', 'toolVerDeno']];
                 let hasBundledTools = false;
                 for (const [tool, id] of tools) {
                     const value = document.getElementById(id);

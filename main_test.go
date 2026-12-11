@@ -29,10 +29,9 @@ func TestLoadBuildInfoIncludesPinnedToolVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"yt-dlp":  pins.YtDlp,
-		"ffmpeg":  pins.FFmpeg,
-		"ffprobe": pins.FFmpeg,
-		"deno":    pins.Deno,
+		"yt-dlp": pins.YtDlp,
+		"ffmpeg": pins.FFmpeg,
+		"deno":   pins.Deno,
 	}
 	if !maps.Equal(info.BundledTools, want) {
 		t.Fatalf("BundledTools = %v, want %v", info.BundledTools, want)

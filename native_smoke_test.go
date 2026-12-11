@@ -245,7 +245,15 @@ func nativeSmoke() error {
   api.openExternal=openExternal;
  }
  $('appInfoBtn').click();await wait(()=>$('appInfoModal').style.display==='flex','About dialog');
- if($('appInfoVersion').textContent!=='v'+info.version||$('appInfoGithubLink').textContent!=='Shawshank01/VidButler-GO'||$('checkDependenciesBtn').style.display==='none'||$('bundledToolsSection').style.display==='none'||$('toolVerYtdlp').textContent!==expectedTools['yt-dlp']||$('toolVerFfmpeg').textContent!==expectedTools.ffmpeg||$('toolVerFfprobe').textContent!==expectedTools.ffprobe||$('toolVerDeno').textContent!==expectedTools.deno)throw Error('About dialog metadata');
+ if($('appInfoVersion').textContent!=='v'+info.version||$('appInfoDeveloper').textContent!==info.developer||$('appInfoDeveloper').getAttribute('href')!=='https://michifumi.de/'||$('appInfoGithubLink').textContent!=='Shawshank01/VidButler-GO'||$('checkDependenciesBtn').style.display==='none'||$('bundledToolsSection').style.display==='none'||$('toolVerYtdlp').textContent!==expectedTools['yt-dlp']||$('toolVerFfmpeg').textContent!==expectedTools.ffmpeg||$('toolVerFfprobe')||$('toolVerDeno').textContent!==expectedTools.deno)throw Error('About dialog metadata');
+ let openedDeveloper='';
+ try {
+  api.openExternal=async url=>{openedDeveloper=url;return true};
+  $('appInfoDeveloper').click();
+  await wait(()=>openedDeveloper==='https://michifumi.de/','open developer site from About dialog');
+ } finally {
+  api.openExternal=openExternal;
+ }
  $('appInfoDoneBtn').click();
  for(let i=0;i<100&&(await window.vidButler.getSettings()).initialDownloadFolder;i++)await new Promise(r=>setTimeout(r,50));
  if(!(await fetch('/smoke-download-folder',{method:'POST'})).ok)throw Error('dismiss folder setup');
