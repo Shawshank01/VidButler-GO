@@ -39,8 +39,10 @@ async function fixture(t, files, replies) {
     t.after(() => rm(dir, { recursive: true, force: true }));
     await Promise.all(files.map((file) => writeFile(join(dir, file), file)));
     const requests = [];
+    const warnings = [];
     const run = () => submitMicrosoftStore(dir, {
         env, log() {}, async wait() {},
+        warn(message) { warnings.push(message); },
         async fetchImpl(url, options) {
             const request = { url: String(url), ...options };
             requests.push(request);
@@ -53,7 +55,7 @@ async function fixture(t, files, replies) {
             return reply instanceof Response ? reply : Response.json(reply);
         },
     });
-    return { dir, requests, run };
+    return { dir, requests, run, warnings };
 }
 
 test('Store submissions upload both architectures in one ZIP before committing', { skip: process.platform === 'win32' }, async (t) => {
@@ -90,6 +92,31 @@ test('Store submissions upload both architectures in one ZIP before committing',
     await writeFile(archive, upload.body);
     const { stdout } = await execFileAsync('unzip', ['-Z1', archive]);
     assert.deepEqual(stdout.trim().split('\n'), names);
+});
+
+for (const status of ['CommitStarted', 'PendingCommit']) {
+    test(`a successful commit with a lingering ${status} status finishes with a warning`, { skip: process.platform === 'win32' }, async (t) => {
+        const draft = { ...published, id: '2', fileUploadUrl: uploadUrl };
+        const { requests, run, warnings } = await fixture(t, names, [
+            { access_token: 'token' }, app, published, draft, draft, new Response(null, { status: 201 }),
+            { status: 'CommitStarted' }, ...Array.from({ length: 18 }, () => ({ status })),
+        ]);
+        await run();
+        assert.equal(requests.filter(({ url }) => url === `${submissionUrl}/commit`).length, 1);
+        assert.equal(requests.filter(({ url }) => url === `${submissionUrl}/status`).length, 18);
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0], new RegExp(`submission 2.*${status}.*before retrying`));
+    });
+}
+
+test('a failed Store commit status fails the workflow', { skip: process.platform === 'win32' }, async (t) => {
+    const draft = { ...published, id: '2', fileUploadUrl: uploadUrl };
+    const { run, warnings } = await fixture(t, names, [
+        { access_token: 'token' }, app, published, draft, draft, new Response(null, { status: 201 }),
+        { status: 'CommitStarted' }, { status: 'CommitFailed' },
+    ]);
+    await assert.rejects(run, /Microsoft could not process submission 2/);
+    assert.deepEqual(warnings, []);
 });
 
 test('a missing architecture fails before signing in to Microsoft', async (t) => {

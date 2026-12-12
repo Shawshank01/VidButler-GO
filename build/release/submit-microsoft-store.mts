@@ -67,6 +67,7 @@ export async function submitMicrosoftStore(packageDir: string, {
     fetchImpl = fetch,
     wait = delay,
     log = console.log,
+    warn = console.warn,
 } = {}) {
     const { MSSTORE_TENANT_ID: tenant, MSSTORE_CLIENT_ID: client, MSSTORE_CLIENT_SECRET: secret } = env;
     if (!tenant || !client || !secret) {
@@ -162,7 +163,7 @@ export async function submitMicrosoftStore(packageDir: string, {
         await request('Commit Store submission', `${submissionUrl}/commit`, { method: 'POST', headers: authorization }, false);
 
         const accepted = ['PreProcessing', 'Certification', 'Release', 'PendingPublication', 'Publishing', 'Published'];
-        for (let attempt = 0; attempt < 18; attempt++) {
+        for (let remaining = 18; remaining > 0; remaining--) {
             const { status } = await request<{ status: string }>('Check Store submission status', `${submissionUrl}/status`, { headers: authorization });
             if (accepted.includes(status)) {
                 log(`Microsoft accepted submission ${id} (${status}). Track certification and publishing in Partner Center.`);
@@ -171,9 +172,12 @@ export async function submitMicrosoftStore(packageDir: string, {
             if (status !== 'CommitStarted' && status !== 'PendingCommit') {
                 throw new Error(`Microsoft could not process submission ${id}. See its status in Partner Center.`);
             }
+            if (remaining === 1) {
+                warn(`Microsoft acknowledged the commit request for submission ${id}. The last reported status is ${status}. Check Partner Center for progress before retrying.`);
+                return;
+            }
             await wait(5_000);
         }
-        throw new Error(`Microsoft has not confirmed submission ${id} yet. Check Partner Center before retrying.`);
     } finally {
         await rm(scratch, { recursive: true, force: true });
     }
@@ -182,7 +186,9 @@ export async function submitMicrosoftStore(packageDir: string, {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     try {
         if (!process.argv[2]) throw new Error('Usage: node build/release/submit-microsoft-store.mts <package-directory>');
-        await submitMicrosoftStore(process.argv[2]);
+        await submitMicrosoftStore(process.argv[2], {
+            warn: (message: string) => console.warn(process.env.GITHUB_ACTIONS === 'true' ? `::warning::${message}` : message),
+        });
     } catch (error) {
         console.error(error instanceof Error ? error.message : String(error));
         process.exitCode = 1;
