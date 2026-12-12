@@ -13,22 +13,39 @@ subtitles. This repository contains the Go and Wails 3 version of VidButler.
 ## Install
 
 The x64 and ARM64 packages bundle yt-dlp, FFmpeg, ffprobe, and Deno.
-Download macOS and Linux packages from
-[GitHub Releases](https://github.com/Shawshank01/VidButler-GO/releases).
 
-| Platform | Package |
-| --- | --- |
-| macOS | Open the `.dmg` and drag VidButler into Applications. |
-| Windows | Install the Go version from the Microsoft Store once Microsoft certifies it. |
-| Linux | Make the `.AppImage` executable and run it. |
+### Windows
 
-On macOS, the Homebrew cask installs the Go version as `VidButler Go.app` and
-clears its quarantine attribute. You can keep the Electron cask installed as
-`VidButler.app` alongside it.
+Install or update VidButler from the Microsoft Store. The Store selects the
+package for your PC automatically.
+
+<a href="https://apps.microsoft.com/detail/9n9b5b4kjxk6">
+  <img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Download VidButler from the Microsoft Store" width="200" />
+</a>
+
+### macOS
+
+Install with Homebrew.
 
 ```sh
 brew install --cask Shawshank01/tap/vidbutler-go
 ```
+
+Homebrew installs `VidButler Go.app` alongside `VidButler.app` if you keep the
+Electron version. For a manual install, download the `.dmg` for your Mac from
+[GitHub Releases](https://github.com/Shawshank01/VidButler-GO/releases).
+Choose ARM64 for Apple silicon or x64 for Intel, then open the DMG and copy
+the app to Applications. If you already have `VidButler.app` there, copy the
+Go app to a separate folder.
+
+If macOS asks you to approve the app from the DMG, follow Apple’s instructions
+for [opening the app from Privacy & Security](https://support.apple.com/en-us/102445).
+
+### Linux
+
+Download the `.AppImage` for your architecture from
+[GitHub Releases](https://github.com/Shawshank01/VidButler-GO/releases), mark it
+as executable in your file manager, and open it.
 
 ## Get started
 
