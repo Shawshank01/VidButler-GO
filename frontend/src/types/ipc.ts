@@ -73,6 +73,7 @@ interface Invocations {
     'list-subtitles': [[url: string, browser: string, proxy: string], SubtitleListing];
     'download-with-hardsub': [[options: HardsubOptions], ConversionResult];
     'cancel-command': [[], boolean];
+    'confirm-classic': [[requestId: string, allow: boolean], boolean];
     'delete-temporary-files': [[paths: string[]], void];
     'get-settings': [[], UserSettings];
     'set-settings': [[updates: UserSettings], UserSettings];
@@ -89,6 +90,11 @@ interface Invocations {
 
 export interface IpcEvents {
     'download-progress': string;
+    'classic-confirm': {
+        requestId: string;
+        kind: 'hardsub' | 'reencode';
+        file: string;
+    };
     'app-update-progress': {
         written: number;
         total: number;

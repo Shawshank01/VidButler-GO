@@ -52,6 +52,8 @@ const bridge: DesktopAPI = {
     },
     cancelCommand: Native.Cancel,
     cancelClassicQuery: Native.CancelClassicQuery,
+    confirmClassic: Native.Confirm,
+    onClassicConfirm: cb => Events.On('classic-confirm', event => cb(event.data as Parameters<typeof cb>[0])),
     onProgress: cb => Events.On('download-progress', event => cb(String(event.data))),
     ai: {
         getSettings: () => settingsResult(Native.AISettings()),

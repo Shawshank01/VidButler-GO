@@ -42,7 +42,7 @@ func hardsubConversionResult(output string, files ClassicFiles) ConversionResult
 }
 
 func (r *Runner) ReencodeConversion(ctx context.Context, c Context, name string) (ConversionResult, error) {
-	output, cover, err := r.reencode(ctx, c, name, false)
+	output, cover, err := r.reencode(ctx, c, name, false, nil)
 	if err != nil {
 		return ConversionResult{}, err
 	}

@@ -175,12 +175,12 @@ func (d *Desktop) Confirm(ctx context.Context, id string, allow bool) bool {
 	return true
 }
 
-func (d *Desktop) requestApproval(wait context.Context, t *activeTask, a ai.Approval) <-chan bool {
+func (d *Desktop) waitApproval(wait context.Context, t *activeTask, emitConfirm func(string)) (<-chan bool, error) {
 	approval := &pendingApproval{id: rand.Text(), ctx: wait, answer: make(chan bool, 1)}
 	d.mu.Lock()
 	if wait.Err() != nil {
 		d.mu.Unlock()
-		return nil
+		return nil, wait.Err()
 	}
 	t.approval = approval
 	d.mu.Unlock()
@@ -191,6 +191,11 @@ func (d *Desktop) requestApproval(wait context.Context, t *activeTask, a ai.Appr
 			t.approval = nil
 		}
 	})
+	emitConfirm(approval.id)
+	return approval.answer, nil
+}
+
+func (d *Desktop) requestApproval(wait context.Context, t *activeTask, a ai.Approval) <-chan bool {
 	desc := a.Name + " " + string(a.Args)
 	if a.Name == "reencode_mp4" {
 		desc += " (replaces an MP4 input)"
@@ -199,8 +204,28 @@ func (d *Desktop) requestApproval(wait context.Context, t *activeTask, a ai.Appr
 	if a.Risky || a.Foreign {
 		risk = "high"
 	}
-	emit(t.window, "ai-event", view{"type": "confirm_request", "requestId": approval.id, "name": a.Name, "args": a.Args, "risk": risk, "description": desc, "foreign": a.Foreign})
-	return approval.answer
+	answer, err := d.waitApproval(wait, t, func(id string) {
+		emit(t.window, "ai-event", view{"type": "confirm_request", "requestId": id, "name": a.Name, "args": a.Args, "risk": risk, "description": desc, "foreign": a.Foreign})
+	})
+	if err != nil {
+		return nil
+	}
+	return answer
+}
+
+func (d *Desktop) confirmClassicReplace(ctx context.Context, owner *activeTask, kind, file string) (bool, error) {
+	answer, err := d.waitApproval(ctx, owner, func(id string) {
+		emit(owner.window, "classic-confirm", view{"requestId": id, "kind": kind, "file": file})
+	})
+	if err != nil {
+		return false, err
+	}
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case allow := <-answer:
+		return allow, nil
+	}
 }
 
 func emit(w application.Window, event string, data any) {

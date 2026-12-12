@@ -475,8 +475,9 @@ async function handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, 
             : reEncodeResult;
 
         const messageText = res.message || res.text || '';
-        classicElement('output').textContent =
-            commandLine + '\n' + cleanResult + '\n' + messageText;
+        classicElement('output').textContent = res.cancelled && !messageText
+            ? `${commandLine}\n${cleanResult}\n\n${classicText('actionCancelled')}`
+            : `${commandLine}\n${cleanResult}\n${messageText}`;
 
         const cleanupItems = buildCleanupItems(res.tmpFiles, res.existingFiles);
         if (cleanupItems.length > 0) {
@@ -807,7 +808,7 @@ async function handleHardsubAction(url: string, browser: string, downloadFolder:
                 })();
 
             const messageText = res.message || res.text || '';
-            output.textContent = messageText;
+            output.textContent = res.cancelled && !messageText ? classicText('actionCancelled') : messageText;
 
             const cleanupItems = buildCleanupItems(res.tmpFiles, res.existingFiles);
             if (cleanupItems.length > 0) {
@@ -972,6 +973,24 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     window.UiLanguage.restore(saved);
     const initialFolderSetup = setupInitialDownloadFolder(saved.initialDownloadFolder);
+    window.vidButler?.onClassicConfirm?.(async (req) => {
+        let approved = false;
+        try {
+            approved = await showConfirmModal({
+                title: classicText('replaceTitle'),
+                message: classicText('replaceDetail', { file: req.file }),
+                confirmText: classicText('replace'),
+                cancelText: classicText('cancel')
+            });
+        } catch (error) {
+            console.error(error);
+        }
+        try {
+            await window.vidButler?.confirmClassic(req.requestId, approved);
+        } catch (error) {
+            console.error(error);
+        }
+    });
 
     // Persist settings on change
     if (browserEl) {

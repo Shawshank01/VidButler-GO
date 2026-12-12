@@ -974,3 +974,127 @@ func testPosterRefresh(t *testing.T, ext string, posters []string) {
 		}
 	}
 }
+
+func TestClassicOverwriteConfirmation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixtures")
+	}
+	tools := t.TempDir()
+	downloadLog := filepath.Join(tools, "download.log")
+	encodeLog := filepath.Join(tools, "encode.log")
+	for tool, script := range map[string]string{
+		"yt-dlp": `case " $* " in
+  *' --write-info-json '*) printf '{}\n' > 1.info.json; printf '1\t"Talk.mp4"\n'; exit 0 ;;
+esac
+: > ` + downloadLog + `
+printf 'video' > Talk.mp4
+printf 'WEBVTT\n' > Talk.zh-Hans.vtt
+printf 'cover' > Talk.jpg`,
+		"ffprobe": `printf '{"streams":[{"width":640,"height":480}],"format":{"duration":"1"}}'`,
+		"ffmpeg": `case " $* " in
+  *' -filters '*) printf 'Filters:\n .. subtitles V->V Render text subtitles\n'; exit 0 ;;
+esac
+: > ` + encodeLog + `
+for out do :; done
+printf 'encoded' > "$out"`,
+	} {
+		if err := os.WriteFile(filepath.Join(tools, tool), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := Runner{ToolsDir: tools}
+
+	t.Run("hardsub prompts before downloading or encoding when output exists", func(t *testing.T) {
+		folder := t.TempDir()
+		c := Context{Folder: folder}
+		existing := filepath.Join(folder, "Talk_zh-Hans_H264_TOP.mp4")
+		if err := os.WriteFile(existing, []byte("prior hardsub"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var prompted []string
+		_, err := r.ClassicHardsubConfirm(t.Context(), c, "https://example.test/video", "zh-Hans", "manual", "h264", "top", func(out string) (bool, error) {
+			prompted = append(prompted, out)
+			return false, nil
+		})
+		if !errors.Is(err, ErrReplaceCancelled) || !slices.Equal(prompted, []string{"Talk_zh-Hans_H264_TOP.mp4"}) {
+			t.Fatalf("got err=%v prompted=%v", err, prompted)
+		}
+		if _, err := os.Stat(downloadLog); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("yt-dlp download ran despite declined replacement")
+		}
+		if _, err := os.Stat(encodeLog); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("ffmpeg ran despite declined replacement")
+		}
+		if got, err := os.ReadFile(existing); err != nil || string(got) != "prior hardsub" {
+			t.Fatalf("existing file changed: %q %v", got, err)
+		}
+
+		res, err := r.ClassicHardsubConfirm(t.Context(), c, "https://example.test/video", "zh-Hans", "manual", "h264", "top", func(out string) (bool, error) {
+			return true, nil
+		})
+		if err != nil || res.Output != "Talk_zh-Hans_H264_TOP.mp4" {
+			t.Fatalf("approved replace failed: %+v, %v", res, err)
+		}
+		if got, err := os.ReadFile(existing); err != nil || string(got) != "encoded" {
+			t.Fatalf("existing file was not replaced: %q %v", got, err)
+		}
+	})
+
+	t.Run("hardsub does not prompt when output does not exist", func(t *testing.T) {
+		folder := t.TempDir()
+		called := false
+		res, err := r.ClassicHardsubConfirm(t.Context(), Context{Folder: folder}, "https://example.test/video", "zh-Hans", "manual", "h264", "bottom", func(string) (bool, error) {
+			called = true
+			return false, nil
+		})
+		if err != nil || called || res.Output != "Talk_zh-Hans_H264.mp4" {
+			t.Fatalf("called=%v res=%+v err=%v", called, res, err)
+		}
+	})
+
+	t.Run("reencode prompts only when a non-MP4 collides with existing MP4", func(t *testing.T) {
+		os.Remove(encodeLog)
+		folder := t.TempDir()
+		c := Context{Folder: folder}
+		if err := os.WriteFile(filepath.Join(folder, "clip.mkv"), []byte("source"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		mp4 := filepath.Join(folder, "clip.mp4")
+		if err := os.WriteFile(mp4, []byte("existing mp4"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var prompted []string
+		_, _, err := r.ClassicReencodeConfirm(t.Context(), c, "clip.mkv", func(out string) (bool, error) {
+			prompted = append(prompted, out)
+			return false, nil
+		})
+		if !errors.Is(err, ErrReplaceCancelled) || !slices.Equal(prompted, []string{"clip.mp4"}) {
+			t.Fatalf("got err=%v prompted=%v", err, prompted)
+		}
+		if _, err := os.Stat(encodeLog); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("ffmpeg ran despite declined replacement")
+		}
+		if got, err := os.ReadFile(mp4); err != nil || string(got) != "existing mp4" {
+			t.Fatalf("existing mp4 changed: %q %v", got, err)
+		}
+
+		out, _, err := r.ClassicReencodeConfirm(t.Context(), c, "clip.mkv", func(string) (bool, error) {
+			return true, nil
+		})
+		if err != nil || out != "clip.mp4" {
+			t.Fatalf("approved reencode failed: %q %v", out, err)
+		}
+		if got, err := os.ReadFile(mp4); err != nil || string(got) != "encoded" {
+			t.Fatalf("existing mp4 was not replaced: %q %v", got, err)
+		}
+
+		mp4Called := false
+		out, _, err = r.ClassicReencodeConfirm(t.Context(), c, "clip.mp4", func(string) (bool, error) {
+			mp4Called = true
+			return false, nil
+		})
+		if err != nil || mp4Called || out != "clip.mp4" {
+			t.Fatalf("in-place mp4 reencode prompted unexpectedly: called=%v out=%q err=%v", mp4Called, out, err)
+		}
+	})
+}

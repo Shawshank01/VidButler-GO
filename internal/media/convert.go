@@ -14,14 +14,19 @@ import (
 	"unicode/utf8"
 )
 
+var ErrReplaceCancelled = errors.New("replacement cancelled by user")
+
 func (r *Runner) Reencode(ctx context.Context, c Context, name string) (string, error) {
-	out, _, e := r.reencode(ctx, c, name, false)
+	out, _, e := r.reencode(ctx, c, name, false, nil)
 	return out, e
 }
 func (r *Runner) ClassicReencode(ctx context.Context, c Context, name string) (string, os.FileInfo, error) {
-	return r.reencode(ctx, c, name, true)
+	return r.ClassicReencodeConfirm(ctx, c, name, nil)
 }
-func (r *Runner) reencode(ctx context.Context, c Context, name string, replaceOutput bool) (string, os.FileInfo, error) {
+func (r *Runner) ClassicReencodeConfirm(ctx context.Context, c Context, name string, confirmReplace func(string) (bool, error)) (string, os.FileInfo, error) {
+	return r.reencode(ctx, c, name, true, confirmReplace)
+}
+func (r *Runner) reencode(ctx context.Context, c Context, name string, replaceOutput bool, confirmReplace func(string) (bool, error)) (string, os.FileInfo, error) {
 	var original, cover os.FileInfo
 	files, e := r.stageOutputs(ctx, c, func(dir string) error {
 		input, e := openInput(c.Folder, name)
@@ -46,8 +51,7 @@ func (r *Runner) reencode(ctx context.Context, c Context, name string, replaceOu
 		}
 		defer root.Close()
 		if !sameFile && replaceOutput {
-			original, e = existingConversionOutput(root, out)
-			if e != nil {
+			if e = confirmExistingReplacement(&original, root, out, confirmReplace); e != nil {
 				return e
 			}
 		}
@@ -96,7 +100,7 @@ func (r *Runner) hardsubTrack(ctx context.Context, c Context, link, lang, codec,
 	if err != nil {
 		return ClassicFiles{}, err
 	}
-	return r.hardsubResult(ctx, c, link, track.Code, track.Type, codec, position, false, output)
+	return r.hardsubResult(ctx, c, link, track.Code, track.Type, codec, position, false, nil, output)
 }
 
 func (r *Runner) FFmpegSupportsSubtitles(ctx context.Context) (bool, error) {
@@ -123,10 +127,14 @@ func (r *Runner) ClassicHardsub(ctx context.Context, c Context, link, lang, kind
 }
 
 func (r *Runner) ClassicHardsubResult(ctx context.Context, c Context, link, lang, kind, codec, position string) (ClassicFiles, error) {
-	return r.hardsubResult(ctx, c, link, lang, kind, codec, position, true, nil)
+	return r.ClassicHardsubConfirm(ctx, c, link, lang, kind, codec, position, nil)
 }
 
-func (r *Runner) hardsubResult(ctx context.Context, c Context, link, lang, kind, codec, position string, replace bool, output *string) (ClassicFiles, error) {
+func (r *Runner) ClassicHardsubConfirm(ctx context.Context, c Context, link, lang, kind, codec, position string, confirmReplace func(string) (bool, error)) (ClassicFiles, error) {
+	return r.hardsubResult(ctx, c, link, lang, kind, codec, position, true, confirmReplace, nil)
+}
+
+func (r *Runner) hardsubResult(ctx context.Context, c Context, link, lang, kind, codec, position string, replace bool, confirmReplace func(string) (bool, error), output *string) (ClassicFiles, error) {
 	if !language.MatchString(lang) || !validURL(link) {
 		return ClassicFiles{}, errors.New("invalid subtitle or URL")
 	}
@@ -168,7 +176,7 @@ func (r *Runner) hardsubResult(ctx context.Context, c Context, link, lang, kind,
 		selection = append(selection, youtubeSubtitleArgs(link)...)
 		selection = append(selection, "--playlist-items", "1", "-f", "bestvideo+bestaudio/best")
 		return r.forEachClassicEntry(ctx, selection, link, func(name, info string) error {
-			return r.hardsubEntry(ctx, c, dir, link, name, info, lang, kind, codec, position, a, pinned, &existing, &finished)
+			return r.hardsubEntry(ctx, c, dir, link, name, info, lang, kind, codec, position, a, pinned, confirmReplace, &existing, &finished)
 		})
 	}, func(root *os.Root, dir string, files []os.DirEntry) ([]string, error) {
 		if replace {
@@ -212,9 +220,10 @@ func scanHardsubDir(dir string, hasInput bool, name string) (video, art, sub str
 	return video, art, sub, nil
 }
 
-func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, link, name, info, lang, kind, codec, position string, a []string, original *os.FileInfo, existing *[]string, output *string) error {
+func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, link, name, info, lang, kind, codec, position string, a []string, original *os.FileInfo, confirmReplace func(string) (bool, error), existing *[]string, output *string) error {
 	var input *os.File
 	var root *os.Root
+	var checkedOut string
 	if original != nil {
 		// Classic reuses a pinned video and stages private copies of local sidecars.
 		var e error
@@ -223,6 +232,10 @@ func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, link, name, i
 			return e
 		}
 		defer root.Close()
+		checkedOut = hardsubOutputName(name, lang, codec, position)
+		if e = confirmExistingReplacement(original, root, checkedOut, confirmReplace); e != nil {
+			return e
+		}
 		if _, err := root.Lstat(name); err == nil {
 			input, e = openInput(c.Folder, name)
 			if e != nil {
@@ -297,9 +310,8 @@ func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, link, name, i
 		return e
 	}
 	out := hardsubOutputName(video, lang, codec, position)
-	if original != nil {
-		*original, e = existingConversionOutput(root, out)
-		if e != nil {
+	if original != nil && out != checkedOut {
+		if e = confirmExistingReplacement(original, root, out, confirmReplace); e != nil {
 			return e
 		}
 	}
@@ -324,6 +336,24 @@ func hardsubOutputName(video, lang, codec, position string) string {
 		}
 	}
 	return stem + suffix
+}
+
+func confirmExistingReplacement(original *os.FileInfo, root *os.Root, out string, confirmReplace func(string) (bool, error)) error {
+	st, err := existingConversionOutput(root, out)
+	if err != nil {
+		return err
+	}
+	*original = st
+	if st != nil && confirmReplace != nil {
+		ok, err := confirmReplace(out)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrReplaceCancelled
+		}
+	}
+	return nil
 }
 
 func existingConversionOutput(root *os.Root, name string) (os.FileInfo, error) {
