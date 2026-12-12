@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,37 @@ func (r *Runner) ClassicReencode(ctx context.Context, c Context, name string) (s
 }
 func (r *Runner) ClassicReencodeConfirm(ctx context.Context, c Context, name string, confirmReplace func(string) (bool, error)) (string, os.FileInfo, error) {
 	return r.reencode(ctx, c, name, true, confirmReplace)
+}
+
+type ReencodeItemResult struct {
+	Input  string
+	Output string
+	Cover  os.FileInfo
+}
+
+func (r *Runner) ClassicReencodeBatchConfirm(ctx context.Context, c Context, names []string, confirmReplace func(string) (bool, error)) ([]ReencodeItemResult, error) {
+	unique := make([]string, 0, len(names))
+	for _, name := range names {
+		if !slices.Contains(unique, name) {
+			unique = append(unique, name)
+		}
+	}
+	results := make([]ReencodeItemResult, 0, len(unique))
+	for i, name := range unique {
+		if len(unique) > 1 && r.OnProgress != nil && ctx.Err() == nil {
+			r.OnProgress(fmt.Sprintf("reencodingItem\t%d\t%d\t%s", i+1, len(unique), name))
+		}
+		out, cover, err := r.reencode(ctx, c, name, true, confirmReplace)
+		if err != nil {
+			return results, err
+		}
+		results = append(results, ReencodeItemResult{
+			Input:  name,
+			Output: out,
+			Cover:  cover,
+		})
+	}
+	return results, nil
 }
 func (r *Runner) reencode(ctx context.Context, c Context, name string, replaceOutput bool, confirmReplace func(string) (bool, error)) (string, os.FileInfo, error) {
 	var original, cover os.FileInfo

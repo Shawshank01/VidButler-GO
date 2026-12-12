@@ -25,29 +25,70 @@ func validClassicSelector(code string) bool {
 type ClassicFiles struct {
 	Files, Existing, Messages []string
 	ReencodeFile              string
+	ReencodeFiles             []string
 	Output                    string
 }
 
 func (r *Runner) ClassicThumbnail(ctx context.Context, c Context, link string) ([]string, error) {
+	return r.ClassicThumbnailConfirm(ctx, c, link, nil)
+}
+
+func (r *Runner) ClassicThumbnailConfirm(ctx context.Context, c Context, link string, confirmPlaylist PlaylistConfirmFunc) ([]string, error) {
 	if !validURL(link) {
 		return nil, errors.New("invalid thumbnail URL")
+	}
+	firstOnly, confirmed, err := r.preflightPlaylist(ctx, c, link, "thumbnail", confirmPlaylist)
+	if err != nil {
+		return nil, err
 	}
 	a, e := c.options()
 	if e != nil {
 		return nil, e
 	}
-	a = slices.DeleteFunc(a, func(v string) bool { return v == "--no-playlist" })
-	a = append(a, "--write-thumbnail", "--no-write-playlist-metafiles", "--skip-download", "--", link)
-	files, err := r.stageOutputs(ctx, c, func(dir string) error {
-		_, err := r.run(ctx, "yt-dlp", dir, a)
-		return err
-	}, nil, func(name string) bool {
+	if firstOnly {
+		a = append(a, "--playlist-items", "1")
+	}
+	isThumb := func(name string) bool {
 		switch strings.ToLower(filepath.Ext(name)) {
 		case ".jpg", ".jpeg", ".jpe", ".jfif", ".jxl", ".png", ".webp", ".gif", ".avif",
 			".bmp", ".ico", ".image", ".jng", ".svg", ".tif", ".tiff", ".heic", ".heif", ".wbmp":
 			return true
 		}
 		return false
+	}
+	runThumb := func(dir string, args []string) error {
+		_, err := r.run(ctx, "yt-dlp", dir, append(slices.Clone(args), "--write-thumbnail", "--no-write-playlist-metafiles", "--skip-download", "--", link))
+		return err
+	}
+	files, err := r.stageFiles(ctx, c, func(dir string) error {
+		return runThumb(dir, a)
+	}, func(root *os.Root, dir string, staged []os.DirEntry) ([]string, error) {
+		if !confirmed && confirmPlaylist != nil && len(staged) > 1 {
+			first, _, err := confirmPlaylistAction(confirmPlaylist, PlaylistPrompt{
+				Action:     "thumbnail",
+				Count:      len(staged),
+				KnownTotal: true,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if first {
+				for _, entry := range staged {
+					_ = os.Remove(filepath.Join(dir, entry.Name()))
+				}
+				if err := runThumb(dir, append(slices.Clone(a), "--playlist-items", "1")); err != nil {
+					return nil, err
+				}
+				staged, err = os.ReadDir(dir)
+				if err != nil {
+					return nil, err
+				}
+				if len(staged) == 0 {
+					return nil, errNoOutput
+				}
+			}
+		}
+		return publishBatch(ctx, root, dir, staged, nil, isThumb, nil)
 	})
 	// yt-dlp can succeed without writing a file when the video has no thumbnail.
 	if errors.Is(err, errNoOutput) {
@@ -102,15 +143,29 @@ func classicAudioCodec(codec string) string {
 }
 
 func (r *Runner) ClassicDownload(ctx context.Context, c Context, link, code string, saveThumbnail bool) (ClassicFiles, error) {
+	return r.ClassicDownloadConfirm(ctx, c, link, code, saveThumbnail, nil)
+}
+
+func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, code string, saveThumbnail bool, confirmPlaylist PlaylistConfirmFunc) (ClassicFiles, error) {
 	var result ClassicFiles
 	if !validURL(link) || code != "" && !validClassicSelector(code) {
 		return result, errors.New("invalid URL or format selector")
+	}
+	action := "download"
+	if saveThumbnail {
+		action = "download-to-reencode"
+	}
+	firstOnly, confirmed, e := r.preflightPlaylist(ctx, c, link, action, confirmPlaylist)
+	if e != nil {
+		return result, e
 	}
 	a, e := c.options()
 	if e != nil {
 		return result, e
 	}
-	a = slices.DeleteFunc(a, func(v string) bool { return v == "--no-playlist" })
+	if firstOnly {
+		a = append(a, "--playlist-items", "1")
+	}
 	var f Format
 	if code != "" {
 		a = append(a, "--format="+code)
@@ -145,7 +200,38 @@ func (r *Runner) ClassicDownload(ctx context.Context, c Context, link, code stri
 		return result, errors.New("a media operation is already running")
 	}
 	defer r.mu.Unlock()
-	e = r.forEachClassicEntry(ctx, selection, link, func(name, info string) error {
+	plan, entries, e := r.planClassicEntries(ctx, selection, link)
+	if e != nil || len(entries) == 0 {
+		return result, e
+	}
+	defer os.RemoveAll(plan)
+	if !confirmed && confirmPlaylist != nil && len(entries) > 1 {
+		firstOnly, _, e := confirmPlaylistAction(confirmPlaylist, PlaylistPrompt{
+			Action:     action,
+			Count:      len(entries),
+			KnownTotal: true,
+		})
+		if e != nil {
+			return result, e
+		}
+		if firstOnly {
+			entries = entries[:1]
+		}
+	}
+	addReencode := func(name string) {
+		if !saveThumbnail || strings.EqualFold(filepath.Ext(name), ".jpg") {
+			return
+		}
+		result.ReencodeFile = name
+		if !slices.Contains(result.ReencodeFiles, name) {
+			result.ReencodeFiles = append(result.ReencodeFiles, name)
+		}
+	}
+	for _, entry := range entries {
+		if e := ctx.Err(); e != nil {
+			return result, e
+		}
+		name, info := entry.name, entry.info
 		final := name
 		if audio != "" {
 			final = strings.TrimSuffix(name, filepath.Ext(name)) + "." + audioExtension(audio)
@@ -160,43 +246,36 @@ func (r *Runner) ClassicDownload(ctx context.Context, c Context, link, code stri
 				case errors.Is(err, os.ErrNotExist):
 					thumbs, ex, e := r.classicTransfer(ctx, c, root, a, info, name, true)
 					if e != nil {
-						return e
+						return result, e
 					}
 					result.Files = append(result.Files, thumbs...)
 					result.Existing = append(result.Existing, ex...)
 				case err != nil || !st.Mode().IsRegular():
-					return errors.New("unsafe or inaccessible thumbnail")
+					return result, errors.New("unsafe or inaccessible thumbnail")
 				default:
 					result.Existing = append(result.Existing, jpg)
 				}
 			}
-			if saveThumbnail {
-				result.ReencodeFile = final
-			}
+			addReencode(final)
 			result.Files = append(result.Files, final)
 			result.Messages = append(result.Messages, fmt.Sprintf("[download] %s has already been downloaded", final))
-			return nil
+			continue
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return errors.New("unsafe or inaccessible destination")
+			return result, errors.New("unsafe or inaccessible destination")
 		}
 		files, ex, e := r.classicTransfer(ctx, c, root, a, info, name, false)
 		if e != nil {
-			return e
+			return result, e
 		}
 		result.Files = append(result.Files, files...)
 		result.Existing = append(result.Existing, ex...)
 		result.Messages = append(result.Messages, files...)
-		if saveThumbnail {
-			for _, file := range files {
-				if !strings.EqualFold(filepath.Ext(file), ".jpg") {
-					result.ReencodeFile = file
-				}
-			}
+		for _, file := range files {
+			addReencode(file)
 		}
-		return nil
-	})
-	return result, e
+	}
+	return result, nil
 }
 
 func audioExtension(codec string) string {
@@ -206,33 +285,60 @@ func audioExtension(codec string) string {
 	return codec
 }
 
-// forEachClassicEntry keeps extracted metadata private and visits the entries in yt-dlp order.
-func (r *Runner) forEachClassicEntry(ctx context.Context, selection []string, link string, visit func(name, info string) error) error {
+type classicPlanEntry struct {
+	name string
+	info string
+}
+
+func (r *Runner) planClassicEntries(ctx context.Context, selection []string, link string) (string, []classicPlanEntry, error) {
 	plan, e := os.MkdirTemp("", "vidbutler-plan-")
 	if e != nil {
-		return e
+		return "", nil, e
 	}
-	defer os.RemoveAll(plan)
 	args := append(slices.Clone(selection), "--skip-download", "--no-simulate", "--no-write-playlist-metafiles", "--write-info-json", "-o", "infojson:%(autonumber)d.%(ext)s", "--print", "%(autonumber)d\t%(filename)j", "--", link)
 	data, e := r.run(ctx, "yt-dlp", plan, args)
 	if e != nil {
-		return e
+		os.RemoveAll(plan)
+		return "", nil, e
 	}
 	planned := strings.TrimSpace(string(data))
 	if planned == "" {
-		return ctx.Err()
+		os.RemoveAll(plan)
+		return "", nil, ctx.Err()
 	}
+	var entries []classicPlanEntry
 	for line := range strings.SplitSeq(planned, "\n") {
 		if e := ctx.Err(); e != nil {
-			return e
+			os.RemoveAll(plan)
+			return "", nil, e
 		}
 		id, raw, ok := strings.Cut(line, "\t")
 		n, err := strconv.Atoi(id)
 		var name string
 		if !ok || err != nil || n < 1 || json.Unmarshal([]byte(raw), &name) != nil || !validName(name) {
-			return errors.New("invalid planned download filename")
+			os.RemoveAll(plan)
+			return "", nil, errors.New("invalid planned download filename")
 		}
-		if err := visit(name, filepath.Join(plan, strconv.Itoa(n)+".info.json")); err != nil {
+		entries = append(entries, classicPlanEntry{
+			name: name,
+			info: filepath.Join(plan, strconv.Itoa(n)+".info.json"),
+		})
+	}
+	return plan, entries, nil
+}
+
+// forEachClassicEntry keeps extracted metadata private and visits the entries in yt-dlp order.
+func (r *Runner) forEachClassicEntry(ctx context.Context, selection []string, link string, visit func(name, info string) error) error {
+	plan, entries, e := r.planClassicEntries(ctx, selection, link)
+	if e != nil || len(entries) == 0 {
+		return e
+	}
+	defer os.RemoveAll(plan)
+	for _, entry := range entries {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		if err := visit(entry.name, entry.info); err != nil {
 			return err
 		}
 	}

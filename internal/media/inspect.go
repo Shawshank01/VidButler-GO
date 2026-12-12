@@ -99,14 +99,24 @@ func (r *Runner) Formats(ctx context.Context, c Context, link string) ([]Format,
 }
 
 func (r *Runner) FormatTable(ctx context.Context, c Context, link string) (string, error) {
+	return r.FormatTableConfirm(ctx, c, link, nil)
+}
+
+func (r *Runner) FormatTableConfirm(ctx context.Context, c Context, link string, confirmPlaylist PlaylistConfirmFunc) (string, error) {
 	if !validURL(link) {
 		return "", errors.New("invalid media URL")
+	}
+	firstOnly, _, err := r.preflightPlaylist(ctx, c, link, "formats", confirmPlaylist)
+	if err != nil {
+		return "", err
 	}
 	args, err := c.options()
 	if err != nil {
 		return "", err
 	}
-	args = slices.DeleteFunc(args, func(arg string) bool { return arg == "--no-playlist" })
+	if firstOnly {
+		args = append(args, "--playlist-items", "1")
+	}
 	data, err := r.run(ctx, "yt-dlp", "", append(args, "--skip-download", "--list-formats", "--color", "never", "--", link))
 	if err != nil {
 		return "", err

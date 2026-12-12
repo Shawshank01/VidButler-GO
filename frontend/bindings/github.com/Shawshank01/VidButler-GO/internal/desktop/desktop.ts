@@ -53,6 +53,10 @@ export function Confirm(id: string, allow: boolean): $CancellablePromise<boolean
     return $Call.ByID(1024240307, id, allow);
 }
 
+export function ConfirmChoice(id: string, choice: string): $CancellablePromise<boolean> {
+    return $Call.ByID(3654073600, id, choice);
+}
+
 export function CurrentVersion(): $CancellablePromise<string> {
     return $Call.ByID(35203714);
 }

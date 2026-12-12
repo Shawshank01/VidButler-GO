@@ -30,6 +30,7 @@ export interface DesktopAPI {
     deleteLocalData: InvokeMethod<'delete-local-data'>;
     checkDependencies: InvokeMethod<'check-dependencies'>;
     reEncodeToMp4: InvokeMethod<'re-encode-to-mp4'>;
+    reEncodeFiles: InvokeMethod<'re-encode-files'>;
     openExternal: InvokeMethod<'open-external'>;
     openFilesAndFoldersSettings: () => Promise<InvokeResult<'open-external'>>;
     platform: string;
@@ -39,6 +40,7 @@ export interface DesktopAPI {
     cancelCommand: InvokeMethod<'cancel-command'>;
     cancelClassicQuery(): Promise<boolean>;
     confirmClassic: InvokeMethod<'confirm-classic'>;
+    confirmClassicChoice: InvokeMethod<'confirm-classic-choice'>;
     onClassicConfirm: EventMethod<'classic-confirm'>;
     deleteTemporaryFiles: InvokeMethod<'delete-temporary-files'>;
     getSettings: InvokeMethod<'get-settings'>;

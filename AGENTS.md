@@ -164,3 +164,23 @@ an endpoint manifest named `vidbutler-update.json`. Set the artifact’s
 digest and signature encoded as base64. Windows Store builds receive updates
 through the Microsoft Store.
 [Wails updater guide](https://docs-preview.wails.io/guides/updater/)
+
+## Future improvements
+
+### Playlist video selection
+
+Classic mode currently defaults mixed `watch?v=...&list=...` links to the single
+video and prompts on multi-entry playlists (`Download All` vs. `First Video Only`
+vs. `Cancel`), aligning with AI mode's binary single-vs-playlist model. Extending
+this later so users can choose specific individual videos inside a playlist
+would involve:
+
+- Fast flat-playlist entry inspection (`yt-dlp --flat-playlist`) in `internal/media`
+  to return entry indices, titles, and durations without downloading media, plus
+  item-list filtering (`--playlist-items`) in download options.
+- A Classic playlist picker modal (similar to **Select Subtitle Language**) or
+  item selector letting users check specific videos, click **Select All**, or choose
+  **First Video Only**, with pagination or an entry cap for large playlists and
+  endless Mixes.
+- Exposing the same playlist listing and item filter to AI mode so users can
+  request specific tracks or subsets in natural language.

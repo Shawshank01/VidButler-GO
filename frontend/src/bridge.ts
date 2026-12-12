@@ -11,7 +11,7 @@ async function result<T>(call: Promise<unknown>): Promise<T> {
 }
 async function classic<T>(request: Partial<ClassicRequest> & Pick<ClassicRequest,'action'>): Promise<T> {
     await pendingSettings;
-    return result(Native.Classic({ url:'', file:'', format:'', subtitleType:'', lang:'', codec:'', position:'', ...request }));
+    return result(Native.Classic({ url:'', file:'', files: null, format:'', subtitleType:'', lang:'', codec:'', position:'', ...request }));
 }
 async function settingsResult(call: Promise<unknown>) {
     try {
@@ -35,6 +35,7 @@ const bridge: DesktopAPI = {
     setupDownloadFolder: Native.SetupDownloadFolder,
     runCommand: (action,url,format) => classic({action,url,format}),
     reEncodeToMp4: (_folder,file) => classic({action:'reencode',file}),
+    reEncodeFiles: (_folder,files) => classic({action:'reencode',files}),
     listSubtitles: (url) => classic({action:'subtitles',url}),
     downloadWithHardsub: o => classic({action:'hardsub',url:o.url,lang:o.subtitleLang,subtitleType:o.subtitleType,codec:o.codec,position:o.subtitlePosition}),
     downloadSubtitle: (url,lang,subtitleType) => classic({action:'subtitle',url,lang,subtitleType}),
@@ -53,6 +54,7 @@ const bridge: DesktopAPI = {
     cancelCommand: Native.Cancel,
     cancelClassicQuery: Native.CancelClassicQuery,
     confirmClassic: Native.Confirm,
+    confirmClassicChoice: Native.ConfirmChoice,
     onClassicConfirm: cb => Events.On('classic-confirm', event => cb(event.data as Parameters<typeof cb>[0])),
     onProgress: cb => Events.On('download-progress', event => cb(String(event.data))),
     ai: {

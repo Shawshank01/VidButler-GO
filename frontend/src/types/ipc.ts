@@ -11,6 +11,7 @@ type DownloadResult = MediaOperationResult & {
     code: number | null;
     files?: string[];
     reencodeFile?: string;
+    reencodeFiles?: string[];
     output: string;
     error: string;
     errorKind?: 'subtitle_unavailable';
@@ -69,11 +70,13 @@ interface Invocations {
     'delete-local-data': [[], DeleteLocalDataResult];
     'check-dependencies': [[], { success: true; allInstalled: boolean; dependencies: DependencyInfo[]; missing: string[]; packageManagers: Partial<Record<string, DependencyInfo>>; platform: string } | { success: false; message: string }];
     're-encode-to-mp4': [[downloadFolder: string, videoId: string], ConversionResult];
+    're-encode-files': [[downloadFolder: string, files: string[]], ConversionResult];
     'open-external': [[url: string], boolean];
     'list-subtitles': [[url: string, browser: string, proxy: string], SubtitleListing];
     'download-with-hardsub': [[options: HardsubOptions], ConversionResult];
     'cancel-command': [[], boolean];
     'confirm-classic': [[requestId: string, allow: boolean], boolean];
+    'confirm-classic-choice': [[requestId: string, choice: string], boolean];
     'delete-temporary-files': [[paths: string[]], void];
     'get-settings': [[], UserSettings];
     'set-settings': [[updates: UserSettings], UserSettings];
@@ -90,11 +93,20 @@ interface Invocations {
 
 export interface IpcEvents {
     'download-progress': string;
-    'classic-confirm': {
-        requestId: string;
-        kind: 'hardsub' | 'reencode';
-        file: string;
-    };
+    'classic-confirm':
+        | {
+              requestId: string;
+              kind: 'hardsub' | 'reencode';
+              file: string;
+          }
+        | {
+              requestId: string;
+              kind: 'playlist';
+              action: 'download' | 'download-to-reencode' | 'thumbnail' | 'formats';
+              count: number;
+              knownTotal: boolean;
+              title?: string;
+          };
     'app-update-progress': {
         written: number;
         total: number;

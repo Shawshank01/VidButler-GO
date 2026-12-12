@@ -26,6 +26,7 @@ export interface ClassicRequest {
     "url": string;
     "format": string;
     "file": string;
+    "files"?: string[] | null;
     "subtitleType": string;
     "lang": string;
     "codec": string;

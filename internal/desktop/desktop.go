@@ -9,6 +9,7 @@ import (
 	"github.com/Shawshank01/VidButler-GO/internal/ai"
 	"github.com/Shawshank01/VidButler-GO/internal/backend"
 	"github.com/Shawshank01/VidButler-GO/internal/logging"
+	"github.com/Shawshank01/VidButler-GO/internal/media"
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"net/url"
@@ -30,9 +31,9 @@ type activeTask struct {
 }
 
 type pendingApproval struct {
-	id     string
-	ctx    context.Context
-	answer chan bool
+	id      string
+	ctx     context.Context
+	resolve func(string)
 }
 
 type Desktop struct {
@@ -155,32 +156,46 @@ func (d *Desktop) CancelClassicQuery(ctx context.Context) bool {
 	return false
 }
 
+func (d *Desktop) takeApproval(w application.Window, id string) *pendingApproval {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, t := range []*activeTask{d.task, d.queries[w.ID()]} {
+		if t != nil && t.window.ID() == w.ID() && t.approval != nil && t.approval.id == id {
+			approval := t.approval
+			t.approval = nil
+			return approval
+		}
+	}
+	return nil
+}
+
 func (d *Desktop) Confirm(ctx context.Context, id string, allow bool) bool {
+	choice := "cancel"
+	if allow {
+		choice = "allow"
+	}
+	return d.ConfirmChoice(ctx, id, choice)
+}
+
+func (d *Desktop) ConfirmChoice(ctx context.Context, id, choice string) bool {
 	w, e := window(ctx)
 	if e != nil {
 		return false
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	t := d.task
-	if t == nil || w.ID() != t.window.ID() || t.approval == nil || t.approval.id != id {
+	approval := d.takeApproval(w, id)
+	if approval == nil || approval.ctx.Err() != nil {
 		return false
 	}
-	approval := t.approval
-	t.approval = nil
-	if approval.ctx.Err() != nil {
-		return false
-	}
-	approval.answer <- allow
+	approval.resolve(choice)
 	return true
 }
 
-func (d *Desktop) waitApproval(wait context.Context, t *activeTask, emitConfirm func(string)) (<-chan bool, error) {
-	approval := &pendingApproval{id: rand.Text(), ctx: wait, answer: make(chan bool, 1)}
+func (d *Desktop) registerApproval(wait context.Context, t *activeTask, resolve func(string), emitConfirm func(string)) error {
+	approval := &pendingApproval{id: rand.Text(), ctx: wait, resolve: resolve}
 	d.mu.Lock()
 	if wait.Err() != nil {
 		d.mu.Unlock()
-		return nil, wait.Err()
+		return wait.Err()
 	}
 	t.approval = approval
 	d.mu.Unlock()
@@ -192,7 +207,7 @@ func (d *Desktop) waitApproval(wait context.Context, t *activeTask, emitConfirm 
 		}
 	})
 	emitConfirm(approval.id)
-	return approval.answer, nil
+	return nil
 }
 
 func (d *Desktop) requestApproval(wait context.Context, t *activeTask, a ai.Approval) <-chan bool {
@@ -204,7 +219,10 @@ func (d *Desktop) requestApproval(wait context.Context, t *activeTask, a ai.Appr
 	if a.Risky || a.Foreign {
 		risk = "high"
 	}
-	answer, err := d.waitApproval(wait, t, func(id string) {
+	answer := make(chan bool, 1)
+	err := d.registerApproval(wait, t, func(choice string) {
+		answer <- choice == "allow"
+	}, func(id string) {
 		emit(t.window, "ai-event", view{"type": "confirm_request", "requestId": id, "name": a.Name, "args": a.Args, "risk": risk, "description": desc, "foreign": a.Foreign})
 	})
 	if err != nil {
@@ -213,18 +231,52 @@ func (d *Desktop) requestApproval(wait context.Context, t *activeTask, a ai.Appr
 	return answer
 }
 
-func (d *Desktop) confirmClassicReplace(ctx context.Context, owner *activeTask, kind, file string) (bool, error) {
-	answer, err := d.waitApproval(ctx, owner, func(id string) {
-		emit(owner.window, "classic-confirm", view{"requestId": id, "kind": kind, "file": file})
+func (d *Desktop) confirmClassicChoice(ctx context.Context, owner *activeTask, payload view) (string, error) {
+	answer := make(chan string, 1)
+	err := d.registerApproval(ctx, owner, func(choice string) {
+		answer <- choice
+	}, func(id string) {
+		data := view{"requestId": id}
+		for k, v := range payload {
+			data[k] = v
+		}
+		emit(owner.window, "classic-confirm", data)
 	})
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	select {
 	case <-ctx.Done():
-		return false, ctx.Err()
-	case allow := <-answer:
-		return allow, nil
+		return "", ctx.Err()
+	case choice := <-answer:
+		return choice, nil
+	}
+}
+
+func (d *Desktop) confirmClassicReplace(ctx context.Context, owner *activeTask, kind, file string) (bool, error) {
+	choice, err := d.confirmClassicChoice(ctx, owner, view{"kind": kind, "file": file})
+	if err != nil {
+		return false, err
+	}
+	return choice == "allow", nil
+}
+
+func (d *Desktop) confirmClassicPlaylist(ctx context.Context, owner *activeTask, prompt media.PlaylistPrompt) (media.PlaylistChoice, error) {
+	choice, err := d.confirmClassicChoice(ctx, owner, view{
+		"kind":       "playlist",
+		"action":     prompt.Action,
+		"count":      prompt.Count,
+		"knownTotal": prompt.KnownTotal,
+		"title":      prompt.Title,
+	})
+	if err != nil {
+		return media.PlaylistCancel, err
+	}
+	switch media.PlaylistChoice(choice) {
+	case media.PlaylistAll, media.PlaylistFirst:
+		return media.PlaylistChoice(choice), nil
+	default:
+		return media.PlaylistCancel, nil
 	}
 }
 

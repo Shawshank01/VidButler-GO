@@ -18,14 +18,15 @@ import (
 )
 
 type ClassicRequest struct {
-	Action       string `json:"action"`
-	URL          string `json:"url"`
-	Format       string `json:"format"`
-	File         string `json:"file"`
-	SubtitleType string `json:"subtitleType"`
-	Lang         string `json:"lang"`
-	Codec        string `json:"codec"`
-	Position     string `json:"position"`
+	Action       string   `json:"action"`
+	URL          string   `json:"url"`
+	Format       string   `json:"format"`
+	File         string   `json:"file"`
+	Files        []string `json:"files,omitempty"`
+	SubtitleType string   `json:"subtitleType"`
+	Lang         string   `json:"lang"`
+	Codec        string   `json:"codec"`
+	Position     string   `json:"position"`
 }
 
 func appendCleanupCandidate(folder string, reused map[string]os.FileInfo, tmp, existing *[]string, name string, st os.FileInfo) {
@@ -78,13 +79,16 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 
 	r := d.core.Media
 	var text, reencodeFile string
-	var files []string
+	var files, reencodeFiles []string
 	tmp := []string{}
 	existing := []string{}
-	var cover os.FileInfo
+	covers := map[string]os.FileInfo{}
+	playlistConfirm := func(prompt media.PlaylistPrompt) (media.PlaylistChoice, error) {
+		return d.confirmClassicPlaylist(ctx, owner, prompt)
+	}
 	switch q.Action {
 	case "formats":
-		text, e = r.FormatTable(ctx, c, q.URL)
+		text, e = r.FormatTableConfirm(ctx, c, q.URL, playlistConfirm)
 	case "format-info":
 		var formats []media.Format
 		formats, e = r.Formats(ctx, c, q.URL)
@@ -127,17 +131,30 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 			}
 		}
 	case "reencode":
-		text, cover, e = r.ClassicReencodeConfirm(ctx, c, q.File, func(out string) (bool, error) {
+		targets := slices.Clone(q.Files)
+		if len(targets) == 0 {
+			targets = []string{q.File}
+		}
+		var completed []media.ReencodeItemResult
+		completed, e = r.ClassicReencodeBatchConfirm(ctx, c, targets, func(out string) (bool, error) {
 			return d.confirmClassicReplace(ctx, owner, "reencode", out)
 		})
-		if e == nil && text != q.File {
-			appendCleanupCandidate(c.Folder, prevReused, &tmp, &existing, q.File, nil)
+		for _, item := range completed {
+			files = append(files, item.Output)
+			if item.Output != item.Input {
+				appendCleanupCandidate(c.Folder, prevReused, &tmp, &existing, item.Input, nil)
+			}
+			if item.Cover != nil {
+				covers[item.Cover.Name()] = item.Cover
+				appendCleanupCandidate(c.Folder, prevReused, &tmp, &existing, item.Cover.Name(), item.Cover)
+			}
 		}
 	case "download", "download-to-reencode":
 		var download media.ClassicFiles
-		download, e = r.ClassicDownload(ctx, c, q.URL, q.Format, q.Action == "download-to-reencode")
+		download, e = r.ClassicDownloadConfirm(ctx, c, q.URL, q.Format, q.Action == "download-to-reencode", playlistConfirm)
 		files = download.Files
 		reencodeFile = download.ReencodeFile
+		reencodeFiles = download.ReencodeFiles
 		text = strings.Join(download.Messages, "\n")
 		if e == nil && q.Action == "download-to-reencode" && len(download.Existing) > 0 {
 			reused := map[string]os.FileInfo{}
@@ -157,25 +174,29 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 	case "subtitle":
 		files, e = r.ClassicSubtitle(ctx, c, q.URL, q.Lang, q.SubtitleType)
 	case "thumbnail":
-		files, e = r.ClassicThumbnail(ctx, c, q.URL)
+		files, e = r.ClassicThumbnailConfirm(ctx, c, q.URL, playlistConfirm)
 	default:
 		return nil, errors.New("unknown Classic action")
 	}
-	cancelled := ctx.Err() != nil || errors.Is(e, media.ErrReplaceCancelled)
+	cancelled := ctx.Err() != nil || errors.Is(e, media.ErrReplaceCancelled) || errors.Is(e, media.ErrPlaylistCancelled)
 	msg := ""
 	if e != nil {
 		msg = e.Error()
-		if errors.Is(e, media.ErrReplaceCancelled) {
+		if errors.Is(e, media.ErrReplaceCancelled) || errors.Is(e, media.ErrPlaylistCancelled) {
 			msg = ""
 		}
-		text = msg
-	} else if len(files) > 0 {
-		if text == "" {
-			text = strings.Join(files, "\n")
+		if len(files) > 0 {
+			summary := strings.Join(files, "\n")
+			if msg != "" {
+				text = summary + "\n" + msg
+			} else {
+				text = summary
+			}
+		} else {
+			text = msg
 		}
-	}
-	if e == nil && cover != nil {
-		appendCleanupCandidate(c.Folder, prevReused, &tmp, &existing, cover.Name(), cover)
+	} else if len(files) > 0 && text == "" {
+		text = strings.Join(files, "\n")
 	}
 	if !readOnly {
 		d.mu.Lock()
@@ -183,7 +204,7 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 		d.cleanupFolder = c.Folder
 		d.cleanupOwner = owner.window.ID()
 		for _, n := range slices.Concat(tmp, existing) {
-			if cover != nil && n == cover.Name() {
+			if cover := covers[n]; cover != nil {
 				d.offered[n] = cover
 				continue
 			}
@@ -193,7 +214,10 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 		}
 		d.mu.Unlock()
 	}
-	result := view{"success": e == nil, "ok": e == nil, "output": text, "files": files, "reencodeFile": reencodeFile, "message": text, "tmpFiles": tmp, "existingFiles": existing, "cancelled": cancelled, "error": msg}
+	if reencodeFiles == nil {
+		reencodeFiles = []string{}
+	}
+	result := view{"success": e == nil, "ok": e == nil, "output": text, "files": files, "reencodeFile": reencodeFile, "reencodeFiles": reencodeFiles, "message": text, "tmpFiles": tmp, "existingFiles": existing, "cancelled": cancelled, "error": msg}
 	if errors.Is(e, media.ErrSubtitleUnavailable) {
 		result["errorKind"] = "subtitle_unavailable"
 	}

@@ -68,6 +68,36 @@ function classicErrorMessage(error: unknown): string {
 console.log('renderer.js loaded! window.vidButler:', window.vidButler);
 
 let progressHandler: (() => void) | null = null;
+let activeProgressTitle = 'downloadProgress';
+let activeProgressSuffix = '';
+
+function formatClassicProgress(progress: string) {
+    if (progress === 'detectingFormat') {
+        return classicText('detectingFormat');
+    }
+    if (progress.startsWith('reencodingItem\t')) {
+        const [, current = '', total = '', ...rest] = progress.split('\t');
+        const file = rest.join('\t');
+        activeProgressSuffix = current && total ? ` (${current}/${total})` : '';
+        const container = document.getElementById('classicProgressBarContainer');
+        const titleEl = document.getElementById('classicProgressTitle');
+        const fill = document.getElementById('classicProgressBarFill');
+        const percentEl = document.getElementById('classicProgressPercent');
+        const statusEl = document.getElementById('classicProgressStatus');
+        const etaEl = document.getElementById('classicProgressEta');
+        if (container) container.style.display = 'block';
+        if (titleEl) {
+            window.UiLanguage.label(titleEl, activeProgressTitle);
+            if (activeProgressSuffix) titleEl.textContent += activeProgressSuffix;
+        }
+        if (fill) fill.style.width = '0%';
+        if (percentEl) percentEl.textContent = '0%';
+        if (statusEl) statusEl.textContent = file;
+        if (etaEl) etaEl.textContent = '';
+        return classicText('reencodingItemProgress', { current, total, file });
+    }
+    return progress;
+}
 
 // Cache the format list output from "List Formats" to detect audio-only formats
 const { isProgressLine, isExtractorOrNoiseLine } = window.LogClassification;
@@ -286,7 +316,7 @@ function hideCancelButton() {
 }
 
 // Classic mode progress bar from yt-dlp or ffmpeg stdout/stderr lines
-function updateDownloadProgress(text: string, encodingTitle = 'encodingProgress') {
+function updateDownloadProgress(text: string, encodingTitle = activeProgressTitle) {
     const container = document.getElementById('classicProgressBarContainer');
     if (!container || !text) return;
 
@@ -310,7 +340,12 @@ function updateDownloadProgress(text: string, encodingTitle = 'encodingProgress'
         const statusEl = document.getElementById('classicProgressStatus');
         const etaEl = document.getElementById('classicProgressEta');
 
-        if (titleEl) window.UiLanguage.label(titleEl, type === 'ffmpeg' ? encodingTitle : 'downloadProgress');
+        if (titleEl) {
+            window.UiLanguage.label(titleEl, type === 'ffmpeg' ? encodingTitle : 'downloadProgress');
+            if (type === 'ffmpeg' && activeProgressSuffix) {
+                titleEl.textContent += activeProgressSuffix;
+            }
+        }
 
         if (fill) fill.style.width = Math.min(100, Math.max(0, pct)) + '%';
         if (percentEl) percentEl.textContent = pct.toFixed(1) + '%';
@@ -336,6 +371,7 @@ function updateDownloadProgress(text: string, encodingTitle = 'encodingProgress'
 }
 
 function resetDownloadProgress() {
+    activeProgressSuffix = '';
     const container = document.getElementById('classicProgressBarContainer');
     if (container) {
         container.style.display = 'none';
@@ -438,46 +474,55 @@ async function handleCookiePermissionError(browserName: string) {
 }
 
 // Handle optional re-encode workflow following download
-async function handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, targetIdentifier }: { downloadFolder: string; commandLine: string; cleanResult: string; targetIdentifier: string }): Promise<boolean> {
+async function handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, reencodeFiles }: { downloadFolder: string; commandLine: string; cleanResult: string; reencodeFiles: string[] }): Promise<boolean> {
+    if (reencodeFiles.length === 0) {
+        return false;
+    }
+    const isPlaylist = reencodeFiles.length > 1;
     const shouldReEncode = await showConfirmModal({
-        title: classicText('reencodeTitle'),
-        message: classicText('reencodeDetail'),
-        confirmText: classicText('reencode'),
+        title: isPlaylist
+            ? classicText('reencodePlaylistTitle', { count: reencodeFiles.length })
+            : classicText('reencodeTitle'),
+        message: isPlaylist
+            ? classicText('reencodePlaylistDetail', { count: reencodeFiles.length })
+            : classicText('reencodeDetail'),
+        confirmText: isPlaylist
+            ? classicText('reencodeAll', { count: reencodeFiles.length })
+            : classicText('reencode'),
         cancelText: classicText('skip')
     });
 
     if (!shouldReEncode) {
         classicElement('output').textContent +=
-            '\n\n' + classicText('reencodeSkipped');
+            '\n\n' + classicText(isPlaylist ? 'reencodePlaylistSkipped' : 'reencodeSkipped');
         return false;
     }
 
     classicElement('output').textContent +=
         '\n\n' + classicText('reencoding') + '\n';
 
-    if (!targetIdentifier) {
-        classicElement('output').textContent +=
-            classicText('videoNotFound');
-        renderStatusBanner('error', '❌ ' + classicText('encodeFailed'));
-        resetDownloadProgress();
-        return true;
-    }
-
     showCancelButton();
     resetDownloadProgress();
+    activeProgressTitle = 'reencodingProgress';
     const titleEl = document.getElementById('classicProgressTitle');
     if (titleEl) window.UiLanguage.label(titleEl, 'reencodingProgress');
 
     try {
-        const reEncodeResult = await window.vidButler.reEncodeToMp4(downloadFolder, targetIdentifier) as ConversionDisplay | string;
+        const reEncodeResult = (isPlaylist
+            ? await window.vidButler.reEncodeFiles(downloadFolder, reencodeFiles)
+            : await window.vidButler.reEncodeToMp4(downloadFolder, reencodeFiles[0])) as ConversionDisplay | string;
         const res: ConversionDisplay = typeof reEncodeResult === 'string'
             ? (() => { try { return JSON.parse(reEncodeResult); } catch { return { success: false, message: reEncodeResult, tmpFiles: [] }; } })()
             : reEncodeResult;
 
         const messageText = res.message || res.text || '';
-        classicElement('output').textContent = res.cancelled && !messageText
-            ? `${commandLine}\n${cleanResult}\n\n${classicText('actionCancelled')}`
-            : `${commandLine}\n${cleanResult}\n${messageText}`;
+        if (res.cancelled) {
+            classicElement('output').textContent = messageText
+                ? `${commandLine}\n${cleanResult}\n${messageText}\n\n${classicText('actionCancelled')}`
+                : `${commandLine}\n${cleanResult}\n\n${classicText('actionCancelled')}`;
+        } else {
+            classicElement('output').textContent = `${commandLine}\n${cleanResult}\n${messageText}`;
+        }
 
         const cleanupItems = buildCleanupItems(res.tmpFiles, res.existingFiles);
         if (cleanupItems.length > 0) {
@@ -510,6 +555,7 @@ async function handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, 
         renderStatusBanner('error', '❌ ' + classicText('encodeFailed'));
         resetDownloadProgress();
     } finally {
+        activeProgressSuffix = '';
         hideCancelButton();
     }
     return true;
@@ -543,8 +589,10 @@ window.runCommand = async function () {
     const commandLine = `${classicText('runningCommand')} yt-dlp · ${actionLabel}`;
     const outputElement = classicElement('output');
 
+    activeProgressTitle = 'encodingProgress';
+    activeProgressSuffix = '';
     progressHandler = window.vidButler.onProgress((progress) => {
-        const status = progress === 'detectingFormat' ? classicText('detectingFormat') : progress;
+        const status = formatClassicProgress(progress);
         outputElement.textContent = commandLine + '\n' + status;
         updateDownloadProgress(progress);
     });
@@ -572,7 +620,9 @@ window.runCommand = async function () {
         const isCancelled = res.cancelled;
         const isError = !res.success && !isCancelled;
         const cleanResult = isFormatList ? resultOutput.trim() : cleanYtDlpResult(resultOutput);
-        outputElement.textContent = commandLine + '\n' + cleanResult;
+        outputElement.textContent = isCancelled && !cleanResult
+            ? `${commandLine}\n${classicText('actionCancelled')}`
+            : `${commandLine}\n${cleanResult}`;
 
         let handledReEncode = false;
         if (isFormatList) {
@@ -583,10 +633,12 @@ window.runCommand = async function () {
             !isCancelled &&
             !isError
         ) {
-            const targetIdentifier = typeof rawResult === 'object' && rawResult
-                ? rawResult.reencodeFile || ''
-                : cleanResult.trim();
-            handledReEncode = await handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, targetIdentifier });
+            const reencodeFiles = typeof rawResult === 'object' && rawResult
+                ? (Array.isArray(rawResult.reencodeFiles) && rawResult.reencodeFiles.length > 0
+                    ? rawResult.reencodeFiles
+                    : (rawResult.reencodeFile ? [rawResult.reencodeFile] : []))
+                : (cleanResult.trim() ? [cleanResult.trim()] : []);
+            handledReEncode = await handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, reencodeFiles });
         }
 
         if (isError && isCookiePermissionError(res.error, res.output)) {
@@ -974,21 +1026,49 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.UiLanguage.restore(saved);
     const initialFolderSetup = setupInitialDownloadFolder(saved.initialDownloadFolder);
     window.vidButler?.onClassicConfirm?.(async (req) => {
-        let approved = false;
         try {
-            approved = await showConfirmModal({
+            if (req.kind === 'playlist') {
+                const countText = req.knownTotal === false ? `${req.count}+` : String(req.count);
+                const header = req.title ? `${req.title}\n\n` : '';
+                const isFormats = req.action === 'formats';
+                const isThumbnail = req.action === 'thumbnail';
+                const title = classicText(
+                    isFormats ? 'playlistFormatsTitle' : isThumbnail ? 'playlistThumbnailTitle' : 'playlistDownloadTitle'
+                );
+                const detailKey = isFormats
+                    ? 'playlistFormatsDetail'
+                    : isThumbnail
+                        ? 'playlistThumbnailDetail'
+                        : 'playlistDownloadDetail';
+                const confirmKey = isFormats ? 'playlistListAll' : 'playlistDownloadAll';
+                const choice = await showConfirmModal({
+                    title,
+                    message: header + classicText(detailKey, { count: countText }),
+                    confirmText: classicText(confirmKey, { count: countText }),
+                    secondaryText: classicText('playlistFirstOnly'),
+                    cancelText: classicText('cancel')
+                });
+                const reply = choice === true ? 'all' : choice === 'secondary' ? 'first' : 'cancel';
+                await window.vidButler?.confirmClassicChoice(req.requestId, reply);
+                return;
+            }
+            const approved = await showConfirmModal({
                 title: classicText('replaceTitle'),
                 message: classicText('replaceDetail', { file: req.file }),
                 confirmText: classicText('replace'),
                 cancelText: classicText('cancel')
             });
-        } catch (error) {
-            console.error(error);
-        }
-        try {
             await window.vidButler?.confirmClassic(req.requestId, approved);
         } catch (error) {
             console.error(error);
+            try {
+                if (req.kind === 'playlist') {
+                    await window.vidButler?.confirmClassicChoice(req.requestId, 'cancel');
+                } else {
+                    await window.vidButler?.confirmClassic(req.requestId, false);
+                }
+            } catch {
+            }
         }
     });
 

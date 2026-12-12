@@ -353,7 +353,7 @@ func TestClassicWorkflows(t *testing.T) {
 		t.Fatal(transcript, e)
 	}
 	playlist, e := r.ClassicDownload(t.Context(), c, playlistURL, playlistCode, true)
-	if e != nil || len(playlist.Files) != 2 || playlist.Files[0] == playlist.Files[1] || playlist.ReencodeFile != playlist.Files[1] {
+	if e != nil || len(playlist.Files) != 2 || playlist.Files[0] == playlist.Files[1] || playlist.ReencodeFile != playlist.Files[1] || !slices.Equal(playlist.ReencodeFiles, playlist.Files) {
 		t.Fatal(playlist, e)
 	}
 	page := srv.URL + "/video.html"
@@ -1095,6 +1095,244 @@ printf 'encoded' > "$out"`,
 		})
 		if err != nil || mp4Called || out != "clip.mp4" {
 			t.Fatalf("in-place mp4 reencode prompted unexpectedly: called=%v out=%q err=%v", mp4Called, out, err)
+		}
+	})
+}
+
+func TestClassicPlaylistHandling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixtures")
+	}
+
+	t.Run("mixed video and list URLs stay single-video without preflight", func(t *testing.T) {
+		for rawURL, wantPreflight := range map[string]bool{
+			"https://www.youtube.com/watch?v=8ZP5eqm4JqM&list=RD8ZP5eqm4JqM": false,
+			"https://youtu.be/8ZP5eqm4JqM?list=PL123":                        false,
+			"https://www.youtube.com/shorts/abc123?list=PL123":                false,
+			"https://www.youtube.com/playlist?list=PL123":                     true,
+			"https://music.youtube.com/playlist?list=OLAK123":                 true,
+			"https://www.youtube.com/@creator/videos":                         true,
+			"https://www.youtube.com/@creator/shorts":                         true,
+		} {
+			if got := isYouTubePlaylistPreflightURL(rawURL); got != wantPreflight {
+				t.Fatalf("isYouTubePlaylistPreflightURL(%q) = %v, want %v", rawURL, got, wantPreflight)
+			}
+		}
+
+		tools := t.TempDir()
+		argsLog := filepath.Join(tools, "yt-dlp.args")
+		writeTool := `#!/bin/sh
+printf '%s\n' "$*" >> ` + argsLog + `
+case " $* " in
+  *' --flat-playlist '*) exit 99 ;;
+  *' --list-formats '*) printf '[info] Available formats for 8ZP5eqm4JqM:\nID EXT RESOLUTION\n18 mp4 640x360\n'; exit 0 ;;
+  *' --write-info-json '*) printf '{}\n' > 1.info.json; printf '1\t"Single [8ZP5eqm4JqM].mp4"\n'; exit 0 ;;
+  *' --load-info-json '*)
+    printf 'video' > 'Single [8ZP5eqm4JqM].mp4'
+    printf 'cover' > 'Single [8ZP5eqm4JqM].jpg'
+    exit 0 ;;
+  *' --write-thumbnail '*) printf 'thumb' > 'Single [8ZP5eqm4JqM].jpg'; exit 0 ;;
+esac
+exit 1
+`
+		if err := os.WriteFile(filepath.Join(tools, "yt-dlp"), []byte(writeTool), 0700); err != nil {
+			t.Fatal(err)
+		}
+		r := Runner{ToolsDir: tools}
+		folder := t.TempDir()
+		c := Context{Folder: folder}
+		mixedURL := "https://www.youtube.com/watch?v=8ZP5eqm4JqM&list=RD8ZP5eqm4JqM"
+		prompted := false
+		failIfPrompted := func(PlaylistPrompt) (PlaylistChoice, error) {
+			prompted = true
+			return PlaylistCancel, nil
+		}
+
+		table, err := r.FormatTableConfirm(t.Context(), c, mixedURL, failIfPrompted)
+		if err != nil || !strings.Contains(table, "18 mp4") || prompted {
+			t.Fatalf("FormatTableConfirm failed: table=%q err=%v prompted=%v", table, err, prompted)
+		}
+		thumbs, err := r.ClassicThumbnailConfirm(t.Context(), c, mixedURL, failIfPrompted)
+		if err != nil || len(thumbs) != 1 || prompted {
+			t.Fatalf("ClassicThumbnailConfirm failed: thumbs=%v err=%v prompted=%v", thumbs, err, prompted)
+		}
+		dl, err := r.ClassicDownloadConfirm(t.Context(), c, mixedURL, "", true, failIfPrompted)
+		if err != nil || len(dl.ReencodeFiles) != 1 || prompted {
+			t.Fatalf("ClassicDownloadConfirm failed: dl=%+v err=%v prompted=%v", dl, err, prompted)
+		}
+		logged, err := os.ReadFile(argsLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(logged)), "\n")
+		if len(lines) != 4 {
+			t.Fatalf("expected 4 yt-dlp calls (no preflight), got %d:\n%s", len(lines), string(logged))
+		}
+		for _, line := range lines {
+			if !strings.Contains(line, " --no-playlist ") {
+				t.Fatalf("missing --no-playlist in call: %s", line)
+			}
+		}
+	})
+
+	t.Run("playlist confirmation controls YouTube and generic playlists", func(t *testing.T) {
+		tools := t.TempDir()
+		workLog := filepath.Join(tools, "work.log")
+		script := `#!/bin/sh
+case " $* " in
+  *' --flat-playlist '*)
+    printf '%s\n' '{"_type":"playlist","title":"Two Track List","playlist_count":2,"entries":[{},{}]}'
+    exit 0 ;;
+  *' --list-formats '*)
+    printf 'formats\n' >> ` + workLog + `
+    case " $* " in
+      *' --playlist-items 1 '*)
+        printf '[info] Available formats for one:\nID EXT\n18 mp4\n' ;;
+      *)
+        printf '[info] Available formats for one:\nID EXT\n18 mp4\n\n[info] Available formats for two:\nID EXT\n22 mp4\n' ;;
+    esac
+    exit 0 ;;
+  *' --write-info-json '*)
+    printf 'plan\n' >> ` + workLog + `
+    case " $* " in
+      *' --playlist-items 1 '*)
+        printf '{}\n' > 1.info.json
+        printf '1\t"One.mkv"\n' ;;
+      *)
+        printf '{}\n' > 1.info.json
+        printf '{}\n' > 2.info.json
+        printf '1\t"One.mkv"\n2\t"Two.mkv"\n' ;;
+    esac
+    exit 0 ;;
+  *' --load-info-json '*)
+    printf 'transfer\n' >> ` + workLog + `
+    case " $* " in
+      *'1.info.json'*)
+        printf 'v1' > One.mkv
+        printf 't1' > One.jpg ;;
+      *'2.info.json'*)
+        printf 'v2' > Two.mkv
+        printf 't2' > Two.jpg ;;
+    esac
+    exit 0 ;;
+  *' --write-thumbnail '*)
+    printf 'thumb\n' >> ` + workLog + `
+    case " $* " in
+      *' --playlist-items 1 '*)
+        printf 't1' > One.jpg ;;
+      *)
+        printf 't1' > One.jpg
+        printf 't2' > Two.jpg ;;
+    esac
+    exit 0 ;;
+esac
+exit 1
+`
+		if err := os.WriteFile(filepath.Join(tools, "yt-dlp"), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		r := Runner{ToolsDir: tools}
+		ytPlaylist := "https://www.youtube.com/playlist?list=PLtwo"
+
+		// Cancel during YouTube preflight stops before listing formats, planning downloads, or writing thumbnails.
+		var seen []PlaylistPrompt
+		cancelPrompt := func(p PlaylistPrompt) (PlaylistChoice, error) {
+			seen = append(seen, p)
+			return PlaylistCancel, nil
+		}
+		folder := t.TempDir()
+		c := Context{Folder: folder}
+		if _, err := r.FormatTableConfirm(t.Context(), c, ytPlaylist, cancelPrompt); !errors.Is(err, ErrPlaylistCancelled) {
+			t.Fatalf("FormatTableConfirm cancel err = %v", err)
+		}
+		if _, err := r.ClassicThumbnailConfirm(t.Context(), c, ytPlaylist, cancelPrompt); !errors.Is(err, ErrPlaylistCancelled) {
+			t.Fatalf("ClassicThumbnailConfirm cancel err = %v", err)
+		}
+		if _, err := r.ClassicDownloadConfirm(t.Context(), c, ytPlaylist, "", true, cancelPrompt); !errors.Is(err, ErrPlaylistCancelled) {
+			t.Fatalf("ClassicDownloadConfirm cancel err = %v", err)
+		}
+		if len(seen) != 3 || seen[0].Count != 2 || !seen[0].KnownTotal || seen[0].Title != "Two Track List" {
+			t.Fatalf("unexpected preflight prompts: %+v", seen)
+		}
+		if _, err := os.Stat(workLog); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("yt-dlp executed playlist work despite preflight cancellation")
+		}
+
+		// First-only selects item 1 cleanly on both YouTube and non-YouTube multi-entry URLs.
+		firstOnly := func(PlaylistPrompt) (PlaylistChoice, error) { return PlaylistFirst, nil }
+		table, err := r.FormatTableConfirm(t.Context(), c, ytPlaylist, firstOnly)
+		if err != nil || strings.Count(table, "[info] Available formats for ") != 1 {
+			t.Fatalf("first-only FormatTable = %q, %v", table, err)
+		}
+		firstFolder := t.TempDir()
+		thumbs, err := r.ClassicThumbnailConfirm(t.Context(), Context{Folder: firstFolder}, "https://example.test/album", firstOnly)
+		if err != nil || !slices.Equal(thumbs, []string{"One.jpg"}) {
+			t.Fatalf("first-only non-YT thumbnails = %v, %v", thumbs, err)
+		}
+		dlFirst, err := r.ClassicDownloadConfirm(t.Context(), Context{Folder: t.TempDir()}, "https://example.test/album", "", true, firstOnly)
+		if err != nil || !slices.Equal(dlFirst.ReencodeFiles, []string{"One.mkv"}) {
+			t.Fatalf("first-only non-YT download = %+v, %v", dlFirst, err)
+		}
+
+		// Approve-all downloads every entry and collects all media items for batch re-encoding.
+		allFolder := t.TempDir()
+		dlAll, err := r.ClassicDownloadConfirm(t.Context(), Context{Folder: allFolder}, ytPlaylist, "", true, func(PlaylistPrompt) (PlaylistChoice, error) {
+			return PlaylistAll, nil
+		})
+		if err != nil || !slices.Equal(dlAll.ReencodeFiles, []string{"One.mkv", "Two.mkv"}) || dlAll.ReencodeFile != "Two.mkv" {
+			t.Fatalf("all-items download = %+v, %v", dlAll, err)
+		}
+	})
+
+	t.Run("batch reencode processes all items and stops cleanly on declined overwrite", func(t *testing.T) {
+		tools := t.TempDir()
+		for tool, script := range map[string]string{
+			"ffprobe": `printf '{"streams":[{"width":640,"height":480}],"format":{"duration":"1"}}'`,
+			"ffmpeg": `for out do :; done
+printf 'encoded:%s' "$(basename "$out")" > "$out"`,
+		} {
+			if err := os.WriteFile(filepath.Join(tools, tool), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		folder := t.TempDir()
+		for _, name := range []string{"One.mkv", "Two.mkv", "Two.mp4", "Three.webm", "One.jpg"} {
+			if err := os.WriteFile(filepath.Join(folder, name), []byte("orig:"+name), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var progress []string
+		r := Runner{ToolsDir: tools, OnProgress: func(msg string) { progress = append(progress, msg) }}
+		var confirmFiles []string
+		completed, err := r.ClassicReencodeBatchConfirm(t.Context(), Context{Folder: folder}, []string{"One.mkv", "Two.mkv", "Three.webm", "One.mkv"}, func(out string) (bool, error) {
+			confirmFiles = append(confirmFiles, out)
+			return false, nil
+		})
+		if !errors.Is(err, ErrReplaceCancelled) || len(completed) != 1 || completed[0].Output != "One.mp4" {
+			t.Fatalf("declined batch item 2 = completed:%+v err:%v", completed, err)
+		}
+		if !slices.Equal(confirmFiles, []string{"Two.mp4"}) {
+			t.Fatalf("unexpected replace confirmations: %v", confirmFiles)
+		}
+		if got, _ := os.ReadFile(filepath.Join(folder, "Two.mp4")); string(got) != "orig:Two.mp4" {
+			t.Fatalf("Two.mp4 was modified after decline: %q", got)
+		}
+
+		progress = nil
+		completed, err = r.ClassicReencodeBatchConfirm(t.Context(), Context{Folder: folder}, []string{"One.mp4", "Two.mkv", "Three.webm"}, func(string) (bool, error) {
+			return true, nil
+		})
+		if err != nil || len(completed) != 3 {
+			t.Fatalf("approved batch reencode = %+v, %v", completed, err)
+		}
+		for _, want := range []string{"One.mp4", "Two.mp4", "Three.mp4"} {
+			got, readErr := os.ReadFile(filepath.Join(folder, want))
+			if readErr != nil || string(got) != "encoded:"+want {
+				t.Fatalf("output %s = %q, %v", want, got, readErr)
+			}
+		}
+		if !slices.Contains(progress, "reencodingItem\t2\t3\tTwo.mkv") || !slices.Contains(progress, "reencodingItem\t3\t3\tThree.webm") {
+			t.Fatalf("missing batch item progress events: %v", progress)
 		}
 	})
 }

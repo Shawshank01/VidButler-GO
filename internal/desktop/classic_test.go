@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Shawshank01/VidButler-GO/internal/backend"
@@ -367,4 +368,171 @@ printf 'encoded' > "$out"`,
 	if got, _ := os.ReadFile(filepath.Join(folder, "clip.mp4")); string(got) != "encoded" {
 		t.Fatalf("clip.mp4 not replaced after approval: %q", got)
 	}
+}
+
+func TestClassicPlaylistConfirmationAndBatchReencode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixtures")
+	}
+	tools := t.TempDir()
+	for tool, script := range map[string]string{
+		"yt-dlp": `case " $* " in
+  *' --flat-playlist '*)
+    printf '%s\n' '{"_type":"playlist","title":"Evening Mix","playlist_count":2,"entries":[{},{}]}'
+    exit 0 ;;
+  *' --list-formats '*)
+    case " $* " in
+      *' --playlist-items 1 '*) printf '[info] Available formats for one:\nID EXT\n18 mp4\n' ;;
+      *) printf '[info] Available formats for one:\nID EXT\n18 mp4\n\n[info] Available formats for two:\nID EXT\n22 mp4\n' ;;
+    esac
+    exit 0 ;;
+  *' --write-info-json '*)
+    printf '{}\n' > 1.info.json
+    printf '{}\n' > 2.info.json
+    printf '1\t"One.mkv"\n2\t"Two.mkv"\n'
+    exit 0 ;;
+esac
+case " $* " in
+  *'1.info.json'*)
+    case " $* " in
+      *' --skip-download '*) ;;
+      *) printf 'video1' > One.mkv ;;
+    esac
+    printf 'cover1' > One.jpg ;;
+  *'2.info.json'*)
+    case " $* " in
+      *' --skip-download '*) ;;
+      *) printf 'video2' > Two.mkv ;;
+    esac
+    printf 'cover2' > Two.jpg ;;
+esac`,
+		"ffprobe": `printf '{"streams":[{"width":640,"height":480}],"format":{"duration":"1"}}'`,
+		"ffmpeg": `for out do :; done
+printf 'encoded:%s' "$(basename "$out")" > "$out"`,
+	} {
+		if err := os.WriteFile(filepath.Join(tools, tool), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runChoiceFor := func(d *Desktop, req ClassicRequest, handler func(view) string) (view, []view) {
+		var events []view
+		var ctx context.Context
+		w := chatTestWindow{
+			queryTestWindow: queryTestWindow{id: 1},
+			onEvent: func(event *application.CustomEvent) {
+				if event.Name != "classic-confirm" {
+					return
+				}
+				data, _ := event.Data.(view)
+				events = append(events, data)
+				id, _ := data["requestId"].(string)
+				choice := handler(data)
+				go d.ConfirmChoice(ctx, id, choice)
+			},
+		}
+		ctx = context.WithValue(t.Context(), application.WindowKey, w)
+		res, err := d.Classic(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, events
+	}
+
+	newDesktop := func() (*Desktop, string) {
+		folder := t.TempDir()
+		if err := os.WriteFile(filepath.Join(folder, "One.mkv"), []byte("preexisting"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		profile := t.TempDir()
+		d := &Desktop{profile: profile, core: backend.New(profile, tools)}
+		if err := d.core.Preferences.Update(func(p *settings.Preferences) error {
+			p.Folder = folder
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return d, folder
+	}
+
+	playlistURL := "https://www.youtube.com/playlist?list=PLevening"
+	d, _ := newDesktop()
+	res, events := runChoiceFor(d, ClassicRequest{Action: "formats", URL: playlistURL}, func(ev view) string {
+		if ev["kind"] != "playlist" || ev["action"] != "formats" || ev["count"] != 2 {
+			t.Fatalf("unexpected formats confirm payload: %v", ev)
+		}
+		return "cancel"
+	})
+	if res["cancelled"] != true || res["success"] != false || len(events) != 1 {
+		t.Fatalf("cancelled formats = %v", res)
+	}
+
+	res, _ = runChoiceFor(d, ClassicRequest{Action: "formats", URL: playlistURL}, func(view) string {
+		return "first"
+	})
+	outputText, _ := res["output"].(string)
+	if res["success"] != true || strings.Count(outputText, "[info] Available formats for ") != 1 {
+		t.Fatalf("first-only formats = %v", res)
+	}
+
+	t.Run("declined overwrite during batch reencode keeps partial outputs and cleanup", func(t *testing.T) {
+		d, folder := newDesktop()
+		res, events := runChoiceFor(d, ClassicRequest{Action: "download-to-reencode", URL: playlistURL}, func(ev view) string {
+			if ev["kind"] != "playlist" || ev["action"] != "download-to-reencode" {
+				t.Fatalf("unexpected download confirm payload: %v", ev)
+			}
+			return "all"
+		})
+		reencodeFiles, _ := res["reencodeFiles"].([]string)
+		if res["success"] != true || !slices.Equal(reencodeFiles, []string{"One.mkv", "Two.mkv"}) || len(events) != 1 {
+			t.Fatalf("playlist download-to-reencode = %v", res)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "Two.mp4"), []byte("prior two"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		res, events = runChoiceFor(d, ClassicRequest{Action: "reencode", Files: reencodeFiles}, func(ev view) string {
+			if ev["kind"] != "reencode" || ev["file"] != "Two.mp4" {
+				t.Fatalf("unexpected batch reencode overwrite confirm: %v", ev)
+			}
+			return "cancel"
+		})
+		tmp, _ := res["tmpFiles"].([]string)
+		existing, _ := res["existingFiles"].([]string)
+		slices.Sort(tmp)
+		if res["cancelled"] != true || res["success"] != false || len(events) != 1 ||
+			!slices.Equal(tmp, []string{"One.jpg"}) || !slices.Equal(existing, []string{"One.mkv"}) {
+			t.Fatalf("declined item 2 batch reencode = %v", res)
+		}
+		if got, _ := os.ReadFile(filepath.Join(folder, "Two.mp4")); string(got) != "prior two" {
+			t.Fatalf("Two.mp4 replaced despite cancel: %q", got)
+		}
+	})
+
+	t.Run("approved batch reencode processes all playlist items and tracks reused files", func(t *testing.T) {
+		d, folder := newDesktop()
+		res, _ := runChoiceFor(d, ClassicRequest{Action: "download-to-reencode", URL: playlistURL}, func(view) string {
+			return "all"
+		})
+		reencodeFiles, _ := res["reencodeFiles"].([]string)
+		if res["success"] != true || !slices.Equal(reencodeFiles, []string{"One.mkv", "Two.mkv"}) {
+			t.Fatalf("playlist download-to-reencode = %v", res)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "Two.mp4"), []byte("prior two"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		res, events := runChoiceFor(d, ClassicRequest{Action: "reencode", Files: reencodeFiles}, func(ev view) string {
+			if ev["kind"] != "reencode" || ev["file"] != "Two.mp4" {
+				t.Fatalf("unexpected batch reencode overwrite confirm: %v", ev)
+			}
+			return "allow"
+		})
+		tmp, _ := res["tmpFiles"].([]string)
+		existing, _ := res["existingFiles"].([]string)
+		outFiles, _ := res["files"].([]string)
+		slices.Sort(tmp)
+		if res["success"] != true || !slices.Equal(outFiles, []string{"One.mp4", "Two.mp4"}) ||
+			!slices.Equal(tmp, []string{"One.jpg", "Two.jpg", "Two.mkv"}) || !slices.Equal(existing, []string{"One.mkv"}) || len(events) != 1 {
+			t.Fatalf("approved batch reencode = %v", res)
+		}
+	})
 }
