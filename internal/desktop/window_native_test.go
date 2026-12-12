@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -63,6 +64,10 @@ func TestNativeDevWindowSize(t *testing.T) {
 		if err != nil || !found || fields != 2 || scanErr != nil || !want.Valid() {
 			t.Fatalf("%s: %v\n%s", action, err, output)
 		}
+		if runtime.GOOS == "linux" && (action == "maximise" || action == "reopen after maximise") {
+			want = resizedDevWindowSize
+			want.Maximised = true
+		}
 		prefs, err := settings.New(profile).Read()
 		if err != nil || prefs.WindowSize == nil || *prefs.WindowSize != want {
 			t.Fatalf("%s: window size was not saved on close: got %v, want %v (read error: %v)", action, prefs.WindowSize, want, err)
@@ -91,7 +96,17 @@ func nativeDevWindow(profile string) error {
 		once.Do(func() {
 			defer win.Close()
 			w, h := win.Size()
-			if w != want.Width || h != want.Height {
+			if runtime.GOOS == "linux" && action == "reopen after maximise" {
+				deadline := time.Now().Add(2 * time.Second)
+				for !win.IsMaximised() {
+					if time.Now().After(deadline) {
+						fmt.Fprintln(os.Stderr, "window did not reopen maximised")
+						return
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				w, h = win.Size()
+			} else if w != want.Width || h != want.Height {
 				fmt.Fprintf(os.Stderr, "opened at %dx%d, want %dx%d\n", w, h, want.Width, want.Height)
 				return
 			}

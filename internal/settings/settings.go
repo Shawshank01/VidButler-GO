@@ -26,8 +26,9 @@ const MinTranscriptInputChars = 1000
 const MaxTranscriptInputChars = 60000
 
 type WindowSize struct {
-	Width  int `json:"width"`
-	Height int `json:"height"`
+	Maximised bool `json:"maximised,omitempty"`
+	Width     int  `json:"width"`
+	Height    int  `json:"height"`
 }
 
 func (s WindowSize) Valid() bool {

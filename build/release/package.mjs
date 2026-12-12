@@ -202,6 +202,9 @@ async function packageLinux(arch, bin) {
             '-desktopfile', desktop, '-outputdir', scratch, '-builddir', join(scratch, 'build')]);
         const appDir = join(scratch, 'build', `vidbutler-${imageArch}.AppDir`);
         await stage(target, join(appDir, 'usr/bin/tools'));
+        const icons = join(appDir, 'usr/share/vidbutler/icons');
+        await mkdir(icons, { recursive: true });
+        await copyFile(icon, join(icons, 'VidButler.png'));
         await copyFile(join(root, 'LICENSE'), join(appDir, 'LICENSE.txt'));
         const image = join(scratch, `VidButler-linux-${releaseArch(arch)}-${version}.AppImage`);
         run(tool, ['--appimage-extract-and-run', '--no-appstream', '--comp', 'zstd', appDir, image], {

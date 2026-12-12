@@ -49,7 +49,7 @@ func TestWindowSizeSurvivesSettingsUpdates(t *testing.T) {
 			t.Fatalf("read invalid window size %s: %+v, %v", value, p, err)
 		}
 	}
-	want := WindowSize{Width: 960, Height: 700}
+	want := WindowSize{Width: 960, Height: 700, Maximised: true}
 	if err := store.Update(func(p *Preferences) error { p.WindowSize = &want; return nil }); err != nil {
 		t.Fatal(err)
 	}

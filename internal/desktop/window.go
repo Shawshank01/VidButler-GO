@@ -3,6 +3,7 @@ package desktop
 import (
 	"errors"
 	"log/slog"
+	"runtime"
 	"sync"
 	"time"
 
@@ -45,6 +46,7 @@ func (d *Desktop) manageWindow(app *application.App, win *application.WebviewWin
 			if !last.Valid() {
 				return
 			}
+			configureWindow(win)
 			if prefs.WindowSize != nil {
 				size := *prefs.WindowSize
 				screen, err := win.GetScreen()
@@ -60,6 +62,9 @@ func (d *Desktop) manageWindow(app *application.App, win *application.WebviewWin
 					win.Center()
 					last = size
 				}
+			}
+			if runtime.GOOS == "linux" && last.Maximised {
+				win.Maximise()
 			}
 			win.Focus()
 			ready = true
@@ -79,9 +84,15 @@ func (d *Desktop) manageWindow(app *application.App, win *application.WebviewWin
 				return
 			}
 			var size settings.WindowSize
-			// A zoomed window still has a visible size the user chose.
+
 			if !win.IsMinimised() && !win.IsFullscreen() {
-				size.Width, size.Height = win.Size()
+				if runtime.GOOS == "linux" && win.IsMaximised() {
+					// GTK needs the normal dimensions when the user unmaximises.
+					size = last
+					size.Maximised = true
+				} else {
+					size.Width, size.Height = win.Size()
+				}
 			}
 			saveMu.Lock()
 			defer saveMu.Unlock()
@@ -110,6 +121,7 @@ func (d *Desktop) manageWindow(app *application.App, win *application.WebviewWin
 	}
 	win.RegisterHook(events.Common.WindowDidResize, func(*application.WindowEvent) { captureSize(false) })
 	win.RegisterHook(events.Common.WindowMaximise, func(*application.WindowEvent) { captureSize(false) })
+	win.RegisterHook(events.Common.WindowUnMaximise, func(*application.WindowEvent) { captureSize(false) })
 	// The close hook runs before Wails destroys the window. App quit can take a separate path.
 	win.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) { captureSize(true) })
 	app.OnShutdown(func() { captureSize(true) })
