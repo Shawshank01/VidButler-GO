@@ -1,4 +1,4 @@
-name: Package VidButler
+name: 01 Package VidButler
 
 on:
   push:
@@ -6,6 +6,11 @@ on:
     paths: [build/config.yml]
   workflow_dispatch:
     inputs:
+      version:
+        description: Version bump (patch, minor, major, exact version such as 6.1.0, or none to build current version)
+        type: string
+        required: false
+        default: patch
       rebuild_existing_version:
         description: Rebuild a published or previously tagged version for testing
         type: boolean
@@ -21,25 +26,29 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       targets: ${{ steps.targets.outputs.matrix }}
-      commit: ${{ steps.release.outputs.commit }}
+      commit: ${{ steps.commit.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Validate release version and record source commit
+      - name: Validate release version and bump if requested
         id: release
         env:
           BEFORE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
           REBUILD_EXISTING_VERSION: ${{ inputs.rebuild_existing_version }}
+          RELEASE_TARGET: ${{ inputs.version }}
         run: |
+          bump_target=""
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             if [[ "$BEFORE" =~ ^0+$ ]]; then
               echo 'No previous commit to compare. Skipping package builds.'
@@ -50,6 +59,24 @@ jobs:
               echo 'Release version is unchanged. Skipping package builds.'
               exit 0
             fi
+          elif [[ "$REBUILD_EXISTING_VERSION" == true ]]; then
+            if [[ -n "$RELEASE_TARGET" && "$RELEASE_TARGET" != none && "$RELEASE_TARGET" != patch ]]; then
+              echo '::error::Leave version as patch or none when rebuild_existing_version is true.'
+              exit 1
+            fi
+          elif [[ -n "$RELEASE_TARGET" && "$RELEASE_TARGET" != none ]]; then
+            if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+              echo "::error::Run version-bump releases from $DEFAULT_BRANCH."
+              exit 1
+            fi
+            bump_target="$RELEASE_TARGET"
+            before=$(git rev-parse HEAD)
+            node build/release/package.mjs bump-version "$bump_target"
+            change=$(node build/release/package.mjs version-change "$before")
+            if [[ "$change" == unchanged ]]; then
+              echo "::error::Choose a version higher than the version on $DEFAULT_BRANCH."
+              exit 1
+            fi
           fi
 
           version=$(node build/release/package.mjs version)
@@ -58,21 +85,52 @@ jobs:
             tag="v$version"
             release_tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
             if grep -Fxq "$tag" <<< "$release_tags"; then
-              echo "::error::A release for $tag already exists. Run 01 Prepare VidButler Release to bump the version."
+              echo "::error::A release for $tag already exists. Choose a higher version."
               exit 1
             fi
             tag_ref="refs/tags/$tag"
-            if git show-ref --verify --quiet "$tag_ref" && [[ "$(git rev-parse "$tag_ref^{commit}")" != "$commit" ]]; then
-              echo "::error::Tag $tag belongs to a different commit. Run 01 Prepare VidButler Release to bump the version."
-              exit 1
+            if git show-ref --verify --quiet "$tag_ref"; then
+              if [[ -n "$bump_target" || "$(git rev-parse "$tag_ref^{commit}")" != "$commit" ]]; then
+                echo "::error::Tag $tag belongs to a different commit. Choose a higher version."
+                exit 1
+              fi
             fi
           fi
-          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+          echo 'proceed=true' >> "$GITHUB_OUTPUT"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'bump_target=%s\n' "$bump_target" >> "$GITHUB_OUTPUT"
       - name: Test macOS update signing and the Partner Center submission flow
-        if: steps.release.outputs.commit != ''
+        if: steps.release.outputs.proceed == 'true'
         run: node --test test/*.test.mjs
+      - name: Commit and push version bump
+        id: commit
+        if: steps.release.outputs.proceed == 'true'
+        env:
+          BUMP_TARGET: ${{ steps.release.outputs.bump_target }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          if [[ -n "$BUMP_TARGET" ]]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add build/
+            git commit -m "Bump VidButler to $VERSION"
+            git push origin "HEAD:refs/heads/$DEFAULT_BRANCH"
+          fi
+          commit=$(git rev-parse HEAD)
+          mkdir -p "$RUNNER_TEMP/build-metadata"
+          node -e 'process.stdout.write(JSON.stringify({ commit: process.argv[1], version: process.argv[2] }) + "\n");' \
+            "$commit" "$VERSION" > "$RUNNER_TEMP/build-metadata/metadata.json"
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+      - name: Upload build metadata
+        if: steps.commit.outputs.commit != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-metadata
+          path: ${{ runner.temp }}/build-metadata/metadata.json
+          if-no-files-found: error
       - name: Select package targets
-        if: steps.release.outputs.commit != ''
+        if: steps.commit.outputs.commit != ''
         id: targets
         env:
           TARGETS: >-

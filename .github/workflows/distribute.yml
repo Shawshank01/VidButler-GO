@@ -25,7 +25,7 @@ jobs:
   source:
     runs-on: ubuntu-latest
     outputs:
-      commit: ${{ steps.build.outputs.commit }}
+      commit: ${{ steps.commit.outputs.commit }}
     steps:
       - name: Confirm build provenance
         id: build
@@ -40,7 +40,7 @@ jobs:
             exit 1
           fi
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID")
-          commit=$(jq -er --arg branch "$DEFAULT_BRANCH" --arg repo "$GITHUB_REPOSITORY" '
+          head_sha=$(jq -er --arg branch "$DEFAULT_BRANCH" --arg repo "$GITHUB_REPOSITORY" '
             select(.path == ".github/workflows/release.yml" and .head_branch == $branch
               and .head_repository.full_name == $repo and (.event == "push" or .event == "workflow_dispatch")
               and .conclusion == "success") | .head_sha | select(test("^([a-f0-9]{40}|[a-f0-9]{64})$"))
@@ -60,6 +60,44 @@ jobs:
           ' <<< "$artifacts" > /dev/null; then
             echo "::error::Run $BUILD_RUN_ID has missing or expired packages for $DESTINATION. Choose a completed package build."
             exit 1
+          fi
+          has_metadata=$(jq -r '[.artifacts[] | select(.expired == false and .size_in_bytes > 0) | .name] | index("build-metadata") != null' <<< "$artifacts")
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+          echo "has_metadata=$has_metadata" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        if: steps.build.outputs.has_metadata == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run_id }}
+          name: build-metadata
+          path: build-metadata
+      - name: Resolve built commit
+        id: commit
+        env:
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+          HAS_METADATA: ${{ steps.build.outputs.has_metadata }}
+          HEAD_SHA: ${{ steps.build.outputs.head_sha }}
+        run: |
+          commit="$HEAD_SHA"
+          if [[ "$HAS_METADATA" == true ]]; then
+            commit=$(jq -er '.commit | select(test("^([a-f0-9]{40}|[a-f0-9]{64})$"))' build-metadata/metadata.json) || {
+              echo "::error::Invalid build metadata commit in run $BUILD_RUN_ID."
+              exit 1
+            }
+            if [[ "$commit" != "$HEAD_SHA" ]]; then
+              from_head=$(gh api "repos/$GITHUB_REPOSITORY/compare/${HEAD_SHA}...${commit}" --jq '.status')
+              if [[ "$from_head" != identical && "$from_head" != ahead ]]; then
+                echo "::error::Built commit $commit does not descend from the workflow run commit $HEAD_SHA."
+                exit 1
+              fi
+              on_default=$(gh api "repos/$GITHUB_REPOSITORY/compare/${commit}...${DEFAULT_BRANCH}" --jq '.status')
+              if [[ "$on_default" != identical && "$on_default" != ahead ]]; then
+                echo "::error::Built commit $commit is not on $DEFAULT_BRANCH."
+                exit 1
+              fi
+            fi
           fi
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
