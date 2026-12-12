@@ -173,11 +173,25 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
+      - uses: actions/cache@v5
+        with:
+          path: build-tools/${{ env.VIDBUTLER_TARGET }}
+          key: media-tools-${{ env.VIDBUTLER_TARGET }}-${{ hashFiles('build/release/tool-versions.json', 'build/release/build-macos-ffmpeg.sh', 'build/release/media-tools.mjs') }}
+          restore-keys: media-tools-${{ env.VIDBUTLER_TARGET }}-
+      - name: Check cached macOS media tools
+        if: runner.os == 'macOS'
+        id: mac-tools
+        shell: bash
+        run: |
+          if [[ -f "build-tools/$VIDBUTLER_TARGET/bundle-id" ]] &&
+            node build/release/media-tools.mjs check "$VIDBUTLER_TARGET"; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Install macOS ARM64 tool build dependencies
-        if: env.VIDBUTLER_TARGET == 'darwin-arm64'
+        if: env.VIDBUTLER_TARGET == 'darwin-arm64' && steps.mac-tools.outputs.ready != 'true'
         run: brew install cmake meson ninja pkgconf nasm
       - name: Install macOS Intel tool build dependencies
-        if: env.VIDBUTLER_TARGET == 'darwin-amd64'
+        if: env.VIDBUTLER_TARGET == 'darwin-amd64' && steps.mac-tools.outputs.ready != 'true'
         run: |
           # Homebrew no longer provides Intel bottles for current formulae.
           package="$RUNNER_TEMP/MacPorts-2.12.7-15-Sequoia.pkg"
@@ -197,11 +211,8 @@ jobs:
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
-      - uses: actions/cache@v5
-        with:
-          path: build-tools/${{ env.VIDBUTLER_TARGET }}
-          key: media-tools-${{ env.VIDBUTLER_TARGET }}-${{ hashFiles('build/release/tool-versions.json', 'build/release/build-macos-ffmpeg.sh', 'build/release/media-tools.mjs') }}
       - name: Prepare media tools
+        if: steps.mac-tools.outputs.ready != 'true'
         shell: bash
         run: node build/release/media-tools.mjs prepare "$VIDBUTLER_TARGET"
       - name: Build and verify package

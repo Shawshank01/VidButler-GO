@@ -101,12 +101,17 @@ export async function writeChecksums(directory, target) {
     await writeFile(join(directory, 'SHA256SUMS'), `${lines.join('\n')}\n`);
 }
 
-async function prepare(target) {
+async function prepare(target, { checkOnly = false } = {}) {
     const entry = pins.targets[target];
     if (!entry) throw new Error(`Unsupported tool target ${target}`);
     const directory = join(cache, target);
     const id = await bundleID(target);
-    if (await checkBundle(directory, target, id).then(() => true, () => false)) return directory;
+    try {
+        await checkBundle(directory, target, id);
+        return directory;
+    } catch (error) {
+        if (checkOnly) throw error;
+    }
     if (target.startsWith('darwin-') && hostTarget !== target) {
         throw new Error(`Build the ${target} tool bundle on a matching macOS host first`);
     }
@@ -209,10 +214,11 @@ async function sources(directory) {
 if (import.meta.main) {
     const [command, arg = hostTarget] = process.argv.slice(2);
     switch (command) {
+        case 'check': await prepare(arg, { checkOnly: true }); break;
         case 'prepare': console.log(await prepare(arg)); break;
         case 'stage': await stage(arg, resolve(process.argv[4])); break;
         case 'verify': await verifyTools(resolve(arg), hostTarget); break;
         case 'mac-sources': await sources(resolve(arg)); break;
-        default: throw new Error('Usage: node build/release/media-tools.mjs prepare [target] | verify <tools directory>');
+        default: throw new Error('Usage: node build/release/media-tools.mjs check [target] | prepare [target] | verify <tools directory>');
     }
 }
