@@ -206,6 +206,10 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 					if allowed {
 						event(ctx, map[string]any{"type": "tool_start", "id": call.ID, "name": call.Name, "args": args, "description": call.Name})
 						result, e = action.Run(ctx)
+						if errors.Is(e, media.ErrPlaylistCancelled) {
+							event(ctx, fields{"type": "tool_result", "id": call.ID, "name": call.Name, "ok": false, "cancelled": true, "result": fields{}})
+							return TurnResult{}, context.Canceled
+						}
 						var payload fields
 						if e == nil {
 							result, payload = splitToolResult(call.Name, result)

@@ -307,6 +307,9 @@ func (d *Desktop) Chat(ctx context.Context, text string) (view, error) {
 	}
 	defer finish()
 	ctx = ai.WithEvents(ctx, func(data map[string]any) { emit(t.window, "ai-event", data) })
+	ctx = ai.WithPlaylistConfirm(ctx, func(prompt media.PlaylistPrompt) (media.PlaylistChoice, error) {
+		return d.confirmClassicPlaylist(ctx, t, prompt)
+	})
 	result, e := d.core.Send(ctx, text, func(wait context.Context, a ai.Approval) <-chan bool {
 		return d.requestApproval(wait, t, a)
 	}, func(chunk string) {

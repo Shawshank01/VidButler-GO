@@ -124,13 +124,28 @@ func confirmPlaylistAction(confirm PlaylistConfirmFunc, prompt PlaylistPrompt) (
 	}
 }
 
-func (r *Runner) preflightPlaylist(ctx context.Context, c Context, link, action string, confirm PlaylistConfirmFunc) (firstOnly, confirmed bool, err error) {
-	if confirm == nil || !isYouTubePlaylistPreflightURL(link) {
-		return false, false, nil
+// PlaylistInfo returns nil for URLs that should use single-video inspection.
+func (r *Runner) PlaylistInfo(ctx context.Context, c Context, link, action string) (*PlaylistPrompt, error) {
+	if !isYouTubePlaylistPreflightURL(link) {
+		return nil, nil
+	}
+	if err := ValidateURL(link); err != nil {
+		return nil, err
 	}
 	prompt, err := r.inspectPlaylist(ctx, c, link, action)
 	if err != nil {
+		return nil, err
+	}
+	return &prompt, nil
+}
+
+func (r *Runner) preflightPlaylist(ctx context.Context, c Context, link, action string, confirm PlaylistConfirmFunc) (firstOnly, confirmed bool, err error) {
+	if confirm == nil {
+		return false, false, nil
+	}
+	prompt, err := r.PlaylistInfo(ctx, c, link, action)
+	if err != nil || prompt == nil {
 		return false, false, err
 	}
-	return confirmPlaylistAction(confirm, prompt)
+	return confirmPlaylistAction(confirm, *prompt)
 }

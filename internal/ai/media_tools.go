@@ -11,6 +11,12 @@ import (
 	"github.com/Shawshank01/VidButler-GO/internal/settings"
 )
 
+type playlistConfirmKey struct{}
+
+func WithPlaylistConfirm(ctx context.Context, confirm media.PlaylistConfirmFunc) context.Context {
+	return context.WithValue(ctx, playlistConfirmKey{}, confirm)
+}
+
 type urlInput struct {
 	URL string `json:"url"`
 }
@@ -67,8 +73,17 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		name, desc string
 		run        func(context.Context, media.Context, string) (any, error)
 	}{
-		{"get_online_video_info", "Read the title, duration, uploader and live status.", func(ctx context.Context, c media.Context, u string) (any, error) { return r.Info(ctx, c, u) }},
-		{"list_formats", "List available audio and video formats and their exact stream IDs.", func(ctx context.Context, c media.Context, u string) (any, error) { return r.ListFormats(ctx, c, u) }},
+		{"get_online_video_info", "Read video details or the title and entry count of a YouTube playlist.", func(ctx context.Context, c media.Context, u string) (any, error) {
+			p, err := r.PlaylistInfo(ctx, c, u, "info")
+			if err != nil {
+				return nil, err
+			}
+			if p != nil {
+				return summarizedResult{data: fields{"ok": true, "is_playlist": true, "title": p.Title, "playlist_count": p.Count, "known_total": p.KnownTotal}, summary: fields{"title": p.Title}}, nil
+			}
+			return r.Info(ctx, c, u)
+		}},
+		{"list_formats", "List stream IDs for one video. On playlists this checks only the first entry, which may be unavailable.", func(ctx context.Context, c media.Context, u string) (any, error) { return r.ListFormats(ctx, c, u) }},
 		{"list_subtitles", "List manual subtitles, or the original-language automatic track if there are no manual subtitles.", func(ctx context.Context, c media.Context, u string) (any, error) {
 			tracks, err := r.Tracks(ctx, c, u)
 			return media.SubtitleListing{OK: err == nil, Subtitles: tracks, Auto: len(tracks) > 0 && tracks[0].Type == "auto-original"}, err
@@ -89,7 +104,10 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 			if s.name == "download_video" && v.FormatCode != "" && (v.Height > 0 || v.MaxHeight > 0) {
 				return Action{}, media.ErrFormatResolutionConflict
 			}
-			return Action{URL: v.URL, Risky: v.Playlist, Run: func(ctx context.Context) (any, error) { return r.Download(ctx, c, s.name, v) }}, nil
+			return Action{URL: v.URL, Risky: v.Playlist, Run: func(ctx context.Context) (any, error) {
+				confirm, _ := ctx.Value(playlistConfirmKey{}).(media.PlaylistConfirmFunc)
+				return r.DownloadConfirm(ctx, c, s.name, v, confirm)
+			}}, nil
 		}))
 	}
 	for _, s := range []struct {

@@ -174,7 +174,6 @@ func TestTruncationAndRetryLimits(t *testing.T) {
 
 type scripted struct {
 	turn int
-	link string
 }
 
 func (p *scripted) Chat(_ context.Context, h []Message, _ []Declaration, _ func(string)) (Message, error) {

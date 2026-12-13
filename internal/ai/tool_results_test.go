@@ -217,3 +217,65 @@ func TestTranscriptProviderFailureEndsTurnAfterToolResult(t *testing.T) {
 		})
 	}
 }
+
+func TestAIPlaylistChoice(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixture")
+	}
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case " $* " in
+ *' --flat-playlist '*) echo '{"_type":"playlist","title":"Mix","playlist_count":29}' ;;
+ *' --dump-json '*) echo 'ERROR: video unavailable' >&2; exit 1 ;;
+ *' --yes-playlist '*) echo saved > all.mp4 ;;
+ *' --playlist-items 1 '*) echo saved > first.mp4 ;;
+ *) exit 2 ;;
+esac`
+	if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const args = `{"url":"https://www.youtube.com/playlist?list=PLaL5TESB8RD0"}`
+	tools := MediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: t.TempDir()})
+	run := func(ctx context.Context, name string) (any, error) {
+		for _, tool := range tools {
+			if tool.Name == name {
+				action, err := tool.Prepare(json.RawMessage(args))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return action.Run(ctx)
+			}
+		}
+		t.Fatal(name)
+		return nil, nil
+	}
+	info, err := run(t.Context(), "get_online_video_info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, summary := splitToolResult("get_online_video_info", info)
+	if data.(fields)["playlist_count"] != 29 || summary["title"] != "Mix" {
+		t.Fatal(data, summary)
+	}
+	for _, choice := range []media.PlaylistChoice{media.PlaylistCancel, media.PlaylistFirst, media.PlaylistAll} {
+		calls := 0
+		ctx := WithPlaylistConfirm(t.Context(), func(p media.PlaylistPrompt) (media.PlaylistChoice, error) {
+			calls++
+			if p.Count != 29 || !p.KnownTotal || p.Title != "Mix" {
+				t.Fatal(p)
+			}
+			return choice, nil
+		})
+		result, err := run(ctx, "download_video")
+		if calls != 1 {
+			t.Fatal(calls)
+		}
+		if choice == media.PlaylistCancel {
+			if !errors.Is(err, media.ErrPlaylistCancelled) {
+				t.Fatal(err)
+			}
+		} else if err != nil || !slices.Equal(result.(media.DownloadResult).Files, []string{string(choice) + ".mp4"}) {
+			t.Fatal(result, err)
+		}
+	}
+}

@@ -198,7 +198,24 @@ func (r *Runner) Fetch(ctx context.Context, c Context, kind string, o DownloadOp
 }
 
 func (r *Runner) Download(ctx context.Context, c Context, kind string, o DownloadOptions) (DownloadResult, error) {
+	return r.DownloadConfirm(ctx, c, kind, o, nil)
+}
+
+func (r *Runner) DownloadConfirm(ctx context.Context, c Context, kind string, o DownloadOptions, confirm PlaylistConfirmFunc) (DownloadResult, error) {
 	var result DownloadResult
+	if confirm != nil && (kind == "download_video" || kind == "download_audio") {
+		prompt, err := r.PlaylistInfo(ctx, c, o.URL, "download")
+		if err != nil {
+			return result, err
+		}
+		if prompt != nil && prompt.Count > 1 {
+			first, _, err := confirmPlaylistAction(confirm, *prompt)
+			if err != nil {
+				return result, err
+			}
+			o.Playlist = !first
+		}
+	}
 	files, err := r.fetch(ctx, c, kind, o, &result.Existing)
 	result.Files = files
 	if o.Height > 0 && Diagnostic(err) == "requested format is not available" {
