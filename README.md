@@ -62,7 +62,8 @@ On macOS, VidButler can install signed updates from the same DMG used for
 manual and Homebrew installs. In-app installation requires write access to
 the app’s installation folder. The original macOS 6.0.0 build needs a one-time
 update through Homebrew or a manual DMG install to switch to the Go bundle ID.
-Homebrew users can run `brew upgrade --cask Shawshank01/tap/vidbutler-go`.
+By default, `brew upgrade` skips VidButler because it updates itself. To upgrade
+through Homebrew, run `brew upgrade --cask Shawshank01/tap/vidbutler-go`.
 Microsoft Store installations receive updates through the Store.
 
 VidButler stores preferences such as window size and AI provider in a
