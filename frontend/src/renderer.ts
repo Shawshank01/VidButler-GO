@@ -1,12 +1,11 @@
 const classicText = window.UiLanguage.text;
 
 type AppUpdateCheck = import('./types/ipc.ts').InvokeResult<'check-app-update'>;
-type ClassicSubtitle = import('./types/ipc.ts').InvokeResult<'list-subtitles'>['subtitles'][number];
+type ClassicSubtitle = import('../bindings/github.com/Shawshank01/VidButler-GO/internal/desktop/models').SubtitleTrack;
 interface ClassicRunFields {
     url: string;
     action: string;
     formatCode: string;
-    browser: string;
     downloadFolder: string;
 }
 
@@ -265,7 +264,7 @@ function validateRunInputs(): ClassicRunInputs {
 
     return {
         ok: true,
-        values: { url, action, formatCode, browser, downloadFolder }
+        values: { url, action, formatCode, downloadFolder }
     };
 }
 
@@ -393,34 +392,15 @@ function selectCustomFormat() {
     classicElement('formatCode').focus();
 }
 
-// Check if running on macOS
-function isMacOS() {
-    return (
-        window.vidButler?.platform === 'darwin' ||
-        (typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent))
-    );
-}
-
-// Check if an error message/output represents a macOS cookie permission failure
-function isCookiePermissionError(errorMessage?: unknown, outputText?: unknown) {
-    const text = `${errorMessage || ''}\n${outputText || ''}`;
-    return (
-        /could not find [a-z0-9_-]+ cookies database/i.test(text) ||
-        (/cookies/i.test(text) && (/operation not permitted/i.test(text) || /permission denied/i.test(text)))
-    );
-}
-
-// Handle cookie permission error on macOS by displaying an in-app confirmation dialog
-async function handleCookiePermissionError(browserName: string) {
-    if (!isMacOS()) return false;
-
-    const browserLabel = browserName
-        ? browserName.charAt(0).toUpperCase() + browserName.slice(1)
-        : 'browser';
-
+async function showMediaFailure(browser: string | undefined, fallback?: 'downloadFailed' | 'hardsubFailed') {
+    if (!browser || window.vidButler.platform !== 'darwin') {
+        if (fallback) renderStatusBanner('error', '❌ ' + classicText(fallback));
+        return;
+    }
+    renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
     const confirmed = await showConfirmModal({
         title: classicText('cookiePermission'),
-        message: classicText('cookiePermissionDetail', { browser: browserLabel }),
+        message: classicText('cookiePermissionDetail', { browser }),
         confirmText: classicText('openSystemSettings'),
         cancelText: classicText('cancel')
     });
@@ -428,7 +408,6 @@ async function handleCookiePermissionError(browserName: string) {
     if (confirmed) {
         await window.vidButler.openFilesAndFoldersSettings();
     }
-    return true;
 }
 
 // Handle optional re-encode workflow following download
@@ -520,14 +499,14 @@ window.runCommand = async function () {
         return;
     }
 
-    const { url, action, formatCode, browser, downloadFolder } = validation.values;
+    const { url, action, formatCode, downloadFolder } = validation.values;
 
     if (action === 'Download Subtitles') {
-        await handleSubtitleDownload(url, browser, downloadFolder);
+        await handleSubtitleDownload(url, downloadFolder);
         return;
     }
     if (action === 'Download & Add Hardsub') {
-        await handleHardsubAction(url, browser);
+        await handleHardsubAction(url);
         return;
     }
 
@@ -569,18 +548,15 @@ window.runCommand = async function () {
         if (isFormatList) {
             if (res.success && !isCancelled) selectCustomFormat();
         } else if (operation === 'download-to-reencode' && res.success && !isCancelled) {
-            handledReEncode = await handleReEncodePrompt({ commandLine, cleanResult, reencodeFiles: res.reencodeFiles });
+            handledReEncode = await handleReEncodePrompt({ commandLine, cleanResult, reencodeFiles: res.reencodeFiles ?? [] });
         }
 
-        if (isError && isCookiePermissionError(res.error, res.output)) {
-            renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
-            await handleCookiePermissionError(browser);
+        if (isError) {
+            await showMediaFailure(res.cookieBrowser, isFormatList ? undefined : 'downloadFailed');
+            if (!isFormatList) resetDownloadProgress();
         } else if (!isFormatList && !handledReEncode) {
             if (isCancelled) {
                 renderStatusBanner('cancelled', '❌ ' + classicText('downloadCancelled'));
-                resetDownloadProgress();
-            } else if (isError) {
-                renderStatusBanner('error', '❌ ' + classicText('downloadFailed'));
                 resetDownloadProgress();
             } else {
                 renderStatusBanner('success', '✅ ' + classicText('downloadDone'));
@@ -595,10 +571,7 @@ window.runCommand = async function () {
     } catch (e) {
         outputElement.textContent += '\n' + classicText('errorDetail', { detail: classicErrorMessage(e) });
         resetDownloadProgress();
-        if (isCookiePermissionError(classicErrorMessage(e), '')) {
-            renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
-            await handleCookiePermissionError(browser);
-        } else if (!isFormatList) {
+        if (!isFormatList) {
             renderStatusBanner('error', '❌ ' + classicText('downloadFailed'));
         }
     } finally {
@@ -625,19 +598,16 @@ function updateFormatCodeVisibility() {
     }
 }
 
-async function selectSubtitle(url: string, browser: string, cancelledText: string) {
+async function selectSubtitle(url: string, cancelledText: string) {
     const output = classicElement('output');
     output.textContent = classicText('fetchingSubtitles');
     const result = await window.vidButler.listSubtitles(url);
     if (result.error) {
         output.textContent = classicText('listSubtitlesError', { detail: result.message });
-        if (isCookiePermissionError(result.message)) {
-            renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
-            await handleCookiePermissionError(browser);
-        }
+        await showMediaFailure(result.cookieBrowser);
         return null;
     }
-    if (result.subtitles.length === 0) {
+    if (!result.subtitles?.length) {
         output.textContent = classicText('noSubtitles');
         return null;
     }
@@ -647,10 +617,10 @@ async function selectSubtitle(url: string, browser: string, cancelledText: strin
     return selected;
 }
 
-async function handleSubtitleDownload(url: string, browser: string, downloadFolder: string) {
+async function handleSubtitleDownload(url: string, downloadFolder: string) {
     const output = classicElement('output');
     try {
-        const selectedSubtitle = await selectSubtitle(url, browser, classicText('subtitleDownloadCancelled'));
+        const selectedSubtitle = await selectSubtitle(url, classicText('subtitleDownloadCancelled'));
         if (!selectedSubtitle) return;
 
         const commandLine = classicText('downloadingSubtitle', { name: selectedSubtitle.name, code: selectedSubtitle.code });
@@ -678,12 +648,7 @@ async function handleSubtitleDownload(url: string, browser: string, downloadFold
                 output.textContent = classicText('noSubtitles');
             } else if (!res.success) {
                 output.textContent = `${commandLine}\n${res.error || res.output || classicText('subtitleDownloadFailed')}`;
-                if (isCookiePermissionError(res.error, res.output)) {
-                    renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
-                    await handleCookiePermissionError(browser);
-                } else {
-                    renderStatusBanner('error', '❌ ' + classicText('downloadFailed'));
-                }
+                await showMediaFailure(res.cookieBrowser, 'downloadFailed');
             } else {
                 output.textContent = cleanResult
                     ? `${commandLine}\n${cleanResult}`
@@ -695,17 +660,12 @@ async function handleSubtitleDownload(url: string, browser: string, downloadFold
         }
     } catch (error) {
         output.textContent = classicText('errorDetail', { detail: classicErrorMessage(error) });
-        if (isCookiePermissionError(classicErrorMessage(error))) {
-            renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
-            await handleCookiePermissionError(browser);
-        } else {
-            renderStatusBanner('error', '❌ ' + classicText('downloadFailed'));
-        }
+        renderStatusBanner('error', '❌ ' + classicText('downloadFailed'));
     }
 }
 
 // Handle hardsub action workflow
-async function handleHardsubAction(url: string, browser: string) {
+async function handleHardsubAction(url: string) {
     const output = classicElement('output');
     const codec = classicElement<HTMLSelectElement>('codec').value;
     const subtitlePosition = (document.getElementById('subtitlePosition') as HTMLSelectElement | null)?.value || 'bottom';
@@ -720,7 +680,7 @@ async function handleHardsubAction(url: string, browser: string) {
     });
 
     try {
-        const selectedSubtitle = await selectSubtitle(url, browser, classicText('subtitleSelectionCancelled'));
+        const selectedSubtitle = await selectSubtitle(url, classicText('subtitleSelectionCancelled'));
         if (!selectedSubtitle) return;
 
         output.textContent = classicText('subtitleSelected', { name: selectedSubtitle.name, code: selectedSubtitle.code });
@@ -760,31 +720,15 @@ async function handleHardsubAction(url: string, browser: string) {
                 const percentEl = document.getElementById('classicProgressPercent');
                 if (percentEl) percentEl.textContent = '100%';
             } else {
-                if (isCookiePermissionError(res.message, res.error)) {
-                    renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
-                    await handleCookiePermissionError(browser);
-                } else {
-                    renderStatusBanner('error', '❌ ' + classicText('hardsubFailed'));
-                }
+                await showMediaFailure(res.cookieBrowser, 'hardsubFailed');
                 resetDownloadProgress();
             }
         } finally {
             hideCancelButton();
         }
     } catch (error) {
-        const message = classicErrorMessage(error);
-        if ((error && typeof error === 'object' && 'cancelled' in error && error.cancelled) || message.includes('cancelled by user')) {
-            output.textContent = classicText('actionCancelled');
-            renderStatusBanner('cancelled', '❌ ' + classicText('hardsubCancelled'));
-        } else {
-            output.textContent = classicText('errorDetail', { detail: classicErrorMessage(error) });
-            if (isCookiePermissionError(classicErrorMessage(error))) {
-                renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
-                await handleCookiePermissionError(browser);
-            } else {
-                renderStatusBanner('error', '❌ ' + classicText('hardsubFailed'));
-            }
-        }
+        output.textContent = classicText('errorDetail', { detail: classicErrorMessage(error) });
+        renderStatusBanner('error', '❌ ' + classicText('hardsubFailed'));
         resetDownloadProgress();
     }
 }
@@ -865,7 +809,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     // Restore persisted user settings
-    let saved: Record<string, unknown> = {};
+    let saved: Partial<import('./types/ipc.ts').InvokeResult<'get-settings'>> = {};
     if (window.vidButler?.getSettings) {
         try {
             saved = await window.vidButler.getSettings();
@@ -1106,7 +1050,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             try {
                 const res = await window.vidButler.checkDependencies();
                 if (!res || !res.success) {
-                    depCheckResult.textContent = `❌ ${res?.message || classicText('dependencyCheckFailed')}`;
+                    depCheckResult.textContent = `❌ ${classicText('dependencyCheckFailed')}`;
                 } else {
                     const lines = [];
                     for (const dep of res.dependencies || []) {
@@ -1390,7 +1334,7 @@ function cleanupFileName(target: string) {
     return parts[parts.length - 1] || target;
 }
 
-function buildCleanupItems(tmpFiles?: string[], existingFiles?: string[]): CleanupItem[] {
+function buildCleanupItems(tmpFiles: string[] | null, existingFiles: string[] | null): CleanupItem[] {
     const seen = new Set<string>();
     const items: CleanupItem[] = [];
     for (const [list, isNew] of [[tmpFiles || [], true], [existingFiles || [], false]] as const) {

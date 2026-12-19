@@ -7,10 +7,20 @@ export {
 };
 
 export type {
+    AISettingsSnapshot,
     AIUpdate,
     AppInfo,
+    ChatError,
+    ChatResult,
+    ClassicPreferences,
     ClassicRequest,
+    ClassicResult,
     Connection,
+    DeleteResult,
+    DependencyInfo,
+    DependencyReport,
     ProviderUpdate,
+    SubtitleListing,
+    SubtitleTrack,
     UpdateCheck
 } from "./models.js";

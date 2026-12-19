@@ -75,8 +75,8 @@ func TestChatReturnsBusyFailure(t *testing.T) {
 	}
 	defer finish()
 	result, err := d.Chat(ctx, "Hello")
-	failure, _ := result["error"].(view)
-	if err != nil || result["ok"] != false || failure["kind"] != "busy" || failure["message"] == "" {
+	failure := result.Error
+	if err != nil || result.OK || failure == nil || failure.Kind != "busy" || failure.Message == "" {
 		t.Fatal(result, err)
 	}
 }
@@ -117,8 +117,8 @@ func TestChatReportsStopReasonAndSteps(t *testing.T) {
 				t.Fatal(err)
 			}
 			result, err := d.Chat(ctx, "Hello")
-			text, _ := result["text"].(string)
-			if err != nil || result["ok"] != true || result["stoppedBecause"] != tc.reason || result["steps"] != tc.steps || !strings.Contains(text, tc.wantText) {
+			text := result.Text
+			if err != nil || !result.OK || result.StoppedBecause != tc.reason || result.Steps != tc.steps || !strings.Contains(text, tc.wantText) {
 				t.Fatal(result, err)
 			}
 		})
@@ -157,11 +157,14 @@ func TestChatRedactsStoredAndInFlightKeys(t *testing.T) {
 	}
 	ctx := context.WithValue(t.Context(), application.WindowKey, chatTestWindow{queryTestWindow: queryTestWindow{id: 1}})
 	result, err := d.Chat(ctx, "Hello")
-	failure, _ := result["error"].(view)
-	message, _ := failure["message"].(string)
-	if err != nil || result["ok"] != false || failure["kind"] != "rate_limit" || !strings.Contains(message, "[***, ***]") ||
+	failure := result.Error
+	if failure == nil {
+		t.Fatalf("missing chat failure: %v", err)
+	}
+	message := failure.Message
+	if err != nil || result.OK || failure.Kind != "rate_limit" || !strings.Contains(message, "[***, ***]") ||
 		strings.Contains(message, activeKey) || strings.Contains(message, otherKey) {
-		t.Fatal("expected a redacted rate limit failure", failure["kind"], err)
+		t.Fatal("expected a redacted rate limit failure", failure.Kind, err)
 	}
 }
 

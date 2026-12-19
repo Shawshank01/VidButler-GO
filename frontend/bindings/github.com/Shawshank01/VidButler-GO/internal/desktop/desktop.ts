@@ -13,7 +13,7 @@ import * as json$0 from "../../../../../encoding/json/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
-export function AISettings(): $CancellablePromise<$models.view> {
+export function AISettings(): $CancellablePromise<$models.AISettingsSnapshot> {
     return $Call.ByID(2127097174);
 }
 
@@ -25,7 +25,7 @@ export function CancelClassicQuery(): $CancellablePromise<boolean> {
     return $Call.ByID(1224765399);
 }
 
-export function Chat(text: string): $CancellablePromise<$models.view> {
+export function Chat(text: string): $CancellablePromise<$models.ChatResult> {
     return $Call.ByID(1437802943, text);
 }
 
@@ -37,11 +37,11 @@ export function ChooseFolder(): $CancellablePromise<string> {
     return $Call.ByID(1717237568);
 }
 
-export function Classic(q: $models.ClassicRequest): $CancellablePromise<$models.view> {
+export function Classic(q: $models.ClassicRequest): $CancellablePromise<$models.ClassicResult> {
     return $Call.ByID(1027555359, q);
 }
 
-export function ClassicSettings(): $CancellablePromise<$models.view> {
+export function ClassicSettings(): $CancellablePromise<$models.ClassicPreferences> {
     return $Call.ByID(2737220626);
 }
 
@@ -61,11 +61,11 @@ export function CurrentVersion(): $CancellablePromise<string> {
     return $Call.ByID(35203714);
 }
 
-export function DeleteData(): $CancellablePromise<$models.view> {
+export function DeleteData(): $CancellablePromise<$models.DeleteResult> {
     return $Call.ByID(3357090198);
 }
 
-export function Dependencies(): $CancellablePromise<$models.view> {
+export function Dependencies(): $CancellablePromise<$models.DependencyReport> {
     return $Call.ByID(3956342908);
 }
 
@@ -81,6 +81,10 @@ export function InstallAppUpdate(version: string): $CancellablePromise<void> {
     return $Call.ByID(204776694, version);
 }
 
+export function ListSubtitles(url: string): $CancellablePromise<$models.SubtitleListing> {
+    return $Call.ByID(33744214, url);
+}
+
 export function OpenExternal(address: string): $CancellablePromise<boolean> {
     return $Call.ByID(1526094594, address);
 }
@@ -93,11 +97,11 @@ export function Reset(): $CancellablePromise<boolean> {
     return $Call.ByID(3584893292);
 }
 
-export function SaveAI(change: $models.AIUpdate): $CancellablePromise<$models.view> {
+export function SaveAI(change: $models.AIUpdate): $CancellablePromise<$models.AISettingsSnapshot> {
     return $Call.ByID(3310723186, change);
 }
 
-export function SaveClassic(changes: { [_ in string]?: json$0.RawMessage } | null): $CancellablePromise<$models.view> {
+export function SaveClassic(changes: { [_ in string]?: json$0.RawMessage } | null): $CancellablePromise<$models.ClassicPreferences> {
     return $Call.ByID(1106692644, changes);
 }
 

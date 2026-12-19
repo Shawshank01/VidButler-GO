@@ -159,7 +159,7 @@ func TestUpdateDownloadAndDeleteDataAreMutuallyExclusive(t *testing.T) {
 		t.Fatal("download did not start")
 	}
 	result, err := d.DeleteData(ctx)
-	if err != nil || result["ok"] != false || result["error"] == "" {
+	if err != nil || result.OK || result.Error == "" {
 		t.Fatal("cleanup should report the update download as busy", result, err)
 	}
 	close(installer.release)

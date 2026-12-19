@@ -70,6 +70,42 @@ func TestInitialFolderCreationFallsBackToPicker(t *testing.T) {
 	}
 }
 
+func TestClassicCookieAccessFailures(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixtures")
+	}
+	for _, tc := range []struct{ diagnostic, browser string }{
+		{"could not copy the cookie database: Permission denied", "Chrome"},
+		{"could not find Chrome cookies database", "Chrome"},
+		{"unable to open video titled cookies: permission denied", ""},
+	} {
+		t.Run(tc.diagnostic, func(t *testing.T) {
+			bin := t.TempDir()
+			script := "#!/bin/sh\necho 'ERROR: " + tc.diagnostic + "' >&2\nexit 1\n"
+			if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			d := Desktop{core: backend.New(t.TempDir(), bin)}
+			if err := d.core.Preferences.Update(func(p *settings.Preferences) error {
+				p.Browser = "chrome"
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.WithValue(t.Context(), application.WindowKey, queryTestWindow{id: 1})
+			const link = "https://example.test/video"
+			listing, err := d.ListSubtitles(ctx, link)
+			if err != nil || !listing.Error || listing.Subtitles == nil || listing.CookieBrowser != tc.browser {
+				t.Fatalf("subtitle listing = %+v, %v", listing, err)
+			}
+			result, err := d.Classic(ctx, ClassicRequest{Action: "formats", URL: link})
+			if err != nil || result.Success || result.Cancelled || result.CookieBrowser != tc.browser {
+				t.Fatalf("format listing = %+v, %v", result, err)
+			}
+		})
+	}
+}
+
 func TestDependenciesKeepResolvedToolsWhenVersionFails(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses executable shell fixtures")
@@ -88,12 +124,12 @@ esac`,
 	}
 	d := Desktop{core: backend.New(t.TempDir(), bin)}
 	result := d.Dependencies(t.Context())
-	deps := result["dependencies"].([]view)
-	if result["allInstalled"] != true || len(deps) != 2 || deps[1]["hasSubtitlesFilter"] != true {
+	deps := result.Dependencies
+	if !result.AllInstalled || len(deps) != 2 || deps[1].HasSubtitlesFilter == nil || !*deps[1].HasSubtitlesFilter {
 		t.Fatal(result)
 	}
 	for _, dep := range deps {
-		if dep["installed"] != true || dep["version"] != "Version unavailable" {
+		if !dep.Installed || dep.Version != "Version unavailable" {
 			t.Fatal(dep)
 		}
 	}
@@ -159,8 +195,8 @@ func TestManagedDownloadFoldersAndClassicSanitization(t *testing.T) {
 		"aiProvider": json.RawMessage(`"ollama"`),
 	}
 	view, err := d.SaveClassic(changes)
-	if err != nil || view["browser"] != "firefox" || view["downloadFolder"] != downloads ||
-		view["proxyType"] != "socks5" || view["systemLanguage"] == "" {
+	if err != nil || view.Browser != "firefox" || view.DownloadFolder != downloads ||
+		view.ProxyType != "socks5" || view.SystemLanguage == "" {
 		t.Fatal(view, err)
 	}
 }
@@ -251,16 +287,16 @@ printf 'encoded' > "$out"`,
 		Action: "hardsub", URL: "https://example.test/video",
 		Lang: "zh-Hans", SubtitleType: "manual", Codec: "h264", Position: "top",
 	})
-	if err != nil || res["success"] != true {
+	if err != nil || !res.Success {
 		t.Fatalf("Classic hardsub = %v, %v", res, err)
 	}
-	tmp, _ := res["tmpFiles"].([]string)
+	tmp := res.TmpFiles
 	slices.Sort(tmp)
 	wantTmp := []string{"Talk.jpg", "Talk.mp4", "Talk.zh-Hans.vtt"}
 	if !slices.Equal(tmp, wantTmp) {
 		t.Fatalf("tmpFiles = %v, want %v (finished MP4 must not be offered for cleanup)", tmp, wantTmp)
 	}
-	files, _ := res["files"].([]string)
+	files := res.Files
 	if !slices.Contains(files, "Talk_zh-Hans_H264_TOP.mp4") {
 		t.Fatalf("missing finished output in %v", files)
 	}
@@ -308,7 +344,7 @@ printf 'encoded' > "$out"`,
 		t.Fatal(err)
 	}
 
-	runWithDecision := func(req ClassicRequest, allow bool) (view, string, string) {
+	runWithDecision := func(req ClassicRequest, allow bool) (ClassicResult, string, string) {
 		var gotKind, gotFile string
 		var ctx context.Context
 		w := chatTestWindow{
@@ -337,7 +373,7 @@ printf 'encoded' > "$out"`,
 		Lang: "zh-Hans", SubtitleType: "manual", Codec: "h264", Position: "top",
 	}
 	res, kind, file := runWithDecision(hardsubReq, false)
-	if res["cancelled"] != true || res["success"] != false || kind != "hardsub" || file != "Talk_zh-Hans_H264_TOP.mp4" {
+	if !res.Cancelled || res.Success || kind != "hardsub" || file != "Talk_zh-Hans_H264_TOP.mp4" {
 		t.Fatalf("declined hardsub = %v (%s, %s)", res, kind, file)
 	}
 	if got, _ := os.ReadFile(filepath.Join(folder, "Talk_zh-Hans_H264_TOP.mp4")); string(got) != "prior hardsub" {
@@ -345,7 +381,7 @@ printf 'encoded' > "$out"`,
 	}
 
 	res, kind, file = runWithDecision(hardsubReq, true)
-	if res["success"] != true || res["cancelled"] != false || kind != "hardsub" || file != "Talk_zh-Hans_H264_TOP.mp4" {
+	if !res.Success || res.Cancelled || kind != "hardsub" || file != "Talk_zh-Hans_H264_TOP.mp4" {
 		t.Fatalf("approved hardsub = %v (%s, %s)", res, kind, file)
 	}
 	if got, _ := os.ReadFile(filepath.Join(folder, "Talk_zh-Hans_H264_TOP.mp4")); string(got) != "encoded" {
@@ -358,7 +394,7 @@ printf 'encoded' > "$out"`,
 	}
 	reencodeReq := ClassicRequest{Action: "reencode", Files: []string{"clip.mkv"}}
 	res, kind, file = runWithDecision(reencodeReq, false)
-	if res["cancelled"] != true || res["success"] != false || kind != "reencode" || file != "clip.mp4" {
+	if !res.Cancelled || res.Success || kind != "reencode" || file != "clip.mp4" {
 		t.Fatalf("declined reencode = %v (%s, %s)", res, kind, file)
 	}
 	if got, _ := os.ReadFile(filepath.Join(folder, "clip.mp4")); string(got) != "prior mp4" {
@@ -366,7 +402,7 @@ printf 'encoded' > "$out"`,
 	}
 
 	res, kind, file = runWithDecision(reencodeReq, true)
-	if res["success"] != true || res["cancelled"] != false || kind != "reencode" || file != "clip.mp4" {
+	if !res.Success || res.Cancelled || kind != "reencode" || file != "clip.mp4" {
 		t.Fatalf("approved reencode = %v (%s, %s)", res, kind, file)
 	}
 	if got, _ := os.ReadFile(filepath.Join(folder, "clip.mp4")); string(got) != "encoded" {
@@ -419,7 +455,7 @@ printf 'encoded:%s' "$(basename "$out")" > "$out"`,
 		}
 	}
 
-	runChoiceFor := func(d *Desktop, req ClassicRequest, handler func(view) string) (view, []view) {
+	runChoiceFor := func(d *Desktop, req ClassicRequest, handler func(view) string) (ClassicResult, []view) {
 		var events []view
 		var ctx context.Context
 		w := chatTestWindow{
@@ -467,15 +503,15 @@ printf 'encoded:%s' "$(basename "$out")" > "$out"`,
 		}
 		return "cancel"
 	})
-	if res["cancelled"] != true || res["success"] != false || len(events) != 1 {
+	if !res.Cancelled || res.Success || len(events) != 1 {
 		t.Fatalf("cancelled formats = %v", res)
 	}
 
 	res, _ = runChoiceFor(d, ClassicRequest{Action: "formats", URL: playlistURL}, func(view) string {
 		return "first"
 	})
-	outputText, _ := res["output"].(string)
-	if res["success"] != true || strings.Count(outputText, "[info] Available formats for ") != 1 {
+	outputText := res.Output
+	if !res.Success || strings.Count(outputText, "[info] Available formats for ") != 1 {
 		t.Fatalf("first-only formats = %v", res)
 	}
 
@@ -487,8 +523,8 @@ printf 'encoded:%s' "$(basename "$out")" > "$out"`,
 			}
 			return "all"
 		})
-		reencodeFiles, _ := res["reencodeFiles"].([]string)
-		if res["success"] != true || !slices.Equal(reencodeFiles, []string{"One.mkv", "Two.mkv"}) || len(events) != 1 {
+		reencodeFiles := res.ReencodeFiles
+		if !res.Success || !slices.Equal(reencodeFiles, []string{"One.mkv", "Two.mkv"}) || len(events) != 1 {
 			t.Fatalf("playlist download-to-reencode = %v", res)
 		}
 		if err := os.WriteFile(filepath.Join(folder, "Two.mp4"), []byte("prior two"), 0600); err != nil {
@@ -500,10 +536,10 @@ printf 'encoded:%s' "$(basename "$out")" > "$out"`,
 			}
 			return "cancel"
 		})
-		tmp, _ := res["tmpFiles"].([]string)
-		existing, _ := res["existingFiles"].([]string)
+		tmp := res.TmpFiles
+		existing := res.ExistingFiles
 		slices.Sort(tmp)
-		if res["cancelled"] != true || res["success"] != false || len(events) != 1 ||
+		if !res.Cancelled || res.Success || len(events) != 1 ||
 			!slices.Equal(tmp, []string{"One.jpg"}) || !slices.Equal(existing, []string{"One.mkv"}) {
 			t.Fatalf("declined item 2 batch reencode = %v", res)
 		}
@@ -517,8 +553,8 @@ printf 'encoded:%s' "$(basename "$out")" > "$out"`,
 		res, _ := runChoiceFor(d, ClassicRequest{Action: "download-to-reencode", URL: playlistURL}, func(view) string {
 			return "all"
 		})
-		reencodeFiles, _ := res["reencodeFiles"].([]string)
-		if res["success"] != true || !slices.Equal(reencodeFiles, []string{"One.mkv", "Two.mkv"}) {
+		reencodeFiles := res.ReencodeFiles
+		if !res.Success || !slices.Equal(reencodeFiles, []string{"One.mkv", "Two.mkv"}) {
 			t.Fatalf("playlist download-to-reencode = %v", res)
 		}
 		if err := os.WriteFile(filepath.Join(folder, "Two.mp4"), []byte("prior two"), 0600); err != nil {
@@ -530,11 +566,11 @@ printf 'encoded:%s' "$(basename "$out")" > "$out"`,
 			}
 			return "allow"
 		})
-		tmp, _ := res["tmpFiles"].([]string)
-		existing, _ := res["existingFiles"].([]string)
-		outFiles, _ := res["files"].([]string)
+		tmp := res.TmpFiles
+		existing := res.ExistingFiles
+		outFiles := res.Files
 		slices.Sort(tmp)
-		if res["success"] != true || !slices.Equal(outFiles, []string{"One.mp4", "Two.mp4"}) ||
+		if !res.Success || !slices.Equal(outFiles, []string{"One.mp4", "Two.mp4"}) ||
 			!slices.Equal(tmp, []string{"One.jpg", "Two.jpg", "Two.mkv"}) || !slices.Equal(existing, []string{"One.mkv"}) || len(events) != 1 {
 			t.Fatalf("approved batch reencode = %v", res)
 		}

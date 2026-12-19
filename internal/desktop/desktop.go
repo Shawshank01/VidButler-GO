@@ -297,13 +297,13 @@ func (d *Desktop) progress(s string) {
 		emit(t.window, "download-progress", s)
 	}
 }
-func (d *Desktop) Chat(ctx context.Context, text string) (view, error) {
+func (d *Desktop) Chat(ctx context.Context, text string) (ChatResult, error) {
 	ctx, t, finish, e := d.begin(ctx, true)
 	if e != nil {
 		if errors.Is(e, errOperationBusy) {
-			return view{"ok": false, "error": chatFailure(e)}, nil
+			return ChatResult{Error: chatFailure(e)}, nil
 		}
-		return nil, e
+		return ChatResult{}, e
 	}
 	defer finish()
 	ctx = ai.WithEvents(ctx, func(data map[string]any) { emit(t.window, "ai-event", data) })
@@ -321,27 +321,27 @@ func (d *Desktop) Chat(ctx context.Context, text string) (view, error) {
 		if errors.Is(ctx.Err(), context.Canceled) || errors.Is(e, context.Canceled) {
 			result.Text, result.StoppedBecause = ai.StoppedText, "aborted"
 		} else {
-			return view{"ok": false, "error": chatFailure(e)}, nil
+			return ChatResult{Error: chatFailure(e)}, nil
 		}
 	}
-	return view{"ok": true, "text": result.Text, "stoppedBecause": result.StoppedBecause, "steps": result.Steps}, nil
+	return ChatResult{OK: true, Text: result.Text, StoppedBecause: result.StoppedBecause, Steps: result.Steps}, nil
 }
 
-func chatFailure(err error) view {
-	detail := view{"kind": ai.FailureKind(err), "message": err.Error()}
+func chatFailure(err error) *ChatError {
+	detail := &ChatError{Kind: ai.FailureKind(err), Message: err.Error()}
 	var contextErr *settings.ContextError
 	var historyChoice *backend.HistoryChoiceRequired
 	switch {
 	case errors.Is(err, errOperationBusy):
-		detail["kind"] = "busy"
-		detail["message"] = "Another operation is running. Wait for it to finish and try again."
+		detail.Kind = "busy"
+		detail.Message = "Another operation is running. Wait for it to finish and try again."
 	case errors.As(err, &contextErr):
-		detail["kind"] = "settings"
-		detail["contextField"] = contextErr.Field
+		detail.Kind = "settings"
+		detail.ContextField = contextErr.Field
 	case errors.As(err, &historyChoice):
-		detail["kind"] = "settings"
+		detail.Kind = "settings"
 	case errors.Is(err, context.DeadlineExceeded):
-		detail["message"] = "The provider did not respond in time. Try again."
+		detail.Message = "The provider did not respond in time. Try again."
 	}
 	return detail
 }
@@ -384,14 +384,18 @@ func (d *Desktop) ChooseFolder(ctx context.Context) (string, error) {
 	}
 	return dir, e
 }
-func (d *Desktop) ClassicSettings() (view, error) {
+func (d *Desktop) ClassicSettings() (ClassicPreferences, error) {
 	p, e := d.core.Preferences.Read()
 	if e != nil {
-		return nil, e
+		return ClassicPreferences{}, e
 	}
-	return view{"browser": p.Browser, "downloadFolder": p.Folder, "initialDownloadFolder": initialDownloadFolder(p), "subtitlePosition": p.SubtitlePosition, "proxyEnabled": p.ProxyEnabled, "proxyType": p.ProxyType, "proxyAddress": p.ProxyAddress, "uiLanguage": p.Language, "systemLanguage": systemLanguage()}, nil
+	return ClassicPreferences{
+		Browser: p.Browser, DownloadFolder: p.Folder, InitialDownloadFolder: initialDownloadFolder(p),
+		SubtitlePosition: p.SubtitlePosition, ProxyEnabled: p.ProxyEnabled, ProxyType: p.ProxyType, ProxyAddress: p.ProxyAddress,
+		UILanguage: p.Language, SystemLanguage: systemLanguage(),
+	}, nil
 }
-func (d *Desktop) SaveClassic(changes map[string]json.RawMessage) (view, error) {
+func (d *Desktop) SaveClassic(changes map[string]json.RawMessage) (ClassicPreferences, error) {
 	e := d.changeProfile(func() error {
 		return d.core.Preferences.Update(func(p *settings.Preferences) error {
 			if raw, supplied := changes["downloadFolder"]; supplied {
@@ -405,23 +409,26 @@ func (d *Desktop) SaveClassic(changes map[string]json.RawMessage) (view, error) 
 		})
 	})
 	if e != nil {
-		return nil, e
+		return ClassicPreferences{}, e
 	}
 	return d.ClassicSettings()
 }
-func (d *Desktop) AISettings() (view, error) {
+func (d *Desktop) AISettings() (AISettingsSnapshot, error) {
 	p, e := d.core.Preferences.Read()
 	if e != nil {
-		return nil, e
+		return AISettingsSnapshot{}, e
 	}
-	providers := view{}
+	providers := map[string]ai.ProviderSnapshot{}
 	secure := true
 	for _, id := range strings.Fields("cohere gemini vertex-ai xai ollama openai-compatible") {
 		hasKey, keySecure := d.core.Keys.Status(id)
 		secure = secure && keySecure
 		providers[id] = ai.ProviderView(id, p.Configs[id], hasKey)
 	}
-	return view{"mode": p.Mode, "provider": p.Provider, "confirmMode": p.Confirm, "providers": providers, "keyStorageSecure": secure, "transcriptLimits": p.TranscriptLimits}, nil
+	return AISettingsSnapshot{
+		Mode: p.Mode, Provider: p.Provider, ConfirmMode: p.Confirm, Providers: providers,
+		KeyStorageSecure: secure, TranscriptLimits: p.TranscriptLimits,
+	}, nil
 }
 
 type ProviderUpdate struct {
@@ -457,7 +464,7 @@ type AIUpdate struct {
 	HistoryTarget string          `json:"historyTarget"`
 }
 
-func (d *Desktop) SaveAI(change AIUpdate) (view, error) {
+func (d *Desktop) SaveAI(change AIUpdate) (AISettingsSnapshot, error) {
 	update := func(p *settings.Preferences) error {
 		if change.Mode != "" {
 			p.Mode = change.Mode
@@ -486,9 +493,9 @@ func (d *Desktop) SaveAI(change AIUpdate) (view, error) {
 	if e != nil {
 		var choice *backend.HistoryChoiceRequired
 		if errors.As(e, &choice) {
-			return view{"historyTarget": choice.Target, "historyServer": choice.Server}, nil
+			return AISettingsSnapshot{HistoryTarget: choice.Target, HistoryServer: choice.Server}, nil
 		}
-		return nil, e
+		return AISettingsSnapshot{}, e
 	}
 	return d.AISettings()
 }

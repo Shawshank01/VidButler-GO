@@ -48,7 +48,7 @@
 
             <div class="download-controls">
                 <div class="input-row">
-                    <div class="input-group url-input classic-only">
+                    <div class="input-group classic-only">
                         <label for="url" data-i18n="videoUrl">Video URL:</label>
                         <input type="url" id="url" placeholder="Enter video URL"
                             data-i18n-placeholder="enterVideoUrl" />
@@ -115,7 +115,7 @@
                         </div>
                     </div>
 
-                    <div class="input-group run-button-group classic-only">
+                    <div class="input-group classic-only">
                         <span class="run-label-spacer" aria-hidden="true">&nbsp;</span>
                         <button type="button" id="runCommandBtn" class="run-button" data-i18n="run">Run</button>
                     </div>
@@ -395,19 +395,17 @@
 
                     <div class="app-info-section" id="bundledToolsSection" style="display: none;">
                         <div class="app-info-section-title" data-i18n="toolVersions">Bundled Tool Versions</div>
-                        <div class="app-info-grid" id="bundledToolsGrid">
-                            <div class="app-info-row">
-                                <span class="app-info-label">yt-dlp</span>
-                                <span class="app-info-value" id="toolVerYtdlp"></span>
-                            </div>
-                            <div class="app-info-row">
-                                <span class="app-info-label">FFmpeg</span>
-                                <span class="app-info-value" id="toolVerFfmpeg"></span>
-                            </div>
-                            <div class="app-info-row">
-                                <span class="app-info-label">Deno</span>
-                                <span class="app-info-value" id="toolVerDeno"></span>
-                            </div>
+                        <div class="app-info-row">
+                            <span class="app-info-label">yt-dlp</span>
+                            <span class="app-info-value" id="toolVerYtdlp"></span>
+                        </div>
+                        <div class="app-info-row">
+                            <span class="app-info-label">FFmpeg</span>
+                            <span class="app-info-value" id="toolVerFfmpeg"></span>
+                        </div>
+                        <div class="app-info-row">
+                            <span class="app-info-label">Deno</span>
+                            <span class="app-info-value" id="toolVerDeno"></span>
                         </div>
                     </div>
 
@@ -475,7 +473,7 @@
                     </div>
 
                     <div class="app-info-section" id="updateModalNotesSection" style="display: none;">
-                        <div class="app-info-section-title" id="updateModalNotesTitle" data-i18n="releaseNotes">Release
+                        <div class="app-info-section-title" data-i18n="releaseNotes">Release
                             Notes</div>
                         <div id="updateModalNotes" class="app-info-dep-result"></div>
                     </div>

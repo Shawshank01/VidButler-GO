@@ -412,10 +412,10 @@
     }
 
     function describeError(error: AiFailure) {
-        const contextKeys = { folder: 'missingAiFolder', browser: 'invalidAiBrowser', proxy: 'invalidAiProxy' };
+        const contextKeys: Record<string, string> = { folder: 'missingAiFolder', browser: 'invalidAiBrowser', proxy: 'invalidAiProxy' };
         const needsSettings = !error.contextField && ['auth', 'not_found', 'settings'].includes(error.kind);
         return {
-            text: error.contextField ? t(contextKeys[error.contextField]) : error.message,
+            text: error.contextField && contextKeys[error.contextField] ? t(contextKeys[error.contextField]) : error.message,
             needsSettings,
             needsFolder: error.contextField === 'folder',
             rateLimited: error.kind === 'rate_limit'

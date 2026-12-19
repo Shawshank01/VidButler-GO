@@ -7,7 +7,22 @@ func TranscriptLimitKey(id string, c settings.Config) string {
 	return id + "\n" + server + "\n" + first(c.Model, endpoints[id].model)
 }
 
-func ProviderView(id string, c settings.Config, hasKey bool) map[string]any {
+type ProviderSnapshot struct {
+	Label                   string `json:"label"`
+	Model                   string `json:"model"`
+	DefaultModel            string `json:"defaultModel"`
+	BaseURL                 string `json:"baseUrl"`
+	DefaultBaseURL          string `json:"defaultBaseUrl"`
+	EditableBaseURL         bool   `json:"editableBaseUrl"`
+	NeedsAPIKey             bool   `json:"needsApiKey"`
+	SupportsThinkingLevel   bool   `json:"supportsThinkingLevel"`
+	SupportsReasoningEffort bool   `json:"supportsReasoningEffort"`
+	ThinkingLevel           string `json:"thinkingLevel"`
+	ReasoningEffort         string `json:"reasoningEffort"`
+	HasAPIKey               bool   `json:"hasApiKey"`
+}
+
+func ProviderView(id string, c settings.Config, hasKey bool) ProviderSnapshot {
 	ep := endpoints[id]
 	local := settings.EditableBaseURL(id)
 	google := id == "gemini" || id == "vertex-ai"
@@ -21,5 +36,10 @@ func ProviderView(id string, c settings.Config, hasKey bool) map[string]any {
 	}
 	base := settings.TranscriptLimitServer(id, providerBase(id, c))
 	defaultBase := settings.TranscriptLimitServer(id, ep.base)
-	return map[string]any{"label": labels[id], "model": first(c.Model, ep.model), "defaultModel": ep.model, "baseUrl": base, "defaultBaseUrl": defaultBase, "editableBaseUrl": local, "needsApiKey": !local, "supportsThinkingLevel": google, "supportsReasoningEffort": id == "xai", "thinkingLevel": thinking, "reasoningEffort": reasoning, "hasApiKey": hasKey}
+	return ProviderSnapshot{
+		Label: labels[id], Model: first(c.Model, ep.model), DefaultModel: ep.model,
+		BaseURL: base, DefaultBaseURL: defaultBase, EditableBaseURL: local,
+		NeedsAPIKey: !local, HasAPIKey: hasKey, SupportsThinkingLevel: google, SupportsReasoningEffort: id == "xai",
+		ThinkingLevel: thinking, ReasoningEffort: reasoning,
+	}
 }

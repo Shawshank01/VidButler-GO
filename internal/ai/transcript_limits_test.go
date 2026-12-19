@@ -88,8 +88,8 @@ func TestFixedProviderTranscriptLimitKeysMatchElectron(t *testing.T) {
 				t.Fatalf("unexpected transcript limit key %q", key)
 			}
 			view := ProviderView(tc.provider, cfg, true)
-			if view["baseUrl"] != tc.settingsBase || view["defaultBaseUrl"] != tc.settingsBase {
-				t.Fatalf("unexpected provider settings addresses %q, %q", view["baseUrl"], view["defaultBaseUrl"])
+			if view.BaseURL != tc.settingsBase || view.DefaultBaseURL != tc.settingsBase {
+				t.Fatalf("unexpected provider settings addresses %q, %q", view.BaseURL, view.DefaultBaseURL)
 			}
 			client, err := NewClient(tc.provider, cfg, "fixture-key")
 			if err != nil {

@@ -4,7 +4,6 @@
     --bg-input: #27272e;
     --border-default: #363640;
     --border-subtle: #2d2d35;
-    --border-focus: #019D9C;
     --accent-teal: #019D9C;
     --accent-teal-hover: #018483;
     --accent-teal-subtle: rgba(1, 157, 156, 0.15);
@@ -15,19 +14,7 @@
     --danger-bg: rgba(239, 68, 68, 0.15);
     --danger-border: rgba(239, 68, 68, 0.45);
     --danger-text: #ef4444;
-    --danger-hover: #dc2626;
-
-    /* Backward compatibility variables */
-    --bg-color: #141416;
-    --text-color: #f4f4f7;
-    --input-bg: #27272e;
-    --input-border: #363640;
-    --button-bg: #27272e;
     --button-hover: #32323a;
-    --output-bg: #16161a;
-    --output-border: #2d2d35;
-    --run-button-bg: #019D9C;
-    --run-button-hover: #018483;
 }
 
 *,

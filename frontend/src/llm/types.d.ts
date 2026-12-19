@@ -1,3 +1,5 @@
+import type { AISettingsSnapshot, ChatResult, ChatError } from '../../bindings/github.com/Shawshank01/VidButler-GO/internal/desktop/models';
+
 export interface ToolCall {
     id: string;
     name: string;
@@ -100,8 +102,8 @@ export type AiEvent =
     | (ConfirmationRequest & { type: 'confirm_request'; requestId: string });
 
 export type AiSendResult =
-    | { ok: true; text: string; stoppedBecause: 'done' | 'max_steps' | 'aborted'; steps: number }
-    | { ok: false; error: { kind: string; message: string; contextField?: 'folder' | 'browser' | 'proxy' } };
+    | (ChatResult & { ok: true })
+    | { ok: false; error: ChatError };
 
 type ThinkingLevel = 'low' | 'medium' | 'high';
 type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh';
@@ -114,31 +116,10 @@ interface AiProviderOptions {
     reasoningEffort?: ReasoningEffort;
 }
 
-interface AiProviderSnapshot {
-    label: string;
-    needsApiKey: boolean;
-    editableBaseUrl: boolean;
-    supportsThinkingLevel: boolean;
-    supportsReasoningEffort: boolean;
-    /** Empty when this provider has no such setting. */
-    thinkingLevel: ThinkingLevel | '';
-    reasoningEffort: ReasoningEffort | '';
-    model: string;
-    baseUrl: string;
-    defaultModel: string;
-    defaultBaseUrl: string;
-    hasApiKey: boolean;
-}
-
-export interface AiSettingsSnapshot {
+export type AiSettingsSnapshot = AISettingsSnapshot & {
     mode: 'classic' | 'ai';
-    provider: string;
-    confirmMode: 'always' | 'risky' | 'never';
-    /** False when API keys can only be kept in memory for this session. */
-    keyStorageSecure: boolean;
-    providers: Record<string, AiProviderSnapshot>;
-    transcriptLimits?: Record<string, number> | null;
-}
+    providers: NonNullable<AISettingsSnapshot['providers']>;
+};
 
 export interface AiSettingsUpdate {
     mode?: 'classic' | 'ai';
