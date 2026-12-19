@@ -110,7 +110,7 @@ func youtubeSubtitleArgs(link string) []string {
 }
 
 func (r *Runner) subtitleMetadata(ctx context.Context, c Context, link string) (metadata, Context, error) {
-	m, err := r.metadataWithArgs(ctx, c, link, youtubeSubtitleArgs(link)...)
+	m, err := r.metadata(ctx, c, link, youtubeSubtitleArgs(link)...)
 	if err != nil || len(captionTracks(m.Subtitles, "manual")) > 0 || !isYouTubeURL(link) || c.Browser == "" {
 		return m, c, err
 	}
@@ -118,7 +118,7 @@ func (r *Runner) subtitleMetadata(ctx context.Context, c Context, link string) (
 	// tracks through unauthenticated clients such as visionos.
 	noCookies := c
 	noCookies.Browser = ""
-	fallback, fallbackErr := r.metadataWithArgs(ctx, noCookies, link, youtubeSubtitleArgs(link)...)
+	fallback, fallbackErr := r.metadata(ctx, noCookies, link, youtubeSubtitleArgs(link)...)
 	if ctx.Err() != nil {
 		return metadata{}, c, ctx.Err()
 	}

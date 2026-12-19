@@ -28,15 +28,29 @@ type FormatListing struct {
 	Table   string   `json:"-"`
 }
 
-func (r *Runner) ListFormats(ctx context.Context, c Context, link string) (FormatListing, error) {
+// inspectFirst limits metadata queries to one entry, even for playlist URLs.
+// Classic format tables handle playlist confirmation separately.
+func (r *Runner) inspectFirst(ctx context.Context, c Context, link string, extra []string, output ...string) ([]byte, error) {
 	if !validURL(link) {
-		return FormatListing{}, errors.New("invalid media URL")
+		return nil, errors.New("invalid media URL")
 	}
-	a, err := c.options()
+	args, err := c.options()
 	if err != nil {
-		return FormatListing{}, err
+		return nil, err
 	}
-	data, err := r.run(ctx, "yt-dlp", "", append(a, "--playlist-items", "1", "--skip-download", "-F", "--dump-json", "--color", "never", "--", link))
+	args = append(args, extra...)
+	args = append(args, "--playlist-items", "1")
+	return r.runInspection(ctx, link, args, output...)
+}
+
+func (r *Runner) runInspection(ctx context.Context, link string, args []string, output ...string) ([]byte, error) {
+	args = append(args, "--skip-download")
+	args = append(args, output...)
+	return r.run(ctx, "yt-dlp", "", append(args, "--", link))
+}
+
+func (r *Runner) ListFormats(ctx context.Context, c Context, link string) (FormatListing, error) {
+	data, err := r.inspectFirst(ctx, c, link, nil, "-F", "--dump-json", "--color", "never")
 	if err != nil {
 		return FormatListing{}, err
 	}
@@ -68,22 +82,9 @@ type metadata struct {
 	Language        string                     `json:"language"`
 }
 
-func (r *Runner) metadata(ctx context.Context, c Context, link string) (metadata, error) {
-	return r.metadataWithArgs(ctx, c, link)
-}
-
-func (r *Runner) metadataWithArgs(ctx context.Context, c Context, link string, extra ...string) (metadata, error) {
+func (r *Runner) metadata(ctx context.Context, c Context, link string, extra ...string) (metadata, error) {
 	var m metadata
-	if !validURL(link) {
-		return m, errors.New("invalid media URL")
-	}
-	a, e := c.options()
-	if e != nil {
-		return m, e
-	}
-	a = append(a, extra...)
-	// Dump the selected video itself, including when a URL refers only to a playlist.
-	data, e := r.run(ctx, "yt-dlp", "", append(a, "--playlist-items", "1", "--skip-download", "--dump-json", "--", link))
+	data, e := r.inspectFirst(ctx, c, link, extra, "--dump-json")
 	if e != nil {
 		return m, e
 	}
@@ -93,6 +94,7 @@ func (r *Runner) metadataWithArgs(ctx context.Context, c Context, link string, e
 	}
 	return m, e
 }
+
 func (r *Runner) Formats(ctx context.Context, c Context, link string) ([]Format, error) {
 	m, e := r.metadata(ctx, c, link)
 	return m.Formats, e
@@ -113,7 +115,7 @@ func (r *Runner) FormatTableConfirm(ctx context.Context, c Context, link string,
 	if firstOnly {
 		args = append(args, "--playlist-items", "1")
 	}
-	data, err := r.run(ctx, "yt-dlp", "", append(args, "--skip-download", "--list-formats", "--color", "never", "--", link))
+	data, err := r.runInspection(ctx, link, args, "--list-formats", "--color", "never")
 	if err != nil {
 		return "", err
 	}
