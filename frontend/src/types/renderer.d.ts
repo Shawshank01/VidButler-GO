@@ -1,5 +1,5 @@
 interface Window {
-    showUpdateModal: typeof showUpdateModal;
+    showUpdateModal: typeof import('../classic/updates').showUpdateModal;
     LogClassification: {
         isProgressLine(line: string): boolean;
         isExtractorOrNoiseLine(line: string): boolean;

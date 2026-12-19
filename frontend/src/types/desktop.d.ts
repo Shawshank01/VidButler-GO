@@ -1,4 +1,3 @@
-import type { AiSettingsSnapshot } from '../llm/types.js';
 import type { EventMethod, InvokeMethod, InvokeResult } from './ipc.ts';
 
 interface AiApi {
@@ -47,8 +46,6 @@ export interface DesktopAPI {
 }
 
 declare global {
-    type AiSettings = AiSettingsSnapshot;
-
     interface Window {
         vidButler: DesktopAPI;
         chooseFolder: () => Promise<void>;

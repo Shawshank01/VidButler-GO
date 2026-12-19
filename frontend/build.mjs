@@ -5,7 +5,7 @@ await mkdir('dist/i18n', { recursive: true });
 for (const name of ['index.html', 'styles.css']) {
     await copyFile('src/' + name, 'dist/' + name);
 }
-for (const name of ['renderer', 'ai-ui', 'markdown', 'ui-language', 'log-classification', 'i18n/catalog']) {
+for (const name of ['markdown', 'ui-language', 'log-classification', 'i18n/catalog']) {
     const shared = name === 'log-classification' || name === 'i18n/catalog';
     const fileName = name + (shared ? '.cts' : '.ts');
     const source = await readFile('src/' + fileName, 'utf8');
@@ -15,8 +15,21 @@ for (const name of ['renderer', 'ai-ui', 'markdown', 'ui-language', 'log-classif
     await writeFile('dist/' + name + '.js', outputText);
 }
 
-// Bundle the generated interface bindings and runtime ahead of the classic renderer scripts.
+// Keep separate scripts so Wails and standalone file previews use the same load order.
 const { build } = await import('vite');
-await build({ configFile:false, publicDir:false, build:{
-    emptyOutDir:false, lib:{entry:'src/bridge.ts',name:'VidButlerBindings',formats:['iife'],fileName:()=>'bridge.js'}
-} });
+const bundles = { bridge: 'VidButlerBindings', renderer: 'VidButlerClassic', 'ai-ui': 'VidButlerAI' };
+for (const [entry, name] of Object.entries(bundles)) {
+    await build({
+        configFile: false,
+        publicDir: false,
+        build: {
+            emptyOutDir: false,
+            lib: {
+                name,
+                entry: 'src/' + entry + '.ts',
+                formats: ['iife'],
+                fileName: () => entry + '.js'
+            }
+        }
+    });
+}
