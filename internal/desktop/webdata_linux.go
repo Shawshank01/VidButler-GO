@@ -11,8 +11,9 @@ import (
 // GList nodes are owned by GLib. Filter the WebView's records before deleting
 // because the default Linux WebKit data manager can share directories.
 type websiteDataList struct {
-	data       uintptr
-	next, prev *websiteDataList
+	data uintptr
+	next *websiteDataList
+	_    *websiteDataList
 }
 
 func clearNativeWebData(ctx context.Context) error {
