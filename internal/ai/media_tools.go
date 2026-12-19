@@ -27,9 +27,6 @@ type fileInput struct {
 
 var errDeleteSelection = media.ValidationError("Please specify the exact filenames to delete (for example, from list_downloads).")
 
-func MediaTools(r *media.Runner, c media.Context) []Tool {
-	return mediaTools(r, c, nil, nil, 60000, "")
-}
 func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, discover func(context.Context) int, transcriptBudget int, request string) []Tool {
 	stringProperty := func(description string, allowed ...string) fields {
 		property := fields{"type": "string", "description": description}

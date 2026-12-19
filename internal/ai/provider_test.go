@@ -51,7 +51,7 @@ func TestProviderStreams(t *testing.T) {
 			}))
 			defer srv.Close()
 			client.endpoint = srv.URL
-			tools := MediaTools(&media.Runner{}, media.Context{})
+			tools := testMediaTools(&media.Runner{}, media.Context{})
 			h := []Message{{Role: "user", Text: "list files"}}
 			m, e := client.Chat(t.Context(), h, []Declaration{tools[0].Declaration}, nil)
 			if e != nil || len(m.Calls) != 1 || m.Calls[0].Name != "list_downloads" || attempts != 2 {

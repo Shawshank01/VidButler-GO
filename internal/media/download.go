@@ -193,14 +193,6 @@ type DownloadResult struct {
 	Existing []string `json:"existing_files,omitempty"`
 }
 
-func (r *Runner) Fetch(ctx context.Context, c Context, kind string, o DownloadOptions) ([]string, error) {
-	return r.fetch(ctx, c, kind, o, nil)
-}
-
-func (r *Runner) Download(ctx context.Context, c Context, kind string, o DownloadOptions) (DownloadResult, error) {
-	return r.DownloadConfirm(ctx, c, kind, o, nil)
-}
-
 func (r *Runner) DownloadConfirm(ctx context.Context, c Context, kind string, o DownloadOptions, confirm PlaylistConfirmFunc) (DownloadResult, error) {
 	var result DownloadResult
 	if confirm != nil && (kind == "download_video" || kind == "download_audio") {
@@ -261,11 +253,6 @@ func (r *Runner) fetch(ctx context.Context, c Context, kind string, o DownloadOp
 		return nil, &diagnosticError{tool: "yt-dlp", detail: "yt-dlp reported no saved thumbnail file.", cause: err}
 	}
 	return files, err
-}
-
-// Stage in the destination filesystem. Link publishes without replacing existing files.
-func (r *Runner) stage(ctx context.Context, c Context, work func(string) error) ([]string, error) {
-	return r.stageOutputs(ctx, c, work, nil, nil)
 }
 
 var errNoOutput = errors.New("no file produced")

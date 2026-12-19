@@ -76,14 +76,14 @@ func TestFFprobeTimeout(t *testing.T) {
 	t.Run("shorter caller deadline", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		defer cancel()
-		if _, err := r.Probe(ctx, c, "clip.mp4"); err != context.DeadlineExceeded {
+		if _, err := r.probeFile(ctx, c, "clip.mp4"); err != context.DeadlineExceeded {
 			t.Fatalf("expected the caller deadline, got %v", err)
 		}
 	})
 	t.Run("ffprobe deadline", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
-		_, err := r.Probe(ctx, c, "clip.mp4")
+		_, err := r.probeFile(ctx, c, "clip.mp4")
 		if !errors.Is(err, context.DeadlineExceeded) || Diagnostic(err) != "ffprobe timed out after 15 seconds." {
 			t.Fatalf("expected ffprobe timeout, got %v", err)
 		}

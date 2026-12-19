@@ -44,9 +44,9 @@ exit 1`)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeTool(t, "ffmpeg", tc.script)
-			files, err := r.ClassicHardsub(t.Context(), Context{Folder: folder}, "https://example.test/video", "en", "manual", "h264", "bottom")
-			if len(files) != 0 || err == nil || errors.Is(err, errMissingSubtitlesFilter) != tc.missing {
-				t.Fatal(files, err)
+			result, err := r.ClassicHardsubConfirm(t.Context(), Context{Folder: folder}, "https://example.test/video", "en", "manual", "h264", "bottom", nil)
+			if len(result.Files) != 0 || err == nil || errors.Is(err, errMissingSubtitlesFilter) != tc.missing {
+				t.Fatal(result, err)
 			}
 			if tc.missing && runtime.GOOS == "darwin" && !strings.Contains(err.Error(), "brew install ffmpeg-full") {
 				t.Fatal(err)
@@ -183,7 +183,7 @@ esac
 			if classic {
 				files, err = r.ClassicSubtitle(t.Context(), c, url, "en", "manual")
 			} else {
-				files, err = r.Fetch(t.Context(), c, "download_subtitles", DownloadOptions{URL: url, Lang: "en"})
+				files, err = r.fetch(t.Context(), c, "download_subtitles", DownloadOptions{URL: url, Lang: "en"}, nil)
 			}
 			if tc.unavailable || tc.errorText != "" {
 				if len(files) != 0 || err == nil || errors.Is(err, ErrSubtitleUnavailable) != tc.unavailable ||
@@ -202,7 +202,7 @@ esac
 				t.Fatal(string(data), err)
 			}
 			if !classic {
-				files, err := r.Fetch(t.Context(), c, "download_subtitles", DownloadOptions{URL: url, Lang: "en"})
+				files, err := r.fetch(t.Context(), c, "download_subtitles", DownloadOptions{URL: url, Lang: "en"}, nil)
 				if len(files) != 0 || err == nil || !strings.Contains(err.Error(), "destination already exists") {
 					t.Fatal(files, err)
 				}
@@ -260,7 +260,7 @@ func TestClassicWorkflows(t *testing.T) {
 	r := Runner{OnProgress: func(s string) { progress = append(progress, s) }}
 	link := srv.URL + "/Caf%C3%A9%20example.mp4"
 	t.Run("thumbnail without a poster", func(t *testing.T) {
-		files, err := r.ClassicThumbnail(t.Context(), c, link)
+		files, err := r.ClassicThumbnailConfirm(t.Context(), c, link, nil)
 		if err != nil || len(files) != 0 {
 			t.Fatal(files, err)
 		}
@@ -268,12 +268,12 @@ func TestClassicWorkflows(t *testing.T) {
 		if err != nil || len(entries) != 0 {
 			t.Fatal(entries, err)
 		}
-		files, err = r.ClassicThumbnail(t.Context(), c, srv.URL+"/missing.mp4")
+		files, err = r.ClassicThumbnailConfirm(t.Context(), c, srv.URL+"/missing.mp4", nil)
 		if err == nil || !strings.Contains(err.Error(), "404") || len(files) != 0 {
 			t.Fatal(files, err)
 		}
 	})
-	result, e := r.ClassicDownload(t.Context(), c, link, "", true)
+	result, e := r.ClassicDownloadConfirm(t.Context(), c, link, "", true, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -284,11 +284,11 @@ func TestClassicWorkflows(t *testing.T) {
 	if !strings.Contains(name, "Café example") {
 		t.Fatal(name)
 	}
-	result, e = r.ClassicDownload(t.Context(), c, link, "", true)
+	result, e = r.ClassicDownloadConfirm(t.Context(), c, link, "", true, nil)
 	if e != nil || !strings.Contains(strings.Join(result.Messages, " "), "already been downloaded") {
 		t.Fatal(result, e)
 	}
-	_, e = r.ClassicDownload(t.Context(), c, srv.URL+"/missing.mp4", "", false)
+	_, e = r.ClassicDownloadConfirm(t.Context(), c, srv.URL+"/missing.mp4", "", false, nil)
 	if e == nil || !strings.Contains(e.Error(), "404") {
 		t.Fatal(e)
 	}
@@ -299,7 +299,7 @@ func TestClassicWorkflows(t *testing.T) {
 	if e = os.WriteFile(filepath.Join(folder, strings.TrimSuffix(name, ".mp4")+".jpg"), cover, 0600); e != nil {
 		t.Fatal(e)
 	}
-	out, art, e := r.ClassicReencode(t.Context(), c, name)
+	out, art, e := r.reencode(t.Context(), c, name, true, nil)
 	if e != nil || art == nil || out != name {
 		t.Fatal(out, art, e)
 	}
@@ -317,7 +317,7 @@ func TestClassicWorkflows(t *testing.T) {
 	if e = os.WriteFile(mp4, []byte("previous encode"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	out, _, e = r.ClassicReencode(t.Context(), c, filepath.Base(mkv))
+	out, _, e = r.reencode(t.Context(), c, filepath.Base(mkv), true, nil)
 	if e != nil || out != name {
 		t.Fatal(out, e)
 	}
@@ -327,7 +327,7 @@ func TestClassicWorkflows(t *testing.T) {
 	}
 
 	playlistURL := srv.URL + "/playlist.html"
-	table, e := r.FormatTable(t.Context(), c, playlistURL)
+	table, e := r.FormatTableConfirm(t.Context(), c, playlistURL, nil)
 	if e != nil || strings.Count(table, "[info] Available formats for ") != 2 || strings.Contains(table, "[generic]") || strings.Contains(table, "[download]") {
 		t.Fatal(table, e)
 	}
@@ -348,11 +348,11 @@ func TestClassicWorkflows(t *testing.T) {
 	if e != nil || len(firstTracks) != 1 || firstTracks[0].Code != "en" || firstTracks[0].Type != "manual" {
 		t.Fatal(firstTracks, e)
 	}
-	transcript, e := r.Transcript(t.Context(), c, playlistURL, "en")
-	if e != nil || strings.TrimSpace(transcript) != "[00:00:00.000–00:00:00.750] Test" {
+	transcript, e := r.TimedTranscript(t.Context(), c, playlistURL, "en")
+	if e != nil || strings.TrimSpace(string(transcript.Text)) != "[00:00:00.000–00:00:00.750] Test" {
 		t.Fatal(transcript, e)
 	}
-	playlist, e := r.ClassicDownload(t.Context(), c, playlistURL, playlistCode, true)
+	playlist, e := r.ClassicDownloadConfirm(t.Context(), c, playlistURL, playlistCode, true, nil)
 	if e != nil || len(playlist.Files) != 2 || playlist.Files[0] == playlist.Files[1] || !slices.Equal(playlist.ReencodeFiles, playlist.Files) {
 		t.Fatal(playlist, e)
 	}
@@ -361,7 +361,7 @@ func TestClassicWorkflows(t *testing.T) {
 	if e != nil || len(listing.Formats) == 0 || !strings.Contains(listing.Table, "EXT") || strings.Contains(listing.Table, `"formats":`) {
 		t.Fatal(listing, e)
 	}
-	thumbs, e := r.ClassicThumbnail(t.Context(), c, page)
+	thumbs, e := r.ClassicThumbnailConfirm(t.Context(), c, page, nil)
 	if e != nil || len(thumbs) != 1 || !strings.Contains(thumbs[0], "Café captioned video") {
 		t.Fatal(thumbs, e)
 	}
@@ -370,7 +370,7 @@ func TestClassicWorkflows(t *testing.T) {
 	if e = os.Rename(updated, jpg); e != nil {
 		t.Fatal(e)
 	}
-	again, e := r.ClassicThumbnail(t.Context(), c, page)
+	again, e := r.ClassicThumbnailConfirm(t.Context(), c, page, nil)
 	if e != nil || !slices.Equal(thumbs, again) {
 		t.Fatal(again, e)
 	}
@@ -379,7 +379,7 @@ func TestClassicWorkflows(t *testing.T) {
 	if e != nil || readErr != nil || !bytes.Equal(got, want) || bytes.Equal(got, cover) {
 		t.Fatal("thumbnail did not refresh", e, readErr)
 	}
-	source, e := r.ClassicDownload(t.Context(), c, page, "", true)
+	source, e := r.ClassicDownloadConfirm(t.Context(), c, page, "", true, nil)
 	if e != nil || len(source.ReencodeFiles) != 1 || source.ReencodeFiles[0] == "" || !slices.Equal(source.Existing, thumbs) {
 		t.Fatal(source, e)
 	}
@@ -392,11 +392,11 @@ func TestClassicWorkflows(t *testing.T) {
 	// A generic HTTP server cannot advertise codecs. Supply the same format
 	// table a provider exposes for its audio-only Vorbis stream.
 	r.formatTable, r.formatURL, r.formatContext = code+" webm audio only │ vorbis", audioURL, c
-	audio, e := r.ClassicDownload(t.Context(), c, audioURL, code, false)
+	audio, e := r.ClassicDownloadConfirm(t.Context(), c, audioURL, code, false, nil)
 	if e != nil || len(audio.Files) != 1 || !strings.HasSuffix(audio.Files[0], ".ogg") {
 		t.Fatal(audio, e)
 	}
-	repeat, e := r.ClassicDownload(t.Context(), c, audioURL, code, false)
+	repeat, e := r.ClassicDownloadConfirm(t.Context(), c, audioURL, code, false, nil)
 	if e != nil || !slices.Equal(audio.Files, repeat.Files) || !slices.Equal(audio.Files, repeat.Existing) || !strings.Contains(strings.Join(repeat.Messages, " "), "already been downloaded") {
 		t.Fatal(repeat, e)
 	}
@@ -408,7 +408,7 @@ func TestClassicWorkflows(t *testing.T) {
 	if e != nil || len(subs) != 1 || !strings.HasSuffix(subs[0], ".en.vtt") {
 		t.Fatal(subs, e)
 	}
-	freshRes, e := r.ClassicHardsubResult(t.Context(), Context{Folder: t.TempDir()}, page, tracks[0].Code, tracks[0].Type, "h264", "top")
+	freshRes, e := r.ClassicHardsubConfirm(t.Context(), Context{Folder: t.TempDir()}, page, tracks[0].Code, tracks[0].Type, "h264", "top", nil)
 	if e != nil || len(freshRes.Files) != 4 || len(freshRes.Existing) != 0 || !strings.HasSuffix(freshRes.Output, "_en_H264_TOP.mp4") {
 		t.Fatal(freshRes, e)
 	}
@@ -437,11 +437,11 @@ func TestClassicWorkflows(t *testing.T) {
 	if e = os.WriteFile(existingVideo, videoBytes, 0600); e != nil {
 		t.Fatal(e)
 	}
-	partialRes, e := r.ClassicHardsubResult(t.Context(), Context{Folder: partialFolder}, page, tracks[0].Code, tracks[0].Type, "h264", "bottom")
+	partialRes, e := r.ClassicHardsubConfirm(t.Context(), Context{Folder: partialFolder}, page, tracks[0].Code, tracks[0].Type, "h264", "bottom", nil)
 	if e != nil || len(partialRes.Files) != 3 || slices.Contains(partialRes.Files, source.ReencodeFiles[0]) || !slices.Equal(partialRes.Existing, []string{source.ReencodeFiles[0]}) {
 		t.Fatal(partialRes, e)
 	}
-	hardsubRes, e := r.ClassicHardsubResult(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "bottom")
+	hardsubRes, e := r.ClassicHardsubConfirm(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "bottom", nil)
 	files := hardsubRes.Files
 	if e != nil || len(files) != 1 || !strings.HasSuffix(files[0], "_en_H264.mp4") || hardsubRes.Output != files[0] || len(hardsubRes.Existing) != 3 {
 		t.Fatal(hardsubRes, e)
@@ -472,14 +472,14 @@ func TestClassicWorkflows(t *testing.T) {
 		}
 	}
 	checkPosition(files[0], false)
-	rerun, e := r.ClassicHardsub(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "top")
-	if e != nil || len(rerun) != 1 || !strings.HasSuffix(rerun[0], "_en_H264_TOP.mp4") || rerun[0] == files[0] {
+	rerun, e := r.ClassicHardsubConfirm(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "top", nil)
+	if e != nil || len(rerun.Files) != 1 || !strings.HasSuffix(rerun.Files[0], "_en_H264_TOP.mp4") || rerun.Files[0] == files[0] {
 		t.Fatal(rerun, e)
 	}
-	checkPosition(rerun[0], true)
+	checkPosition(rerun.Files[0], true)
 	checkPosition(files[0], false)
-	rerunAgain, e := r.ClassicHardsub(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "top")
-	if e != nil || !slices.Equal(rerun, rerunAgain) {
+	rerunAgain, e := r.ClassicHardsubConfirm(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "top", nil)
+	if e != nil || !slices.Equal(rerun.Files, rerunAgain.Files) {
 		t.Fatal(rerunAgain, e)
 	}
 	for name, st := range before {
@@ -605,7 +605,7 @@ esac`
 		if err != nil || !slices.Equal(files, []string{"video.zh-Hans.vtt"}) {
 			t.Fatalf("ClassicSubtitle = %v, %v", files, err)
 		}
-		dl, err := r.Fetch(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, "download_subtitles", DownloadOptions{URL: ytURL, Lang: "zh-Hans"})
+		dl, err := r.fetch(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, "download_subtitles", DownloadOptions{URL: ytURL, Lang: "zh-Hans"}, nil)
 		if err != nil || !slices.Equal(dl, []string{"video.zh-Hans.vtt"}) {
 			t.Fatalf("Fetch download_subtitles = %v, %v", dl, err)
 		}
@@ -679,7 +679,7 @@ printf 'encoded' > "$out"`
 		if err != nil || !slices.Equal(files, []string{"fixture.zh-Hans.vtt"}) {
 			t.Fatalf("ClassicSubtitle = %v, %v", files, err)
 		}
-		dl, err := r.Fetch(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, "download_subtitles", DownloadOptions{URL: ytURL, Lang: "zh-Hans"})
+		dl, err := r.fetch(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, "download_subtitles", DownloadOptions{URL: ytURL, Lang: "zh-Hans"}, nil)
 		if err != nil || !slices.Equal(dl, []string{"fixture.zh-Hans.vtt"}) {
 			t.Fatalf("Fetch download_subtitles = %v, %v", dl, err)
 		}
@@ -687,11 +687,11 @@ printf 'encoded' > "$out"`
 		if err != nil || transcript.Track.Type != "manual" || !strings.Contains(string(transcript.Text), "Fallback manual") {
 			t.Fatalf("TimedTranscript = %+v, %v", transcript, err)
 		}
-		hardsub, err := r.ClassicHardsubResult(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, ytURL, "zh-Hans", "manual", "h264", "bottom")
+		hardsub, err := r.ClassicHardsubConfirm(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, ytURL, "zh-Hans", "manual", "h264", "bottom", nil)
 		if err != nil || hardsub.Output != "fixture_zh-Hans_H264.mp4" || !slices.Contains(hardsub.Files, "fixture_zh-Hans_H264.mp4") || !slices.Contains(hardsub.Files, "fixture.zh-Hans.vtt") {
 			t.Fatalf("ClassicHardsubResult = %+v, %v", hardsub, err)
 		}
-		hardsubTop, err := r.ClassicHardsubResult(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, ytURL, "zh-Hans", "manual", "h264", "top")
+		hardsubTop, err := r.ClassicHardsubConfirm(t.Context(), Context{Folder: t.TempDir(), Browser: "chrome"}, ytURL, "zh-Hans", "manual", "h264", "top", nil)
 		if err != nil || hardsubTop.Output != "fixture_zh-Hans_H264_TOP.mp4" || !slices.Contains(hardsubTop.Files, "fixture_zh-Hans_H264_TOP.mp4") {
 			t.Fatalf("ClassicHardsubResult top = %+v, %v", hardsubTop, err)
 		}
@@ -749,11 +749,11 @@ esac
 	r := Runner{ToolsDir: tools}
 	c := Context{Folder: t.TempDir()}
 	t.Setenv("VIDBUTLER_TEST_PLAN", " \r\n\t")
-	if result, err := r.ClassicDownload(t.Context(), c, "https://example.test/playlist", "", false); err != nil || len(result.Files) != 0 {
+	if result, err := r.ClassicDownloadConfirm(t.Context(), c, "https://example.test/playlist", "", false, nil); err != nil || len(result.Files) != 0 {
 		t.Fatal(result, err)
 	}
 	t.Setenv("VIDBUTLER_TEST_PLAN", "1\t\"../clip.mp4\"\n")
-	if _, err := r.ClassicDownload(t.Context(), c, "https://example.test/playlist", "", false); err == nil || err.Error() != "invalid planned download filename" {
+	if _, err := r.ClassicDownloadConfirm(t.Context(), c, "https://example.test/playlist", "", false, nil); err == nil || err.Error() != "invalid planned download filename" {
 		t.Fatal(err)
 	}
 }
@@ -784,11 +784,11 @@ esac
 			c := Context{Folder: t.TempDir()}
 			r := Runner{ToolsDir: tools, formatContext: c, formatURL: link, formatTable: tc.table}
 			want := []string{tc.filename}
-			result, err := r.ClassicDownload(t.Context(), c, link, "251", false)
+			result, err := r.ClassicDownloadConfirm(t.Context(), c, link, "251", false, nil)
 			if err != nil || !slices.Equal(result.Files, want) || len(result.Existing) != 0 {
 				t.Fatal(result, err)
 			}
-			result, err = r.ClassicDownload(t.Context(), c, link, "251", false)
+			result, err = r.ClassicDownloadConfirm(t.Context(), c, link, "251", false, nil)
 			if err != nil || !slices.Equal(result.Existing, want) {
 				t.Fatal(result, err)
 			}
@@ -822,7 +822,7 @@ func TestClassicResume(t *testing.T) {
 			cancel()
 		}
 	}}
-	_, e := r.ClassicDownload(ctx, c, link, "", true)
+	_, e := r.ClassicDownloadConfirm(ctx, c, link, "", true, nil)
 	if !errors.Is(e, context.Canceled) {
 		t.Fatal(e)
 	}
@@ -836,7 +836,7 @@ func TestClassicResume(t *testing.T) {
 	}
 	partialSize.Store(st.Size())
 	r.OnProgress = nil
-	result, e := r.ClassicDownload(t.Context(), c, link, "", true)
+	result, e := r.ClassicDownloadConfirm(t.Context(), c, link, "", true, nil)
 	if e != nil || len(result.Files) != 1 {
 		t.Fatal(result, e)
 	}
@@ -960,7 +960,7 @@ func testPosterRefresh(t *testing.T, ext string, posters []string) {
 			t.Fatal(err)
 		}
 		write(poster, data)
-		files, err := r.ClassicThumbnail(t.Context(), Context{Folder: folder}, srv.URL+"/video.html")
+		files, err := r.ClassicThumbnailConfirm(t.Context(), Context{Folder: folder}, srv.URL+"/video.html", nil)
 		if err != nil || len(files) != 1 || filepath.Ext(files[0]) != "."+ext {
 			t.Fatal(files, err)
 		}
@@ -1064,7 +1064,7 @@ printf 'encoded' > "$out"`,
 			t.Fatal(err)
 		}
 		var prompted []string
-		_, _, err := r.ClassicReencodeConfirm(t.Context(), c, "clip.mkv", func(out string) (bool, error) {
+		_, _, err := r.reencode(t.Context(), c, "clip.mkv", true, func(out string) (bool, error) {
 			prompted = append(prompted, out)
 			return false, nil
 		})
@@ -1078,7 +1078,7 @@ printf 'encoded' > "$out"`,
 			t.Fatalf("existing mp4 changed: %q %v", got, err)
 		}
 
-		out, _, err := r.ClassicReencodeConfirm(t.Context(), c, "clip.mkv", func(string) (bool, error) {
+		out, _, err := r.reencode(t.Context(), c, "clip.mkv", true, func(string) (bool, error) {
 			return true, nil
 		})
 		if err != nil || out != "clip.mp4" {
@@ -1089,7 +1089,7 @@ printf 'encoded' > "$out"`,
 		}
 
 		mp4Called := false
-		out, _, err = r.ClassicReencodeConfirm(t.Context(), c, "clip.mp4", func(string) (bool, error) {
+		out, _, err = r.reencode(t.Context(), c, "clip.mp4", true, func(string) (bool, error) {
 			mp4Called = true
 			return false, nil
 		})

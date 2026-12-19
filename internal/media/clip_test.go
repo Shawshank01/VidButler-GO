@@ -91,9 +91,9 @@ printf 'clip fixture\n' > clip.out
 	t.Run("uncapped MP4 uses probed bitrate", func(t *testing.T) {
 		os.Remove(logFile)
 		folder := t.TempDir()
-		files, err := r.Fetch(t.Context(), Context{Folder: folder}, "download_section", DownloadOptions{
+		files, err := r.fetch(t.Context(), Context{Folder: folder}, "download_section", DownloadOptions{
 			URL: "https://example.test/ok", MediaType: "video", Start: "10", End: "20",
-		})
+		}, nil)
 		if err != nil || len(files) != 1 {
 			t.Fatal(files, err)
 		}
@@ -110,9 +110,9 @@ printf 'clip fixture\n' > clip.out
 	t.Run("probe failure falls back to 12000k", func(t *testing.T) {
 		os.Remove(logFile)
 		folder := t.TempDir()
-		files, err := r.Fetch(t.Context(), Context{Folder: folder}, "download_section", DownloadOptions{
+		files, err := r.fetch(t.Context(), Context{Folder: folder}, "download_section", DownloadOptions{
 			URL: "https://example.test/probe-fail", MediaType: "video", Start: "10", End: "20",
-		})
+		}, nil)
 		if err != nil || len(files) != 1 {
 			t.Fatal(files, err)
 		}
@@ -131,9 +131,9 @@ printf 'clip fixture\n' > clip.out
 		var progress []string
 		r.OnProgress = func(line string) { progress = append(progress, line) }
 		defer func() { r.OnProgress = nil }()
-		files, err := r.Fetch(t.Context(), Context{Folder: t.TempDir()}, "download_section", DownloadOptions{
+		files, err := r.fetch(t.Context(), Context{Folder: t.TempDir()}, "download_section", DownloadOptions{
 			URL: "https://example.test/encoder-fallback", MediaType: "video", Height: 720, Start: "10", End: "20",
-		})
+		}, nil)
 		if err != nil || len(files) != 1 {
 			t.Fatal(files, err)
 		}
@@ -160,7 +160,7 @@ printf 'clip fixture\n' > clip.out
 			{URL: "https://example.test/mkv", MediaType: "video", Container: "mkv", Start: "10", End: "20"},
 			{URL: "https://example.test/audio", MediaType: "audio", Format: "m4a", Start: "10", End: "20"},
 		} {
-			if _, err := r.Fetch(t.Context(), Context{Folder: t.TempDir()}, "download_section", opt); err != nil {
+			if _, err := r.fetch(t.Context(), Context{Folder: t.TempDir()}, "download_section", opt, nil); err != nil {
 				t.Fatal(opt, err)
 			}
 		}
@@ -184,9 +184,9 @@ printf 'clip fixture\n' > clip.out
 			}
 			cancel()
 		}()
-		_, err := r.Fetch(ctx, Context{Folder: folder}, "download_section", DownloadOptions{
+		_, err := r.fetch(ctx, Context{Folder: folder}, "download_section", DownloadOptions{
 			URL: "https://example.test/probe-cancel", MediaType: "video", Start: "10", End: "20",
-		})
+		}, nil)
 		if err == nil {
 			t.Fatal("expected cancellation")
 		}

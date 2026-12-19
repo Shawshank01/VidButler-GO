@@ -29,10 +29,10 @@ func TestPathsAndCleanup(t *testing.T) {
 		}
 	}
 	r := Runner{}
-	_, e := r.withOutput(t.Context(), Context{Folder: folder}, func(dir string) error {
+	_, e := r.stageOutputs(t.Context(), Context{Folder: folder}, func(dir string) error {
 		os.WriteFile(filepath.Join(dir, "partial"), nil, 0600)
 		return errors.New("failed")
-	})
+	}, nil, nil)
 	if e == nil {
 		t.Fatal("expected failure")
 	}
@@ -90,7 +90,7 @@ func TestMediaRoundTrip(t *testing.T) {
 	if _, e = r.Info(t.Context(), c, server.URL+"/fixture.wav"); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = r.Fetch(t.Context(), c, "download_video", DownloadOptions{URL: server.URL + "/fixture.wav", Container: "mkv"}); e != nil {
+	if _, e = r.fetch(t.Context(), c, "download_video", DownloadOptions{URL: server.URL + "/fixture.wav", Container: "mkv"}, nil); e != nil {
 		t.Fatal(e)
 	}
 }

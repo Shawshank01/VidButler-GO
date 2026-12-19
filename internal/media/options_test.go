@@ -69,7 +69,7 @@ esac
 			t.Run(tt.kind+"/"+path, func(t *testing.T) {
 				options := tt.options
 				options.URL = "https://example.test/" + path
-				result, err := r.Download(t.Context(), Context{Folder: t.TempDir()}, tt.kind, options)
+				result, err := r.DownloadConfirm(t.Context(), Context{Folder: t.TempDir()}, tt.kind, options, nil)
 				if len(result.Files) != 0 || !errors.Is(err, errNoOutput) || Diagnostic(err) != tt.want {
 					t.Fatalf("got files %v and error %v, want %q", result.Files, err, tt.want)
 				}
@@ -125,8 +125,8 @@ func TestInvalidLanguageIsRejectedBeforeLookingUpSubtitles(t *testing.T) {
 	r := Runner{ToolsDir: "relative-tools-dir"}
 	c := Context{}
 	const link, lang = "https://example.test/video", "en,all"
-	_, download := r.Fetch(t.Context(), c, "download_subtitles", DownloadOptions{URL: link, Lang: lang})
-	_, hardsub := r.HardsubResult(t.Context(), c, link, lang, "", "")
+	_, download := r.fetch(t.Context(), c, "download_subtitles", DownloadOptions{URL: link, Lang: lang}, nil)
+	_, hardsub := r.hardsubTrack(t.Context(), c, link, lang, "", "", nil)
 	_, transcript := r.TimedTranscript(t.Context(), c, link, lang)
 	for _, err := range []error{download, hardsub, transcript} {
 		var validation ValidationError
@@ -163,14 +163,14 @@ func TestCancelledStage(t *testing.T) {
 	folder := t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, e := new(Runner).stage(ctx, Context{Folder: folder}, func(dir string) error { cancel(); return os.WriteFile(filepath.Join(dir, "fixture"), nil, 0600) })
+	_, e := new(Runner).stageOutputs(ctx, Context{Folder: folder}, func(dir string) error { cancel(); return os.WriteFile(filepath.Join(dir, "fixture"), nil, 0600) }, nil, nil)
 	files, _ := os.ReadDir(folder)
 	if e == nil || len(files) != 0 {
 		t.Fatal(files, e)
 	}
 }
 func TestCaptionsAndProgress(t *testing.T) {
-	s := captionText("WEBVTT\n\n00:00.000 --> 00:01.000\n<b>hello</b> &amp; goodbye\n")
+	s := string(parseCaptionTranscript("WEBVTT\n\n00:00.000 --> 00:01.000\n<b>hello</b> &amp; goodbye\n", false).Text)
 	if s != "[00:00.000–00:01.000] hello & goodbye\n" {
 		t.Fatal(s)
 	}

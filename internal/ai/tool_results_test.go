@@ -125,7 +125,7 @@ printf 'WEBVTT\n\n00:01.000 --> 00:00:07.500\nCafé\n\n00:04.000 --> 00:06.000\n
 
 func TestMediaToolRequirementsAndEarlyValidation(t *testing.T) {
 	tools := make(map[string]Tool)
-	for _, tool := range MediaTools(&media.Runner{}, media.Context{Folder: t.TempDir()}) {
+	for _, tool := range testMediaTools(&media.Runner{}, media.Context{Folder: t.TempDir()}) {
 		tools[tool.Name] = tool
 	}
 	for _, name := range []string{"get_local_media_info", "reencode_mp4", "extract_audio_from_file", "delete_files"} {
@@ -235,7 +235,7 @@ esac`
 		t.Fatal(err)
 	}
 	const args = `{"url":"https://www.youtube.com/playlist?list=PLaL5TESB8RD0"}`
-	tools := MediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: t.TempDir()})
+	tools := testMediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: t.TempDir()})
 	run := func(ctx context.Context, name string) (any, error) {
 		for _, tool := range tools {
 			if tool.Name == name {

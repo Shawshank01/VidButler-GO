@@ -51,10 +51,10 @@ func TestClassicReencodeCoverFormats(t *testing.T) {
 			}
 			r := new(Runner)
 			c := Context{Folder: folder}
-			if _, err := r.Probe(t.Context(), c, name); err != nil {
+			if _, err := r.probeFile(t.Context(), c, name); err != nil {
 				t.Fatal(err)
 			}
-			output, cover, err := r.ClassicReencode(t.Context(), c, name)
+			output, cover, err := r.reencode(t.Context(), c, name, true, nil)
 			if err != nil || output != "sample.mp4" || cover == nil || cover.Name() != coverName {
 				t.Fatal(output, cover, err)
 			}
@@ -89,20 +89,20 @@ func TestProbeReencodeAndClip(t *testing.T) {
 	}
 	c := Context{Folder: folder}
 	r := new(Runner)
-	metadata, e := r.Probe(t.Context(), c, "sample.mp4")
+	metadata, e := r.probeFile(t.Context(), c, "sample.mp4")
 	if e != nil || !json.Valid(metadata) {
 		t.Fatal(e)
 	}
-	if _, e = r.Reencode(t.Context(), c, "sample.mp4"); e != nil {
+	if _, e = r.ReencodeConversion(t.Context(), c, "sample.mp4"); e != nil {
 		t.Fatal(e)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { http.ServeFile(w, q, src) }))
 	defer srv.Close()
-	files, e := r.Fetch(t.Context(), c, "download_section", DownloadOptions{URL: srv.URL + "/sample.mp4", MediaType: "video", Start: "0.2", End: "1.2"})
+	files, e := r.fetch(t.Context(), c, "download_section", DownloadOptions{URL: srv.URL + "/sample.mp4", MediaType: "video", Start: "0.2", End: "1.2"}, nil)
 	if e != nil || len(files) != 1 {
 		t.Fatal(files, e)
 	}
-	metadata, e = r.Probe(t.Context(), c, files[0])
+	metadata, e = r.probeFile(t.Context(), c, files[0])
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -115,9 +115,9 @@ func TestProbeReencodeAndClip(t *testing.T) {
 		if err != nil || !strings.Contains(string(encoders), "libvpx-vp9") || !strings.Contains(string(encoders), "libopus") {
 			t.Skip("requires VP9 and Opus encoders")
 		}
-		files, err := r.Fetch(t.Context(), c, "download_section", DownloadOptions{
+		files, err := r.fetch(t.Context(), c, "download_section", DownloadOptions{
 			URL: srv.URL + "/sample.mp4", MediaType: "video", Container: "webm", Start: "0.2", End: "1.2",
-		})
+		}, nil)
 		if err != nil || len(files) != 1 || filepath.Ext(files[0]) != ".webm" {
 			t.Fatal(files, err)
 		}

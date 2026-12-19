@@ -13,9 +13,13 @@ import (
 	"github.com/Shawshank01/VidButler-GO/internal/media"
 )
 
+func testMediaTools(r *media.Runner, c media.Context) []Tool {
+	return mediaTools(r, c, nil, nil, 60000, "")
+}
+
 func TestFollowupUsesOnlyAnUnambiguousUserURL(t *testing.T) {
 	var tool Tool
-	for _, candidate := range MediaTools(&media.Runner{}, media.Context{}) {
+	for _, candidate := range testMediaTools(&media.Runner{}, media.Context{}) {
 		if candidate.Name == "download_video" {
 			tool = candidate
 		}
@@ -218,7 +222,7 @@ func TestDeletePlaceholdersRequireAnInferredSelectionAndConfirmation(t *testing.
 	if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	tools := MediaTools(&media.Runner{}, media.Context{Folder: folder})
+	tools := testMediaTools(&media.Runner{}, media.Context{Folder: folder})
 	for _, args := range []string{
 		`{}`, `{"files":[]}`, `{"files":"all"}`, `{"files":"*"}`,
 		`{"files":["ALL"]}`, `{"files":[" * "]}`, `{"file":"all"}`,
@@ -267,7 +271,7 @@ func TestDeleteFilesRejectsNonStringEntriesBeforeConfirmation(t *testing.T) {
 			if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			tools := MediaTools(&media.Runner{}, media.Context{Folder: folder})
+			tools := testMediaTools(&media.Runner{}, media.Context{Folder: folder})
 			args := json.RawMessage(`{"files":["clip.mp4",` + entry + `]}`)
 			provider := chatFunc(func(_ context.Context, history []Message) (Message, error) {
 				last := history[len(history)-1]
@@ -294,7 +298,7 @@ func TestDeleteFilesRejectsNonStringEntriesBeforeConfirmation(t *testing.T) {
 
 func TestMediaArgumentAliasesAndInference(t *testing.T) {
 	tools := make(map[string]Tool)
-	for _, tool := range MediaTools(&media.Runner{}, media.Context{}) {
+	for _, tool := range testMediaTools(&media.Runner{}, media.Context{}) {
 		tools[tool.Name] = tool
 	}
 	for _, tc := range []struct {
@@ -325,7 +329,7 @@ func TestMediaArgumentAliasesAndInference(t *testing.T) {
 }
 
 func TestEmptyDeleteAndTranscriptValidationReachModel(t *testing.T) {
-	tools := MediaTools(&media.Runner{}, media.Context{Folder: t.TempDir()})
+	tools := testMediaTools(&media.Runner{}, media.Context{Folder: t.TempDir()})
 	url := "https://example.test/video"
 	provider := chatFunc(func(_ context.Context, history []Message) (Message, error) {
 		if history[len(history)-1].Role == "user" {

@@ -98,10 +98,6 @@ func (r *Runner) Formats(ctx context.Context, c Context, link string) ([]Format,
 	return m.Formats, e
 }
 
-func (r *Runner) FormatTable(ctx context.Context, c Context, link string) (string, error) {
-	return r.FormatTableConfirm(ctx, c, link, nil)
-}
-
 func (r *Runner) FormatTableConfirm(ctx context.Context, c Context, link string, confirmPlaylist PlaylistConfirmFunc) (string, error) {
 	if !validURL(link) {
 		return "", errors.New("invalid media URL")
@@ -221,14 +217,6 @@ func resolveMediaFile(folder, hint string) (string, error) {
 		return "", ValidationError("No media files were found in the download folder.")
 	}
 	return "", ValidationError(fmt.Sprintf("No matching media file found for %q in the download folder.", hint))
-}
-
-func (r *Runner) Probe(ctx context.Context, c Context, hint string) (json.RawMessage, error) {
-	name, err := resolveMediaFile(c.Folder, hint)
-	if err != nil {
-		return nil, err
-	}
-	return r.probeFile(ctx, c, name)
 }
 
 var errProbeTimeout = errors.New("ffprobe timed out after 15 seconds.")

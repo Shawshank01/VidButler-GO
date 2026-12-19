@@ -17,17 +17,6 @@ import (
 
 var ErrReplaceCancelled = errors.New("replacement cancelled by user")
 
-func (r *Runner) Reencode(ctx context.Context, c Context, name string) (string, error) {
-	out, _, e := r.reencode(ctx, c, name, false, nil)
-	return out, e
-}
-func (r *Runner) ClassicReencode(ctx context.Context, c Context, name string) (string, os.FileInfo, error) {
-	return r.ClassicReencodeConfirm(ctx, c, name, nil)
-}
-func (r *Runner) ClassicReencodeConfirm(ctx context.Context, c Context, name string, confirmReplace func(string) (bool, error)) (string, os.FileInfo, error) {
-	return r.reencode(ctx, c, name, true, confirmReplace)
-}
-
 type ReencodeItemResult struct {
 	Input  string
 	Output string
@@ -118,15 +107,6 @@ func (r *Runner) reencode(ctx context.Context, c Context, name string, replaceOu
 	return files[0], cover, nil
 }
 
-func (r *Runner) Hardsub(ctx context.Context, c Context, link, lang, codec, position string) ([]string, error) {
-	result, err := r.HardsubResult(ctx, c, link, lang, codec, position)
-	return result.Files, err
-}
-
-func (r *Runner) HardsubResult(ctx context.Context, c Context, link, lang, codec, position string) (ClassicFiles, error) {
-	return r.hardsubTrack(ctx, c, link, lang, codec, position, nil)
-}
-
 func (r *Runner) hardsubTrack(ctx context.Context, c Context, link, lang, codec, position string, output *string) (ClassicFiles, error) {
 	track, _, err := r.resolveSubtitle(ctx, c, link, lang)
 	if err != nil {
@@ -152,15 +132,6 @@ func (r *Runner) FFmpegSupportsSubtitles(ctx context.Context) (bool, error) {
 }
 
 var errMissingSubtitlesFilter = errors.New(`hardsubbing requires an FFmpeg build with libass support (missing "subtitles" filter)`)
-
-func (r *Runner) ClassicHardsub(ctx context.Context, c Context, link, lang, kind, codec, position string) ([]string, error) {
-	res, err := r.ClassicHardsubResult(ctx, c, link, lang, kind, codec, position)
-	return res.Files, err
-}
-
-func (r *Runner) ClassicHardsubResult(ctx context.Context, c Context, link, lang, kind, codec, position string) (ClassicFiles, error) {
-	return r.ClassicHardsubConfirm(ctx, c, link, lang, kind, codec, position, nil)
-}
 
 func (r *Runner) ClassicHardsubConfirm(ctx context.Context, c Context, link, lang, kind, codec, position string, confirmReplace func(string) (bool, error)) (ClassicFiles, error) {
 	return r.hardsubResult(ctx, c, link, lang, kind, codec, position, true, confirmReplace, nil)

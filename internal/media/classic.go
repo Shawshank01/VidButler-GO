@@ -28,10 +28,6 @@ type ClassicFiles struct {
 	Output                    string
 }
 
-func (r *Runner) ClassicThumbnail(ctx context.Context, c Context, link string) ([]string, error) {
-	return r.ClassicThumbnailConfirm(ctx, c, link, nil)
-}
-
 func (r *Runner) ClassicThumbnailConfirm(ctx context.Context, c Context, link string, confirmPlaylist PlaylistConfirmFunc) ([]string, error) {
 	if !validURL(link) {
 		return nil, errors.New("invalid thumbnail URL")
@@ -139,10 +135,6 @@ func classicAudioCodec(codec string) string {
 		return "vorbis"
 	}
 	return ""
-}
-
-func (r *Runner) ClassicDownload(ctx context.Context, c Context, link, code string, saveThumbnail bool) (ClassicFiles, error) {
-	return r.ClassicDownloadConfirm(ctx, c, link, code, saveThumbnail, nil)
 }
 
 func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, code string, saveThumbnail bool, confirmPlaylist PlaylistConfirmFunc) (ClassicFiles, error) {

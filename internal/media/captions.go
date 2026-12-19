@@ -358,15 +358,6 @@ func parseCaptionTranscript(data string, rolling bool) CaptionTranscript {
 	return CaptionTranscript{Text: []rune(out.String()), cues: cues}
 }
 
-func captionText(data string) string {
-	return string(parseCaptionTranscript(data, false).Text)
-}
-
-func (r *Runner) Transcript(ctx context.Context, c Context, link, lang string) (string, error) {
-	result, err := r.TimedTranscript(ctx, c, link, lang)
-	return string(result.Text), err
-}
-
 func (r *Runner) TimedTranscript(ctx context.Context, c Context, link, lang string) (CaptionTranscript, error) {
 	lang = strings.TrimSpace(lang)
 	if lang != "" {

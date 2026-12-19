@@ -335,14 +335,6 @@ func (r *Runner) Info(ctx context.Context, c Context, link string) (Info, error)
 	return m.Info, e
 }
 
-// withOutput stages all sidecars privately and publishes a single completed file without overwriting existing files.
-func (r *Runner) withOutput(ctx context.Context, c Context, work func(string) error) (string, error) {
-	files, e := r.stage(ctx, c, work)
-	if e != nil {
-		return "", e
-	}
-	return files[0], nil
-}
 func (r *Runner) Audio(ctx context.Context, c Context, name, format string) (string, error) {
 	if format == "" {
 		format = "best"

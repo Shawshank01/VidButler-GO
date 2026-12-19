@@ -3,7 +3,6 @@ interface Window {
     LogClassification: {
         isProgressLine(line: string): boolean;
         isExtractorOrNoiseLine(line: string): boolean;
-        shouldSuppressLogLine(line: string): boolean;
     };
     MarkdownLite?: {
         isSafeUrl(url: string): boolean;

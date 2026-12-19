@@ -8,7 +8,7 @@ import (
 )
 
 func TestToolBoundary(t *testing.T) {
-	tools := MediaTools(&media.Runner{}, media.Context{})
+	tools := testMediaTools(&media.Runner{}, media.Context{})
 	names := map[string]bool{}
 	for _, tool := range tools {
 		if names[tool.Name] {

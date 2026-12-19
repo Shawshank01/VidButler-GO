@@ -53,7 +53,7 @@ func (d *Desktop) context() (media.Context, error) {
 	return backend.MediaContext(p), e
 }
 func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
-	readOnly := q.Action == "formats" || q.Action == "format-info" || q.Action == "subtitles"
+	readOnly := q.Action == "formats" || q.Action == "subtitles"
 	ctx, owner, finish, e := d.startTask(ctx, false, readOnly)
 	if e != nil {
 		return nil, e
@@ -87,15 +87,6 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 	switch q.Action {
 	case "formats":
 		text, e = r.FormatTableConfirm(ctx, c, q.URL, playlistConfirm)
-	case "format-info":
-		var formats []media.Format
-		formats, e = r.Formats(ctx, c, q.URL)
-		for _, f := range formats {
-			if f.Code == q.Format {
-				text = strings.Join([]string{f.Extension, f.Audio, f.Video}, "\t")
-				break
-			}
-		}
 	case "subtitles":
 		tracks, e := r.ClassicTracks(ctx, c, q.URL)
 		if e != nil {
