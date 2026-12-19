@@ -157,7 +157,9 @@ func TestThinkingFallbackHasItsOwnTransientRetry(t *testing.T) {
 func TestRedirectNeverForwardsKey(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("followed credentialed redirect") }))
 	defer target.Close()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, 307) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
 	defer srv.Close()
 	c, _ := NewClient("cohere", settings.Config{}, "private-fixture")
 	c.endpoint = srv.URL

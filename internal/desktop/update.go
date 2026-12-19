@@ -146,7 +146,7 @@ func versionTag(version string) string { return "v" + strings.TrimPrefix(version
 
 func (u *appUpdates) latestRelease(ctx context.Context) (string, string, error) {
 	if !semver.IsValid(versionTag(u.current)) {
-		return "", "", errors.New("The running build has an invalid version.")
+		return "", "", errors.New("the running build has an invalid version")
 	}
 	release, err := fetchGitHubRelease(ctx, u.client, u.endpoint)
 	notes, _ := macUpdateNotes(release.Body)
@@ -168,21 +168,21 @@ func fetchGitHubRelease(ctx context.Context, client *http.Client, address string
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return githubRelease{}, errors.New("Could not reach GitHub Releases.")
+		return githubRelease{}, errors.New("could not reach GitHub Releases")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return githubRelease{}, errors.New("GitHub did not return a public release for VidButler-GO.")
+		return githubRelease{}, errors.New("no public release found for VidButler-GO on GitHub")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return githubRelease{}, fmt.Errorf("GitHub Releases returned HTTP %d.", resp.StatusCode)
+		return githubRelease{}, fmt.Errorf("unexpected HTTP status %d from GitHub Releases", resp.StatusCode)
 	}
 	var release githubRelease
 	const maxRelease = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxRelease+1))
 	if err != nil || len(data) > maxRelease || json.Unmarshal(data, &release) != nil ||
 		release.Draft || release.Prerelease || !semver.IsValid(versionTag(release.Tag)) {
-		return githubRelease{}, errors.New("GitHub did not return valid release information.")
+		return githubRelease{}, errors.New("invalid release information from GitHub")
 	}
 	return release, nil
 }

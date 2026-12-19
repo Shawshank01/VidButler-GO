@@ -48,18 +48,24 @@ func seconds(s string) (float64, error) {
 	}
 	return total, nil
 }
-func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
-	if !validURL(o.URL) {
-		return nil, ValidateURL(o.URL)
+func (o DownloadOptions) sourceArgs(c Context) ([]string, error) {
+	if err := ValidateURL(o.URL); err != nil {
+		return nil, err
 	}
-	a, e := c.options()
-	if e != nil {
-		return nil, e
+	a, err := c.options()
+	if err != nil {
+		return nil, err
 	}
 	if o.Playlist {
-		a = append(a, "--yes-playlist")
-	} else {
-		a = append(a, "--playlist-items", "1")
+		return append(a, "--yes-playlist"), nil
+	}
+	return append(a, "--playlist-items", "1"), nil
+}
+
+func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
+	a, err := o.sourceArgs(c)
+	if err != nil {
+		return nil, err
 	}
 	const titleTemplate = "%(title).140B [%(id).40B]"
 	clip := kind == "download_section"
@@ -168,12 +174,6 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 		}
 	case "download_thumbnail":
 		a = append(a, "--write-thumbnail", "--skip-download")
-	case "download_subtitles":
-		if err := ValidateLang(o.Lang); err != nil {
-			return nil, err
-		}
-		a = append(a, youtubeSubtitleArgs(o.URL)...)
-		a = append(a, "--write-subs", "--write-auto-subs", "--sub-langs", "^"+o.Lang+"$", "--skip-download", "--convert-subs", "vtt")
 	default:
 		return nil, errors.New("unknown media operation")
 	}
@@ -218,28 +218,16 @@ func (r *Runner) DownloadConfirm(ctx context.Context, c Context, kind string, o 
 
 func (r *Runner) fetch(ctx context.Context, c Context, kind string, o DownloadOptions, reused *[]string) ([]string, error) {
 	o.URL = strings.TrimSpace(o.URL)
-	var track Track
 	if kind == "download_subtitles" {
 		if err := ValidateURL(o.URL); err != nil {
 			return nil, err
 		}
-		var err error
-		track, c, err = r.resolveSubtitle(ctx, c, o.URL, o.Lang)
+		track, subCtx, err := r.resolveSubtitle(ctx, c, o.URL, o.Lang)
 		if err != nil {
 			return nil, err
 		}
 		o.Lang = track.Code
-		unusedFlag := "--write-auto-subs"
-		if track.Type == "auto-original" {
-			unusedFlag = "--write-subs"
-		}
-		return r.saveSubtitleWithFallback(ctx, c, o.URL, o.Lang, func(ctxOpts Context) ([]string, error) {
-			args, err := o.flags(kind, ctxOpts)
-			if err != nil {
-				return nil, err
-			}
-			return slices.DeleteFunc(args, func(arg string) bool { return arg == unusedFlag }), nil
-		}, false, reused)
+		return r.saveSubtitleWithFallback(ctx, subCtx, o, track.Type, false, reused)
 	}
 	a, e := o.flags(kind, c)
 	if e != nil {
@@ -248,11 +236,18 @@ func (r *Runner) fetch(ctx context.Context, c Context, kind string, o DownloadOp
 	if kind == "download_section" {
 		return r.clip(ctx, c, o, a, reused)
 	}
-	files, err := r.stageDownload(ctx, c, func(dir string) error { _, e := r.run(ctx, "yt-dlp", dir, a); return e }, nil, nil, reused)
+	files, err := r.stageYTDLP(ctx, c, a, reused)
 	if kind == "download_thumbnail" && errors.Is(err, errNoOutput) {
 		return nil, &diagnosticError{tool: "yt-dlp", detail: "yt-dlp reported no saved thumbnail file.", cause: err}
 	}
 	return files, err
+}
+
+func (r *Runner) stageYTDLP(ctx context.Context, c Context, args []string, reused *[]string) ([]string, error) {
+	return r.stageDownload(ctx, c, func(dir string) error {
+		_, err := r.run(ctx, "yt-dlp", dir, args)
+		return err
+	}, nil, nil, reused)
 }
 
 var errNoOutput = errors.New("no file produced")
@@ -269,6 +264,9 @@ func (r *Runner) stageDownload(ctx context.Context, c Context, work func(string)
 }
 
 func (r *Runner) stageFiles(ctx context.Context, c Context, work func(string) error, publishFiles func(*os.Root, string, []os.DirEntry) ([]string, error)) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !r.mu.TryLock() {
 		return nil, errors.New("a media operation is already running")
 	}
@@ -283,10 +281,11 @@ func (r *Runner) stageFiles(ctx context.Context, c Context, work func(string) er
 		return nil, e
 	}
 	defer os.RemoveAll(dir)
-	if e = work(dir); e != nil {
-		return nil, e
+	e = work(dir)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	if e = ctx.Err(); e != nil {
+	if e != nil {
 		return nil, e
 	}
 	files, e := os.ReadDir(dir)

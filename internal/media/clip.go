@@ -176,11 +176,11 @@ func (r *Runner) probeClipStream(ctx context.Context, c Context, o DownloadOptio
 	if ctx.Err() != nil {
 		return nil
 	}
-	probeArgs, err := c.options()
+	probeArgs, err := o.sourceArgs(c)
 	if err != nil {
 		return nil
 	}
-	probeArgs = append(probeArgs, "--playlist-items", "1", "--skip-download", "-j", "--no-warnings")
+	probeArgs = append(probeArgs, "--skip-download", "-j", "--no-warnings")
 	probeArgs = append(probeArgs, extractFormatSelectionArgs(base)...)
 	probeArgs = append(probeArgs, "--", o.URL)
 
@@ -236,15 +236,14 @@ func (r *Runner) clip(ctx context.Context, c Context, o DownloadOptions, base []
 			if vt {
 				output = append(output, "-c:v", "h264_videotoolbox", "-allow_sw", "1")
 			}
+			audio := "aac"
 			if at {
-				output = append(output, "-c:a", "aac_at", "-aac_at_mode", "cvbr")
-			} else {
-				output = append(output, "-c:a", "aac")
+				audio = "aac_at"
 			}
-			output = append(output, "-b:a", "128k", "-f", "mp4")
+			output = append(appendAACArgs(output, audio), "-f", "mp4")
 		}
 		args := append([]string{"--downloader-args", "ffmpeg_o:" + strings.Join(output, " ")}, base...)
-		files, e := r.stageDownload(ctx, c, func(dir string) error { _, e := r.run(ctx, "yt-dlp", dir, args); return e }, nil, nil, reused)
+		files, e := r.stageYTDLP(ctx, c, args, reused)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

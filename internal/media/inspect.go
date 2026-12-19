@@ -219,14 +219,14 @@ func resolveMediaFile(folder, hint string) (string, error) {
 	return "", ValidationError(fmt.Sprintf("No matching media file found for %q in the download folder.", hint))
 }
 
-var errProbeTimeout = errors.New("ffprobe timed out after 15 seconds.")
+var errProbeTimeout = errors.New("ffprobe timed out after 15 seconds")
 
 func (r *Runner) runProbe(ctx context.Context, input *os.File, args []string) ([]byte, error) {
 	probeCtx, cancel := context.WithTimeoutCause(ctx, 15*time.Second, errProbeTimeout)
 	defer cancel()
 	data, err := r.run(probeCtx, "ffprobe", "", append(inputArgs(), args...), input)
 	if errors.Is(err, context.DeadlineExceeded) && context.Cause(probeCtx) == errProbeTimeout {
-		return nil, &diagnosticError{tool: "ffprobe", detail: errProbeTimeout.Error(), cause: err}
+		return nil, &diagnosticError{tool: "ffprobe", detail: errProbeTimeout.Error() + ".", cause: err}
 	}
 	return data, err
 }

@@ -24,6 +24,7 @@ type view = map[string]any
 var errOperationBusy = errors.New("another operation is running")
 
 type activeTask struct {
+	ctx      context.Context
 	window   application.Window
 	cancel   context.CancelFunc
 	ai       bool
@@ -31,6 +32,7 @@ type activeTask struct {
 }
 
 type pendingApproval struct {
+	stop    func() bool
 	id      string
 	ctx     context.Context
 	resolve func(string)
@@ -80,7 +82,7 @@ func (d *Desktop) startTask(ctx context.Context, isAI, query bool) (context.Cont
 		return nil, nil, nil, errOperationBusy
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	t := &activeTask{window: w, cancel: cancel, ai: isAI}
+	t := &activeTask{ctx: ctx, window: w, cancel: cancel, ai: isAI}
 	if query {
 		if d.queries == nil {
 			d.queries = make(map[uint]*activeTask)
@@ -163,6 +165,7 @@ func (d *Desktop) takeApproval(w application.Window, id string) *pendingApproval
 		if t != nil && t.window.ID() == w.ID() && t.approval != nil && t.approval.id == id {
 			approval := t.approval
 			t.approval = nil
+			approval.stop()
 			return approval
 		}
 	}
@@ -198,14 +201,14 @@ func (d *Desktop) registerApproval(wait context.Context, t *activeTask, resolve 
 		return wait.Err()
 	}
 	t.approval = approval
-	d.mu.Unlock()
-	context.AfterFunc(wait, func() {
+	approval.stop = context.AfterFunc(wait, func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if t.approval == approval {
 			t.approval = nil
 		}
 	})
+	d.mu.Unlock()
 	emitConfirm(approval.id)
 	return nil
 }
@@ -249,7 +252,7 @@ func (d *Desktop) confirmClassicChoice(ctx context.Context, owner *activeTask, p
 	case <-ctx.Done():
 		return "", ctx.Err()
 	case choice := <-answer:
-		return choice, nil
+		return choice, ctx.Err()
 	}
 }
 
@@ -287,7 +290,7 @@ func (d *Desktop) progress(s string) {
 	d.mu.Lock()
 	t := d.task
 	d.mu.Unlock()
-	if t == nil {
+	if t == nil || t.ctx.Err() != nil {
 		return
 	}
 

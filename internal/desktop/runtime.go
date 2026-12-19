@@ -22,24 +22,24 @@ func runtimeBoundary(next http.Handler) http.Handler {
 		if origin != "" {
 			u, e := url.Parse(origin)
 			if e != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
-				http.Error(w, "untrusted origin", 403)
+				http.Error(w, "untrusted origin", http.StatusForbidden)
 				return
 			}
 		}
 		if r.Method != "POST" || r.URL.RawQuery != "" || r.Header.Get("x-wails-window-name") != "vidbutler" || r.Header.Get("x-wails-chunk-id") != "" {
-			http.Error(w, "unsupported runtime request", 403)
+			http.Error(w, "unsupported runtime request", http.StatusForbidden)
 			return
 		}
 		body, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 128<<10))
 		if e != nil {
-			http.Error(w, "invalid request", 400)
+			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
 		var op struct {
 			Object *int `json:"object"`
 		}
 		if json.Unmarshal(body, &op) != nil || op.Object == nil || (*op.Object != 0 && *op.Object != 10) {
-			http.Error(w, "unsupported runtime operation", 403)
+			http.Error(w, "unsupported runtime operation", http.StatusForbidden)
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))

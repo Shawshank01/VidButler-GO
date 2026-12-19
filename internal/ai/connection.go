@@ -85,7 +85,7 @@ func (c *Client) TestConnection(ctx context.Context) (string, error) {
 				return fmt.Sprintf("Connected to Cohere. Model %q supports chat.", c.model), nil
 			}
 		}
-		return "", fmt.Errorf("Cohere model %q does not support chat", c.model)
+		return "", fmt.Errorf("model %q does not support Cohere chat", c.model)
 	case "gemini":
 		return fmt.Sprintf("Connected to Gemini using %s.", c.model), nil
 	case "ollama":
@@ -95,7 +95,7 @@ func (c *Client) TestConnection(ctx context.Context) (string, error) {
 				return fmt.Sprintf("Connected to Ollama. Model %q is available.", c.model), nil
 			}
 		}
-		return "", fmt.Errorf("Ollama is running, but model %q is not installed", c.model)
+		return "", fmt.Errorf("model %q is not installed on the running Ollama server", c.model)
 	case "vertex-ai":
 		if _, ok := v["totalTokens"].(float64); !ok {
 			return "", invalid

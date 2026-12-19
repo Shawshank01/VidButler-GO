@@ -138,9 +138,6 @@ func (r *Runner) ClassicHardsubConfirm(ctx context.Context, c Context, link, lan
 }
 
 func (r *Runner) hardsubResult(ctx context.Context, c Context, link, lang, kind, codec, position string, replace bool, confirmReplace func(string) (bool, error), output *string) (ClassicFiles, error) {
-	if !language.MatchString(lang) || !validURL(link) {
-		return ClassicFiles{}, errors.New("invalid subtitle or URL")
-	}
 	if codec == "" {
 		codec = "h264"
 	}
@@ -150,7 +147,8 @@ func (r *Runner) hardsubResult(ctx context.Context, c Context, link, lang, kind,
 	if position != "" && position != "bottom" && position != "top" {
 		return ClassicFiles{}, errors.New("invalid subtitle position")
 	}
-	a, e := subtitleArgs(c, link, lang, kind)
+	opts := DownloadOptions{URL: link, Lang: lang}
+	a, e := opts.subtitleArgs(c, kind)
 	if e != nil {
 		return ClassicFiles{}, e
 	}
@@ -172,12 +170,12 @@ func (r *Runner) hardsubResult(ctx context.Context, c Context, link, lang, kind,
 		pinned = &original
 	}
 	files, err := r.stageFiles(ctx, c, func(dir string) error {
-		selection, e := c.options()
+		selection, e := opts.sourceArgs(c)
 		if e != nil {
 			return e
 		}
 		selection = append(selection, youtubeSubtitleArgs(link)...)
-		selection = append(selection, "--playlist-items", "1", "-f", "bestvideo+bestaudio/best")
+		selection = append(selection, "-f", "bestvideo+bestaudio/best")
 		return r.forEachClassicEntry(ctx, selection, link, func(name, info string) error {
 			return r.hardsubEntry(ctx, c, dir, link, name, info, lang, kind, codec, position, a, pinned, confirmReplace, &existing, &finished)
 		})
@@ -282,7 +280,7 @@ func (r *Runner) hardsubEntry(ctx context.Context, c Context, dir, link, name, i
 	if video != "" && sub == "" && isYouTubeURL(link) && c.Browser != "" {
 		noCookies := c
 		noCookies.Browser = ""
-		if subArgs, subErr := subtitleArgs(noCookies, link, lang, kind); subErr == nil {
+		if subArgs, subErr := (DownloadOptions{URL: link, Lang: lang}).subtitleArgs(noCookies, kind); subErr == nil {
 			if _, subRunErr := r.run(ctx, "yt-dlp", dir, append(subArgs, "--skip-download", "--", link)); subRunErr != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -373,6 +371,14 @@ func existingConversionOutput(root *os.Root, name string) (os.FileInfo, error) {
 	return st, nil
 }
 
+func appendAACArgs(args []string, encoder string) []string {
+	args = append(args, "-c:a", encoder, "-b:a", "128k")
+	if encoder == "aac_at" {
+		args = append(args, "-aac_at_mode", "cvbr")
+	}
+	return args
+}
+
 func (r *Runner) encodeClassic(ctx context.Context, dir string, input *os.File, out, art, sub, codec, position string) error {
 	data, e := r.runProbe(ctx, input, []string{"-select_streams", "V:0", "-show_entries", "stream=width,height:format=duration", "-of", "json"})
 	if e != nil {
@@ -449,10 +455,7 @@ func (r *Runner) encodeClassic(ctx context.Context, dir string, input *os.File, 
 			a = append(a, "-filter:v:0", filter, "-c:v:0", enc, "-tag:v:0", videoTag, "-b:v:0", bitrate)
 			a = append(a, "-abort_on", "empty_output_stream")
 		}
-		a = append(a, "-c:a", audio, "-b:a", "128k")
-		if audio == "aac_at" {
-			a = append(a, "-aac_at_mode", "cvbr")
-		}
+		a = appendAACArgs(a, audio)
 		if art != "" {
 			a = append(a, "-map", "1:v:0", "-c:v:1", coverEncoder, "-disposition:v:1", "attached_pic")
 		}

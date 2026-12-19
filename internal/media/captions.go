@@ -136,7 +136,7 @@ func (r *Runner) caption(ctx context.Context, c Context, link, lang, dir string)
 		return Track{}, unavailableTrack(lang, append(manual, auto...))
 	}
 	runCaption := func(ctxOpts Context) error {
-		args, argErr := subtitleArgs(ctxOpts, link, track.Code, track.Type)
+		args, argErr := (DownloadOptions{URL: link, Lang: track.Code}).subtitleArgs(ctxOpts, track.Type)
 		if argErr != nil {
 			return argErr
 		}

@@ -18,7 +18,7 @@ func TestDownloadValidation(t *testing.T) {
 			t.Fatal(o)
 		}
 	}
-	if _, e := (DownloadOptions{URL: u, Lang: "en,all"}).flags("download_subtitles", c); e == nil {
+	if _, e := (DownloadOptions{URL: u, Lang: "en,all"}).subtitleArgs(c, "manual"); e == nil {
 		t.Fatal("language accepted")
 	}
 	if _, e := (DownloadOptions{URL: u, Height: 1440, FormatCode: "313+140"}).flags("download_video", c); !errors.Is(e, ErrFormatResolutionConflict) {
@@ -233,5 +233,50 @@ func TestRollingCaptionsDeduplicateOnlyAdjacentCues(t *testing.T) {
 	}
 	if got := string(parseCaptionTranscript(input, false).Text); got != "[00:01.000–00:02.000] first second\n[00:02.000–00:03.000] first second\n[00:03.000–00:04.000] second third\n[00:09.000–00:10.000] second third\n" {
 		t.Fatal(got)
+	}
+}
+
+func TestSubtitleSelectionArgs(t *testing.T) {
+	o := DownloadOptions{URL: "https://example.test/video", Lang: "zh-Hans"}
+	for _, tc := range []struct {
+		kind, flag, other string
+		playlist          bool
+	}{
+		{"manual", "--write-subs", "--write-auto-subs", false},
+		{"auto-original", "--write-auto-subs", "--write-subs", true},
+	} {
+		o.Playlist = tc.playlist
+		args, err := o.subtitleArgs(Context{}, tc.kind)
+		if err != nil || slices.Contains(args, tc.other) || !slices.Contains(args, tc.flag) || !slices.Contains(args, "^zh-Hans$") ||
+			slices.Contains(args, "--yes-playlist") != tc.playlist || slices.Contains(args, "--playlist-items") == tc.playlist {
+			t.Fatalf("%s: %v, %v", tc.kind, args, err)
+		}
+	}
+	if _, err := o.subtitleArgs(Context{}, "unknown"); err == nil {
+		t.Fatal("accepted unknown track type")
+	}
+}
+
+func TestAACEncoderArgs(t *testing.T) {
+	for _, encoder := range []string{"aac", "libfdk_aac", "aac_at"} {
+		want := []string{"-c:a", encoder, "-b:a", "128k"}
+		if encoder == "aac_at" {
+			want = append(want, "-aac_at_mode", "cvbr")
+		}
+		if got := appendAACArgs(nil, encoder); !slices.Equal(got, want) {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestStageAlreadyCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := new(Runner).stageOutputs(ctx, Context{Folder: t.TempDir()}, func(string) error {
+		t.Fatal("started canceled operation")
+		return nil
+	}, nil, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
 	}
 }

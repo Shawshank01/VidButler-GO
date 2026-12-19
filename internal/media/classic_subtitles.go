@@ -132,9 +132,9 @@ func (r *Runner) ClassicTracks(ctx context.Context, c Context, link string) ([]C
 	m, _, e := r.subtitleMetadata(ctx, c, link)
 	return classicTracks(m), e
 }
-func subtitleArgs(c Context, link, lang, kind string) ([]string, error) {
-	if !validURL(link) || !language.MatchString(lang) {
-		return nil, errors.New("invalid subtitle or URL")
+func (o DownloadOptions) subtitleArgs(c Context, kind string) ([]string, error) {
+	if err := ValidateLang(o.Lang); err != nil {
+		return nil, err
 	}
 	flag := "--write-subs"
 	switch kind {
@@ -144,12 +144,12 @@ func subtitleArgs(c Context, link, lang, kind string) ([]string, error) {
 	default:
 		return nil, errors.New("invalid subtitle type")
 	}
-	a, e := c.options()
-	if e != nil {
-		return nil, e
+	a, err := o.sourceArgs(c)
+	if err != nil {
+		return nil, err
 	}
-	a = append(a, youtubeSubtitleArgs(link)...)
-	return append(a, "--playlist-items", "1", flag, "--sub-langs", "^"+lang+"$", "--convert-subs", "vtt"), nil
+	a = append(a, youtubeSubtitleArgs(o.URL)...)
+	return append(a, flag, "--sub-langs", "^"+o.Lang+"$", "--convert-subs", "vtt"), nil
 }
 
 func shouldRetrySubtitleWithoutCookies(c Context, link string, err error) bool {
@@ -157,24 +157,25 @@ func shouldRetrySubtitleWithoutCookies(c Context, link string, err error) bool {
 		(errors.Is(err, ErrSubtitleUnavailable) || errors.Is(err, ErrSubtitleNotSaved))
 }
 
-func (r *Runner) saveSubtitleWithFallback(ctx context.Context, c Context, link, lang string, buildArgs func(Context) ([]string, error), allowRefresh bool, reused *[]string) ([]string, error) {
-	args, err := buildArgs(c)
-	if err != nil {
-		return nil, err
+func (r *Runner) saveSubtitleWithFallback(ctx context.Context, c Context, o DownloadOptions, kind string, allowRefresh bool, reused *[]string) ([]string, error) {
+	save := func(opts Context) ([]string, error) {
+		args, err := o.subtitleArgs(opts, kind)
+		if err != nil {
+			return nil, err
+		}
+		return r.saveSubtitle(ctx, opts, o.Lang, append(args, "--skip-download", "--", o.URL), allowRefresh, reused)
 	}
-	files, err := r.saveSubtitle(ctx, c, lang, args, allowRefresh, reused)
-	if !shouldRetrySubtitleWithoutCookies(c, link, err) {
+	files, err := save(c)
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if !shouldRetrySubtitleWithoutCookies(c, o.URL, err) {
 		return files, err
 	}
-	noCookies := c
-	noCookies.Browser = ""
-	fallbackArgs, argErr := buildArgs(noCookies)
-	if argErr != nil {
-		return nil, err
-	}
-	fallbackFiles, fallbackErr := r.saveSubtitle(ctx, noCookies, lang, fallbackArgs, allowRefresh, reused)
+	c.Browser = ""
+	fallback, fallbackErr := save(c)
 	if fallbackErr == nil {
-		return fallbackFiles, nil
+		return fallback, nil
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -183,13 +184,7 @@ func (r *Runner) saveSubtitleWithFallback(ctx context.Context, c Context, link, 
 }
 
 func (r *Runner) ClassicSubtitle(ctx context.Context, c Context, link, lang, kind string) ([]string, error) {
-	return r.saveSubtitleWithFallback(ctx, c, link, lang, func(ctxOpts Context) ([]string, error) {
-		a, e := subtitleArgs(ctxOpts, link, lang, kind)
-		if e != nil {
-			return nil, e
-		}
-		return append(a, "--skip-download", "--", link), nil
-	}, true, nil)
+	return r.saveSubtitleWithFallback(ctx, c, DownloadOptions{URL: link, Lang: lang}, kind, true, nil)
 }
 
 func (r *Runner) saveSubtitle(ctx context.Context, c Context, lang string, args []string, allowRefresh bool, reused *[]string) ([]string, error) {

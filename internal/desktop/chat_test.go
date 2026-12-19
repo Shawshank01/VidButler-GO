@@ -221,3 +221,26 @@ func TestConnectionRedactsStoredAndTypedKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestProgressStopsWhenOwnerCloses(t *testing.T) {
+	d := &Desktop{}
+	var events int
+	owner := chatTestWindow{queryTestWindow: queryTestWindow{id: 1}, onEvent: func(*application.CustomEvent) { events++ }}
+	ctx := context.WithValue(t.Context(), application.WindowKey, owner)
+	_, _, finish, err := d.begin(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	if d.cancelWindow(queryTestWindow{id: 2}) {
+		t.Fatal("unrelated window canceled task")
+	}
+	d.progress("running")
+	if !d.cancelWindow(owner) {
+		t.Fatal("owner failed to cancel task")
+	}
+	d.progress("late")
+	if events != 1 {
+		t.Fatalf("got %d progress events, want 1", events)
+	}
+}
