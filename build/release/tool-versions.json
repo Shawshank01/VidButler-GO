@@ -33,8 +33,8 @@
         "sha256": "96d071a7efe3104f3aab665ea4cfd7be8268a9b0e1ecdb4648b0108da91dd909"
       },
       "ffmpeg": {
-        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-17-12-44/ffmpeg-n9.1-54-gc04ebf51dc-linux64-gpl-9.1.tar.xz",
-        "sha256": "a1ca783619386ba677bc751b77d3835588e7f8a501004ca20d3fb241f8c9d3e6"
+        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-18-12-47/ffmpeg-n9.1-55-g7b14643730-linux64-gpl-9.1.tar.xz",
+        "sha256": "9932eca5825b9d43d00e653fe17f249c3aa6730ff8e0c3dfb17273de10f7e66b"
       },
       "appimagetool": {
         "url": "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage",
@@ -51,8 +51,8 @@
         "sha256": "038787cef2029b4c8260abfea17bbfd7b7af2d62e023d4d629d0006848c36df1"
       },
       "ffmpeg": {
-        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-17-12-44/ffmpeg-n9.1-54-gc04ebf51dc-linuxarm64-gpl-9.1.tar.xz",
-        "sha256": "4d4aea8b6fd60129d610cc35db1de624ead05fc1f4d9cb50952df9c09fcb1d8a"
+        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-18-12-47/ffmpeg-n9.1-55-g7b14643730-linuxarm64-gpl-9.1.tar.xz",
+        "sha256": "1910903e838384b07db291938721173db46171a6df8a3b2d89cc2717081464e9"
       },
       "appimagetool": {
         "url": "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage",
@@ -69,8 +69,8 @@
         "sha256": "efdeb5d780faba02b4af2dddaaae6b360c188f97f0e43774df56e0240b7aeade"
       },
       "ffmpeg": {
-        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-17-12-44/ffmpeg-n9.1-54-gc04ebf51dc-win64-gpl-9.1.zip",
-        "sha256": "2de2a51d93a7379c41c71b55397342415a4934b28599e8781797ede58ead6dd6"
+        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-18-12-47/ffmpeg-n9.1-55-g7b14643730-win64-gpl-9.1.zip",
+        "sha256": "b626f16e52fa370bd65dea03f2dd1e92bd25dc576d284416a7cdad56f2a11522"
       }
     },
     "windows-arm64": {
@@ -83,8 +83,8 @@
         "sha256": "ff26a561821d20dde72a982a69d5db2dfc70cec75abdfdf620666f4f076d9d41"
       },
       "ffmpeg": {
-        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-17-12-44/ffmpeg-n9.1-54-gc04ebf51dc-winarm64-gpl-9.1.zip",
-        "sha256": "541f02eb5add7db4edccc92e983c3ac49d0697cb24f78a6e5cf78d8b0ca8aa6a"
+        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-18-12-47/ffmpeg-n9.1-55-g7b14643730-winarm64-gpl-9.1.zip",
+        "sha256": "fbac09b867a4ff25b3a6cdf694a00255038a43df0bbcf077c6ec336beef65149"
       }
     }
   },
