@@ -159,13 +159,18 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 	}
 	var f Format
 	if code != "" {
-		a = append(a, "--format="+code)
 		if exactFormat.MatchString(code) {
 			f, e = r.classicFormat(ctx, c, link, code)
 			if e != nil {
 				return result, e
 			}
+			// yt-dlp treats bare "webm" as a video extension even when
+			// the advertised format ID belongs to an audio-only stream.
+			if code == "webm" && f.Video == "none" {
+				code = "b*[format_id=webm]"
+			}
 		}
+		a = append(a, "--format="+code)
 	}
 	selection := slices.Clone(a)
 	audio := ""

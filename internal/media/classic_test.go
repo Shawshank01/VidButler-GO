@@ -233,7 +233,11 @@ func TestClassicWorkflows(t *testing.T) {
 	for _, path := range []string{"/Caf%C3%A9%20example.mp4", "/video.mp4"} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, q *http.Request) { http.ServeFile(w, q, video) })
 	}
-	mux.HandleFunc("/audio.webm", func(w http.ResponseWriter, q *http.Request) { http.ServeFile(w, q, webm) })
+	mux.HandleFunc("/audio.webm", func(w http.ResponseWriter, q *http.Request) {
+		// Avoid relying on the host's MIME database for audio-only WebM.
+		w.Header().Set("Content-Type", "audio/webm")
+		http.ServeFile(w, q, webm)
+	})
 	mux.HandleFunc("/cover.jpg", func(w http.ResponseWriter, q *http.Request) { http.ServeFile(w, q, jpg) })
 	mux.HandleFunc("/video.html", func(w http.ResponseWriter, q *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
