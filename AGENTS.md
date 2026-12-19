@@ -11,10 +11,11 @@ User-facing installation and usage belong in [README.md](README.md).
 | `main.go` | Embeds the frontend and build configuration, selects the app profile and bundled tool directory, and starts Wails. |
 | `frontend/src/` | Classic and AI interfaces, desktop bridge, and localization catalog. |
 | `frontend/bindings/` | Generated Wails service bindings. Regenerate through the Wails tasks when a bound method changes. |
-| `internal/desktop/` | Native window and update lifecycle, file dialogs, and service methods exposed to the renderer. |
+| `internal/desktop/` | Native windows, updates, file dialogs, and Wails services. See `tasks.go` for ownership and cancellation, `approvals.go` for confirmations, `chat.go` for AI chat, and `preferences.go` for settings and credentials. |
 | `internal/backend/` | Coordinates preferences, the AI session, and media operations. |
 | `internal/ai/` | Agent loop, provider adapters, argument normalization, and tool definitions. |
-| `internal/media/` | yt-dlp and FFmpeg commands, media inspection, downloads, and conversion. |
+| `internal/media/` | yt-dlp and FFmpeg commands, downloads, and conversion. See `inspect.go` for metadata and formats and `classic_playlist.go` for playlist detection and confirmation. |
+| `internal/logging/` | Redacts secrets from diagnostic messages. |
 | `internal/settings/` | Validates and persists preferences. Stores API keys through the operating system’s credential store. |
 | `build/release/` | Tool version pins, package assembly and verification, Homebrew cask template, and Partner Center submission. |
 
@@ -27,17 +28,36 @@ builds use the same per-user profile.
 ## Development and verification
 
 Use the Go version in `go.mod`, Node.js 24, the pnpm version pinned in
-`frontend/package.json`, and the Wails CLI version used by CI. Linux native
+`frontend/package.json`, and the Wails CLI version pinned in the
+[packaging workflow](.github/workflows/release.yml). Linux native
 builds use the GTK4 and WebKitGTK 6 development libraries. macOS native builds
 use the Xcode command line tools.
 
-Run these checks from the repository root.
+Run these checks from the repository root. Build the frontend first because
+`main.go` embeds `frontend/dist`. Put `yt-dlp`, `ffmpeg`, and `ffprobe` on
+`PATH` for the media integration tests. Some tests skip when tools are missing.
 
 ```sh
 pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend run build
 go test ./...
-node --test test/microsoft-store-submission.test.mjs
+node --test test/*.test.mjs
+```
+
+[Code checks](.github/workflows/ci.yml) runs on pull requests, pushes to
+`main`, and manual dispatches. It also runs Go vet, Staticcheck, and the Go
+suite with race detection on Ubuntu 24.04. A local `wails3 dev` build only
+compiles files for the host platform.
+
+To reproduce the Go checks on headless Linux x64, install the native build
+dependencies listed in the workflow plus `unzip`, `xvfb`, and `xauth`, then
+run these commands after building the frontend.
+
+```sh
+go vet ./...
+go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+node build/release/media-tools.mjs prepare linux-amd64
+PATH="$PWD/build-tools/linux-amd64:$PATH" xvfb-run -a go test -race ./...
 ```
 
 The native smoke test opens a real Wails window with a temporary profile. Run
@@ -76,7 +96,7 @@ node build/release/update-tool-versions.mjs --check
 
 ## Publish a GitHub release
 
-1. Run **Actions → Package VidButler** on `main`. Enter `patch`, `minor`,
+1. Run **Actions → 01 Package VidButler** on `main`. Enter `patch`, `minor`,
    `major`, or an exact version such as `6.1.0` (or `none` to build the
    current version without bumping). It bumps and commits the version files on
    `main`, checks release availability, and builds x64 and ARM64 packages on
@@ -95,7 +115,7 @@ gh workflow run release.yml --ref main -f version=patch
 gh workflow run distribute.yml --ref main -f build_run_id=RUN_ID -f destination=github-draft
 ```
 
-**Package VidButler** uses `build/release/package.mjs bump-version` when a
+**01 Package VidButler** uses `build/release/package.mjs bump-version` when a
 version bump is requested, also runs on direct pushes to `build/config.yml` on
 `main`, and includes a `rebuild_existing_version` option for testing.
 
@@ -172,9 +192,10 @@ vs. `Cancel`), aligning with AI mode's binary single-vs-playlist model. Extendin
 this later so users can choose specific individual videos inside a playlist
 would involve:
 
-- Fast flat-playlist entry inspection (`yt-dlp --flat-playlist`) in `internal/media`
-  to return entry indices, titles, and durations without downloading media, plus
-  item-list filtering (`--playlist-items`) in download options.
+- Extending the existing `yt-dlp --flat-playlist` inspection in
+  `internal/media/classic_playlist.go` to return entry indices, titles, and
+  durations alongside the playlist summary, and supporting selected indices
+  in `--playlist-items`.
 - A Classic playlist picker modal (similar to **Select Subtitle Language**) or
   item selector letting users check specific videos, click **Select All**, or choose
   **First Video Only**, with pagination or an entry cap for large playlists and
