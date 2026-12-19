@@ -299,11 +299,11 @@ func nativeSmoke() error {
  if(!table.textContent.includes(window.UiLanguage.text('runningCommand'))||!table.textContent.includes('[info] Available formats for fixture:\n')||!table.textContent.includes('RESOLUTION')||!table.textContent.includes('wav')||getComputedStyle(table).whiteSpace!=='pre-wrap')throw Error('format table: '+$('output').textContent);
  $('action').value='Download Video (Best Quality)';$('action').dispatchEvent(new Event('change'));$('runCommandBtn').click();
  await wait(()=>$('output').innerText.includes('fixture')&&$('output').innerText.includes('.wav'),'classic download');
- const origRunCommand=api.runCommand, origReEncode=api.reEncodeToMp4, origDeleteTemp=api.deleteTemporaryFiles;
+ const origRunCommand=api.runCommand, origReEncode=api.reEncodeFiles, origDeleteTemp=api.deleteTemporaryFiles;
  try {
   let deletedFiles=[];
-  api.runCommand=async()=>({success:true,cancelled:false,code:0,output:'fixture.webm\n',error:'',reencodeFile:'fixture.webm'});
-  api.reEncodeToMp4=async()=>({success:true,cancelled:false,message:'Re-encoded fixture.mp4',tmpFiles:['fixture.webm'],existingFiles:[]});
+  api.runCommand=async()=>({success:true,cancelled:false,output:'fixture.webm\n',error:'',reencodeFiles:['fixture.webm']});
+  api.reEncodeFiles=async files=>({success:files.length===1 && files[0]==="fixture.webm",cancelled:false,message:'Re-encoded fixture.mp4',tmpFiles:['fixture.webm'],existingFiles:[]});
   api.deleteTemporaryFiles=async(paths)=>{deletedFiles=paths};
   $('action').value='Download & Re-encode as high quality MP4 (H.264/AAC)';$('action').dispatchEvent(new Event('change'));$('runCommandBtn').click();
   await wait(()=>$('confirmModal').style.display==='flex','re-encode confirmation');
@@ -314,13 +314,28 @@ func nativeSmoke() error {
   if(!deletedFiles.includes('fixture.webm')||$('output').textContent.includes(window.UiLanguage.text('downloadDone'))||$('output').querySelectorAll('.completion-hint').length!==1)throw Error('re-encode output banners: '+$('output').innerText);
  } finally {
   api.runCommand=origRunCommand;
-  api.reEncodeToMp4=origReEncode;
+  api.reEncodeFiles=origReEncode;
   api.deleteTemporaryFiles=origDeleteTemp;
  }
  const missingSubtitle=await window.vidButler.downloadSubtitle($('url').value,'en','manual');
  if(missingSubtitle.success||missingSubtitle.errorKind!=='subtitle_unavailable')throw Error('missing subtitle: '+JSON.stringify(missingSubtitle));
  const listing=await window.vidButler.listSubtitles($('url').value);
  if(!listing.success||listing.error!==false||listing.message!==''||listing.subtitles.length!==0)throw Error('empty subtitle listing: '+JSON.stringify(listing));
+ const origListSubtitles=api.listSubtitles;
+ try {
+  api.listSubtitles=async (...args)=>{
+   if(args.length!==1||args[0]!==$('url').value)throw Error('unexpected subtitle arguments');
+   return {...listing,subtitles:[{code:'en',name:'English',type:'manual'}]};
+  };
+  for(const [action,key] of [['Download Subtitles','subtitleDownloadCancelled'],['Download & Add Hardsub','subtitleSelectionCancelled']]){
+   $('action').value=action;$('action').dispatchEvent(new Event('change'));$('runCommandBtn').click();
+   await wait(()=>$('subtitleModal').style.display==='flex',action+' selector');
+   $('cancelSubtitleBtn').click();
+   await wait(()=>$('output').innerText===window.UiLanguage.text(key),action+' cancellation');
+  }
+ } finally {
+  api.listSubtitles=origListSubtitles;
+ }
  $('url').value=new URL('/unavailable-video',$('url').value).href;
  const listingFailure=await window.vidButler.listSubtitles($('url').value);
  if(listingFailure.success||listingFailure.error!==true||!listingFailure.message||listingFailure.subtitles.length!==0)throw Error('subtitle listing failure: '+JSON.stringify(listingFailure));

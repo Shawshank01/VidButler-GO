@@ -352,7 +352,11 @@ printf 'encoded' > "$out"`,
 		t.Fatalf("hardsub not replaced after approval: %q", got)
 	}
 
-	reencodeReq := ClassicRequest{Action: "reencode", File: "clip.mkv"}
+	ctx := context.WithValue(t.Context(), application.WindowKey, queryTestWindow{id: 1})
+	if _, err := d.Classic(ctx, ClassicRequest{Action: "reencode"}); err == nil {
+		t.Fatal("empty re-encode request succeeded")
+	}
+	reencodeReq := ClassicRequest{Action: "reencode", Files: []string{"clip.mkv"}}
 	res, kind, file = runWithDecision(reencodeReq, false)
 	if res["cancelled"] != true || res["success"] != false || kind != "reencode" || file != "clip.mp4" {
 		t.Fatalf("declined reencode = %v (%s, %s)", res, kind, file)

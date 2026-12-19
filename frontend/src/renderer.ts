@@ -1,10 +1,7 @@
 const classicText = window.UiLanguage.text;
 
-type RunCommandReply = import('./types/ipc.ts').InvokeResult<'run-command'>;
 type AppUpdateCheck = import('./types/ipc.ts').InvokeResult<'check-app-update'>;
 type ClassicSubtitle = import('./types/ipc.ts').InvokeResult<'list-subtitles'>['subtitles'][number];
-type LegacyCommandReply = RunCommandReply | string | null | undefined;
-
 interface ClassicRunFields {
     url: string;
     action: string;
@@ -14,16 +11,6 @@ interface ClassicRunFields {
 }
 
 type ClassicRunInputs = { ok: true; values: ClassicRunFields } | { ok: false; error: string };
-
-interface ConversionDisplay {
-    success: boolean;
-    cancelled?: boolean;
-    message?: string;
-    text?: string;
-    tmpFiles?: string[];
-    existingFiles?: string[];
-    error?: string;
-}
 
 interface CleanupItem {
     value: string;
@@ -266,7 +253,7 @@ function validateRunInputs(): ClassicRunInputs {
     if (!['', 'brave', 'chrome', 'firefox', 'safari'].includes(browser)) {
         return { ok: false, error: classicText('invalidBrowser') };
     }
-    if (!downloadFolder && action !== 'List Formats' && action !== 'Download Subtitles') {
+    if (!downloadFolder && action !== 'List Formats') {
         return { ok: false, error: classicText('missingFolder') };
     }
     if (action === 'Download (Custom Format)' && !formatCode) {
@@ -399,29 +386,12 @@ function renderStatusBanner(status: 'success' | 'error' | 'cancelled', message: 
     outputElement.appendChild(banner);
 }
 
-// Extract video ID from URL supporting YouTube, TikTok, Twitter/X, Instagram, Bilibili, Reddit, and generic platforms
-// Handle format list result and automatically transition UI
-function handleFormatListSelection(result: string, isCancelled: boolean, isError: boolean) {
-
-    if (!isCancelled && !isError) {
-        const actionSelect = document.getElementById('action') as HTMLSelectElement | null;
-        if (actionSelect) {
-            actionSelect.value = 'Download (Custom Format)';
-            updateFormatCodeVisibility();
-            actionSelect.dispatchEvent(new Event('change'));
-            const formatCodeInput = document.getElementById('formatCode') as HTMLInputElement | null;
-            if (formatCodeInput) {
-                formatCodeInput.focus();
-            }
-        }
-    }
+function selectCustomFormat() {
+    const action = classicElement<HTMLSelectElement>('action');
+    action.value = 'Download (Custom Format)';
+    action.dispatchEvent(new Event('change'));
+    classicElement('formatCode').focus();
 }
-
-// URLs for macOS Files & Folders privacy settings pane
-const MAC_PRIVACY_FILES_AND_FOLDERS_URL =
-    'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders';
-const MAC_PRIVACY_FILES_AND_FOLDERS_LEGACY_URL =
-    'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders';
 
 // Check if running on macOS
 function isMacOS() {
@@ -440,18 +410,6 @@ function isCookiePermissionError(errorMessage?: unknown, outputText?: unknown) {
     );
 }
 
-// Open macOS Files & Folders settings via shell.openExternal
-async function openFilesAndFoldersSettings() {
-    if (window.vidButler?.openFilesAndFoldersSettings) {
-        await window.vidButler.openFilesAndFoldersSettings();
-    } else if (window.vidButler?.openExternal) {
-        const opened = await window.vidButler.openExternal(MAC_PRIVACY_FILES_AND_FOLDERS_URL);
-        if (!opened) {
-            await window.vidButler.openExternal(MAC_PRIVACY_FILES_AND_FOLDERS_LEGACY_URL);
-        }
-    }
-}
-
 // Handle cookie permission error on macOS by displaying an in-app confirmation dialog
 async function handleCookiePermissionError(browserName: string) {
     if (!isMacOS()) return false;
@@ -468,13 +426,13 @@ async function handleCookiePermissionError(browserName: string) {
     });
 
     if (confirmed) {
-        await openFilesAndFoldersSettings();
+        await window.vidButler.openFilesAndFoldersSettings();
     }
     return true;
 }
 
 // Handle optional re-encode workflow following download
-async function handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, reencodeFiles }: { downloadFolder: string; commandLine: string; cleanResult: string; reencodeFiles: string[] }): Promise<boolean> {
+async function handleReEncodePrompt({ commandLine, cleanResult, reencodeFiles }: { commandLine: string; cleanResult: string; reencodeFiles: string[] }): Promise<boolean> {
     if (reencodeFiles.length === 0) {
         return false;
     }
@@ -508,14 +466,8 @@ async function handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, 
     if (titleEl) window.UiLanguage.label(titleEl, 'reencodingProgress');
 
     try {
-        const reEncodeResult = (isPlaylist
-            ? await window.vidButler.reEncodeFiles(downloadFolder, reencodeFiles)
-            : await window.vidButler.reEncodeToMp4(downloadFolder, reencodeFiles[0])) as ConversionDisplay | string;
-        const res: ConversionDisplay = typeof reEncodeResult === 'string'
-            ? (() => { try { return JSON.parse(reEncodeResult); } catch { return { success: false, message: reEncodeResult, tmpFiles: [] }; } })()
-            : reEncodeResult;
-
-        const messageText = res.message || res.text || '';
+        const res = await window.vidButler.reEncodeFiles(reencodeFiles);
+        const messageText = res.message;
         if (res.cancelled) {
             classicElement('output').textContent = messageText
                 ? `${commandLine}\n${cleanResult}\n${messageText}\n\n${classicText('actionCancelled')}`
@@ -575,7 +527,7 @@ window.runCommand = async function () {
         return;
     }
     if (action === 'Download & Add Hardsub') {
-        await handleHardsubAction(url, browser, downloadFolder);
+        await handleHardsubAction(url, browser);
         return;
     }
 
@@ -604,19 +556,8 @@ window.runCommand = async function () {
     showCancelButton(isFormatList ? async () => { await window.vidButler.cancelClassicQuery(); } : null, isFormatList);
 
     try {
-        const rawResult = await window.vidButler.runCommand(operation, url, action === 'Download (Custom Format)' ? formatCode : '') as LegacyCommandReply;
-        const res = typeof rawResult === 'object' && rawResult !== null
-            ? rawResult
-            : {
-                success: !(rawResult || '').includes('Process exited with code') &&
-                    !(rawResult || '').includes('ERROR:') &&
-                    !(rawResult || '').startsWith('Error:'),
-                cancelled: (rawResult || '').includes('cancelled by user'),
-                output: rawResult || '',
-                error: (rawResult || '').includes('ERROR:') ? rawResult : ''
-            };
-
-        const resultOutput = res.output || '';
+        const res = await window.vidButler.runCommand(operation, url, action === 'Download (Custom Format)' ? formatCode : '');
+        const resultOutput = res.output;
         const isCancelled = res.cancelled;
         const isError = !res.success && !isCancelled;
         const cleanResult = isFormatList ? resultOutput.trim() : cleanYtDlpResult(resultOutput);
@@ -626,19 +567,9 @@ window.runCommand = async function () {
 
         let handledReEncode = false;
         if (isFormatList) {
-            handleFormatListSelection(resultOutput, isCancelled, isError);
-        } else if (
-            action === 'Download & Re-encode as high quality MP4 (H.264/AAC)' &&
-            downloadFolder &&
-            !isCancelled &&
-            !isError
-        ) {
-            const reencodeFiles = typeof rawResult === 'object' && rawResult
-                ? (Array.isArray(rawResult.reencodeFiles) && rawResult.reencodeFiles.length > 0
-                    ? rawResult.reencodeFiles
-                    : (rawResult.reencodeFile ? [rawResult.reencodeFile] : []))
-                : (cleanResult.trim() ? [cleanResult.trim()] : []);
-            handledReEncode = await handleReEncodePrompt({ downloadFolder, commandLine, cleanResult, reencodeFiles });
+            if (res.success && !isCancelled) selectCustomFormat();
+        } else if (operation === 'download-to-reencode' && res.success && !isCancelled) {
+            handledReEncode = await handleReEncodePrompt({ commandLine, cleanResult, reencodeFiles: res.reencodeFiles });
         }
 
         if (isError && isCookiePermissionError(res.error, res.output)) {
@@ -694,42 +625,33 @@ function updateFormatCodeVisibility() {
     }
 }
 
-// Handle subtitle download workflow
-async function handleSubtitleDownload(url: string, browser: string, downloadFolder: string) {
+async function selectSubtitle(url: string, browser: string, cancelledText: string) {
     const output = classicElement('output');
-
-    if (!downloadFolder) {
-        output.textContent = classicText('missingFolder');
-        return;
+    output.textContent = classicText('fetchingSubtitles');
+    const result = await window.vidButler.listSubtitles(url);
+    if (result.error) {
+        output.textContent = classicText('listSubtitlesError', { detail: result.message });
+        if (isCookiePermissionError(result.message)) {
+            renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
+            await handleCookiePermissionError(browser);
+        }
+        return null;
+    }
+    if (result.subtitles.length === 0) {
+        output.textContent = classicText('noSubtitles');
+        return null;
     }
 
-    output.textContent = classicText('fetchingSubtitles');
+    const selected = await showSubtitleModal(result.subtitles, result.isAutoGenerated);
+    if (!selected) output.textContent = cancelledText;
+    return selected;
+}
 
+async function handleSubtitleDownload(url: string, browser: string, downloadFolder: string) {
+    const output = classicElement('output');
     try {
-        const proxyUrl = window.SharedContext.getProxyUrl();
-        const result = await window.vidButler.listSubtitles(url, browser, proxyUrl);
-
-        if (result.error) {
-            output.textContent = classicText('listSubtitlesError', { detail: result.message });
-            if (isCookiePermissionError(result.message)) {
-                renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
-                await handleCookiePermissionError(browser);
-            }
-            return;
-        }
-
-        if (!result.subtitles || result.subtitles.length === 0) {
-            output.textContent = classicText('noSubtitles');
-            return;
-        }
-
-        const selectedSubtitle = await showSubtitleModal(result.subtitles, result.isAutoGenerated);
-        if (!selectedSubtitle) {
-            output.textContent = classicText('subtitleDownloadCancelled');
-            return;
-        }
-
-        output.textContent = classicText('downloadingSubtitle', { name: selectedSubtitle.name, code: selectedSubtitle.code });
+        const selectedSubtitle = await selectSubtitle(url, browser, classicText('subtitleDownloadCancelled'));
+        if (!selectedSubtitle) return;
 
         const commandLine = classicText('downloadingSubtitle', { name: selectedSubtitle.name, code: selectedSubtitle.code });
         output.textContent = commandLine + '\n';
@@ -783,15 +705,10 @@ async function handleSubtitleDownload(url: string, browser: string, downloadFold
 }
 
 // Handle hardsub action workflow
-async function handleHardsubAction(url: string, browser: string, downloadFolder: string) {
+async function handleHardsubAction(url: string, browser: string) {
     const output = classicElement('output');
     const codec = classicElement<HTMLSelectElement>('codec').value;
     const subtitlePosition = (document.getElementById('subtitlePosition') as HTMLSelectElement | null)?.value || 'bottom';
-
-    if (!downloadFolder) {
-        output.textContent = classicText('missingFolder');
-        return;
-    }
 
     if (progressHandler) {
         progressHandler();
@@ -802,64 +719,24 @@ async function handleHardsubAction(url: string, browser: string, downloadFolder:
         updateDownloadProgress(progress, 'hardsubProgress');
     });
 
-    output.textContent = classicText('fetchingSubtitles');
-
     try {
-        const proxyUrl = window.SharedContext.getProxyUrl();
-        const result = await window.vidButler.listSubtitles(url, browser, proxyUrl);
-
-        if (result.error) {
-            output.textContent = classicText('listSubtitlesError', { detail: result.message });
-            if (isCookiePermissionError(result.message)) {
-                renderStatusBanner('error', '❌ ' + classicText('cookiePermissionStatus'));
-                await handleCookiePermissionError(browser);
-            }
-            return;
-        }
-
-        if (!result.subtitles || result.subtitles.length === 0) {
-            output.textContent = classicText('noSubtitles');
-            return;
-        }
-
-        const selectedSubtitle = await showSubtitleModal(result.subtitles, result.isAutoGenerated);
-        if (!selectedSubtitle) {
-            output.textContent = classicText('subtitleSelectionCancelled');
-            return;
-        }
+        const selectedSubtitle = await selectSubtitle(url, browser, classicText('subtitleSelectionCancelled'));
+        if (!selectedSubtitle) return;
 
         output.textContent = classicText('subtitleSelected', { name: selectedSubtitle.name, code: selectedSubtitle.code });
         showCancelButton();
         resetDownloadProgress();
 
         try {
-            const rawHardsubResult = await window.vidButler.downloadWithHardsub({
+            const res = await window.vidButler.downloadWithHardsub({
                 url,
-                browser,
-                downloadFolder,
                 subtitleLang: selectedSubtitle.code,
                 subtitleType: selectedSubtitle.type,
                 codec,
-                subtitlePosition,
-                proxy: proxyUrl
-            }) as ConversionDisplay | string;
+                subtitlePosition
+            });
 
-            const res: ConversionDisplay = typeof rawHardsubResult === 'object' && rawHardsubResult !== null
-                ? rawHardsubResult
-                : (() => {
-                    try {
-                        return JSON.parse(rawHardsubResult);
-                    } catch {
-                        return {
-                            success: (rawHardsubResult || '').includes('completed') || (rawHardsubResult || '').includes('Saved as'),
-                            cancelled: (rawHardsubResult || '').includes('cancelled by user'),
-                            message: rawHardsubResult || '',
-                            tmpFiles: []
-                        };
-                    }
-                })();
-
-            const messageText = res.message || res.text || '';
+            const messageText = res.message;
             output.textContent = res.cancelled && !messageText ? classicText('actionCancelled') : messageText;
 
             const cleanupItems = buildCleanupItems(res.tmpFiles, res.existingFiles);

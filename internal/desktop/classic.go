@@ -13,6 +13,7 @@ import (
 	"time"
 
 	ui "github.com/Shawshank01/VidButler-GO/frontend"
+	"github.com/Shawshank01/VidButler-GO/internal/backend"
 	"github.com/Shawshank01/VidButler-GO/internal/media"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -21,7 +22,6 @@ type ClassicRequest struct {
 	Action       string   `json:"action"`
 	URL          string   `json:"url"`
 	Format       string   `json:"format"`
-	File         string   `json:"file"`
 	Files        []string `json:"files,omitempty"`
 	SubtitleType string   `json:"subtitleType"`
 	Lang         string   `json:"lang"`
@@ -50,9 +50,7 @@ func appendCleanupCandidate(folder string, reused map[string]os.FileInfo, tmp, e
 
 func (d *Desktop) context() (media.Context, error) {
 	p, e := d.core.Preferences.Read()
-	c := media.Context{Folder: p.Folder, Browser: p.Browser}
-	c.Proxy = p.ProxyURL()
-	return c, e
+	return backend.MediaContext(p), e
 }
 func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 	readOnly := q.Action == "formats" || q.Action == "format-info" || q.Action == "subtitles"
@@ -78,7 +76,7 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 	}
 
 	r := d.core.Media
-	var text, reencodeFile string
+	var text string
 	var files, reencodeFiles []string
 	tmp := []string{}
 	existing := []string{}
@@ -131,12 +129,11 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 			}
 		}
 	case "reencode":
-		targets := slices.Clone(q.Files)
-		if len(targets) == 0 {
-			targets = []string{q.File}
+		if len(q.Files) == 0 {
+			return nil, errors.New("no files selected for re-encoding")
 		}
 		var completed []media.ReencodeItemResult
-		completed, e = r.ClassicReencodeBatchConfirm(ctx, c, targets, func(out string) (bool, error) {
+		completed, e = r.ClassicReencodeBatchConfirm(ctx, c, q.Files, func(out string) (bool, error) {
 			return d.confirmClassicReplace(ctx, owner, "reencode", out)
 		})
 		for _, item := range completed {
@@ -153,7 +150,6 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 		var download media.ClassicFiles
 		download, e = r.ClassicDownloadConfirm(ctx, c, q.URL, q.Format, q.Action == "download-to-reencode", playlistConfirm)
 		files = download.Files
-		reencodeFile = download.ReencodeFile
 		reencodeFiles = download.ReencodeFiles
 		text = strings.Join(download.Messages, "\n")
 		if e == nil && q.Action == "download-to-reencode" && len(download.Existing) > 0 {
@@ -217,7 +213,7 @@ func (d *Desktop) Classic(ctx context.Context, q ClassicRequest) (view, error) {
 	if reencodeFiles == nil {
 		reencodeFiles = []string{}
 	}
-	result := view{"success": e == nil, "ok": e == nil, "output": text, "files": files, "reencodeFile": reencodeFile, "reencodeFiles": reencodeFiles, "message": text, "tmpFiles": tmp, "existingFiles": existing, "cancelled": cancelled, "error": msg}
+	result := view{"success": e == nil, "ok": e == nil, "output": text, "files": files, "reencodeFiles": reencodeFiles, "message": text, "tmpFiles": tmp, "existingFiles": existing, "cancelled": cancelled, "error": msg}
 	if errors.Is(e, media.ErrSubtitleUnavailable) {
 		result["errorKind"] = "subtitle_unavailable"
 	}

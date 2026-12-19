@@ -353,7 +353,7 @@ func TestClassicWorkflows(t *testing.T) {
 		t.Fatal(transcript, e)
 	}
 	playlist, e := r.ClassicDownload(t.Context(), c, playlistURL, playlistCode, true)
-	if e != nil || len(playlist.Files) != 2 || playlist.Files[0] == playlist.Files[1] || playlist.ReencodeFile != playlist.Files[1] || !slices.Equal(playlist.ReencodeFiles, playlist.Files) {
+	if e != nil || len(playlist.Files) != 2 || playlist.Files[0] == playlist.Files[1] || !slices.Equal(playlist.ReencodeFiles, playlist.Files) {
 		t.Fatal(playlist, e)
 	}
 	page := srv.URL + "/video.html"
@@ -380,7 +380,7 @@ func TestClassicWorkflows(t *testing.T) {
 		t.Fatal("thumbnail did not refresh", e, readErr)
 	}
 	source, e := r.ClassicDownload(t.Context(), c, page, "", true)
-	if e != nil || source.ReencodeFile == "" || !slices.Equal(source.Existing, thumbs) {
+	if e != nil || len(source.ReencodeFiles) != 1 || source.ReencodeFiles[0] == "" || !slices.Equal(source.Existing, thumbs) {
 		t.Fatal(source, e)
 	}
 	audioURL := srv.URL + "/audio.webm"
@@ -422,15 +422,15 @@ func TestClassicWorkflows(t *testing.T) {
 		t.Fatal("subtitle did not refresh", e)
 	}
 	before := map[string]os.FileInfo{}
-	for _, name := range []string{thumbs[0], source.ReencodeFile, subs[0]} {
+	for _, name := range []string{thumbs[0], source.ReencodeFiles[0], subs[0]} {
 		before[name], e = os.Stat(filepath.Join(folder, name))
 		if e != nil {
 			t.Fatal(e)
 		}
 	}
 	partialFolder := t.TempDir()
-	existingVideo := filepath.Join(partialFolder, source.ReencodeFile)
-	videoBytes, e := os.ReadFile(filepath.Join(folder, source.ReencodeFile))
+	existingVideo := filepath.Join(partialFolder, source.ReencodeFiles[0])
+	videoBytes, e := os.ReadFile(filepath.Join(folder, source.ReencodeFiles[0]))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -438,7 +438,7 @@ func TestClassicWorkflows(t *testing.T) {
 		t.Fatal(e)
 	}
 	partialRes, e := r.ClassicHardsubResult(t.Context(), Context{Folder: partialFolder}, page, tracks[0].Code, tracks[0].Type, "h264", "bottom")
-	if e != nil || len(partialRes.Files) != 3 || slices.Contains(partialRes.Files, source.ReencodeFile) || !slices.Equal(partialRes.Existing, []string{source.ReencodeFile}) {
+	if e != nil || len(partialRes.Files) != 3 || slices.Contains(partialRes.Files, source.ReencodeFiles[0]) || !slices.Equal(partialRes.Existing, []string{source.ReencodeFiles[0]}) {
 		t.Fatal(partialRes, e)
 	}
 	hardsubRes, e := r.ClassicHardsubResult(t.Context(), c, page, tracks[0].Code, tracks[0].Type, "h264", "bottom")
@@ -446,7 +446,7 @@ func TestClassicWorkflows(t *testing.T) {
 	if e != nil || len(files) != 1 || !strings.HasSuffix(files[0], "_en_H264.mp4") || hardsubRes.Output != files[0] || len(hardsubRes.Existing) != 3 {
 		t.Fatal(hardsubRes, e)
 	}
-	for _, want := range []string{thumbs[0], source.ReencodeFile, subs[0]} {
+	for _, want := range []string{thumbs[0], source.ReencodeFiles[0], subs[0]} {
 		if !slices.Contains(hardsubRes.Existing, want) {
 			t.Fatalf("missing pre-existing %q in %v", want, hardsubRes.Existing)
 		}
@@ -1279,7 +1279,7 @@ exit 1
 		dlAll, err := r.ClassicDownloadConfirm(t.Context(), Context{Folder: allFolder}, ytPlaylist, "", true, func(PlaylistPrompt) (PlaylistChoice, error) {
 			return PlaylistAll, nil
 		})
-		if err != nil || !slices.Equal(dlAll.ReencodeFiles, []string{"One.mkv", "Two.mkv"}) || dlAll.ReencodeFile != "Two.mkv" {
+		if err != nil || !slices.Equal(dlAll.ReencodeFiles, []string{"One.mkv", "Two.mkv"}) {
 			t.Fatalf("all-items download = %+v, %v", dlAll, err)
 		}
 	})

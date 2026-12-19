@@ -179,14 +179,6 @@
             : t('usingModel', values);
     }
 
-    function getContext(): import('./llm/types.js').AiContext {
-        return {
-            downloadFolder: document.querySelector<HTMLInputElement>('#downloadFolder')?.value.trim() ?? '',
-            browser: document.querySelector<HTMLSelectElement>('#browser')?.value ?? '',
-            proxy: window.SharedContext.getProxyUrl()
-        };
-    }
-
     function classicTaskRunning() {
         const controls = document.getElementById('cancelActionControls');
         return Boolean(controls && controls.style.display !== 'none' && controls.dataset.readOnly !== 'true');
@@ -479,7 +471,7 @@
         els.progress.textContent = t('thinking');
         scrollMessagesToBottom();
         try {
-            const res = await api.send(text, getContext());
+            const res = await api.send(text);
             if (!res.ok) {
                 if (streamingBubble) {
                     streamingBubble.remove();

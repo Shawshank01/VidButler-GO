@@ -5,7 +5,7 @@ await mkdir('dist/i18n', { recursive: true });
 for (const name of ['index.html', 'styles.css']) {
     await copyFile('src/' + name, 'dist/' + name);
 }
-for (const name of ['renderer', 'ai-ui', 'markdown', 'shared-context', 'ui-language', 'log-classification', 'i18n/catalog']) {
+for (const name of ['renderer', 'ai-ui', 'markdown', 'ui-language', 'log-classification', 'i18n/catalog']) {
     const shared = name === 'log-classification' || name === 'i18n/catalog';
     const fileName = name + (shared ? '.cts' : '.ts');
     const source = await readFile('src/' + fileName, 'utf8');

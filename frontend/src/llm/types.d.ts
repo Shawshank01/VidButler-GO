@@ -99,13 +99,6 @@ export type AiEvent =
     | { type: 'progress'; text: string }
     | (ConfirmationRequest & { type: 'confirm_request'; requestId: string });
 
-export interface AiContext {
-    downloadFolder?: string;
-    browser?: string;
-    /** Full proxy URL, or empty. */
-    proxy?: string;
-}
-
 export type AiSendResult =
     | { ok: true; text: string; stoppedBecause: 'done' | 'max_steps' | 'aborted'; steps: number }
     | { ok: false; error: { kind: string; message: string; contextField?: 'folder' | 'browser' | 'proxy' } };

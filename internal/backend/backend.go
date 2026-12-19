@@ -51,6 +51,11 @@ type redactedChatError struct {
 func (e *redactedChatError) Error() string { return e.message }
 func (e *redactedChatError) Unwrap() error { return e.cause }
 
+// MediaContext uses the same saved media settings for Classic and AI operations.
+func MediaContext(p settings.Preferences) media.Context {
+	return media.Context{Folder: p.Folder, Browser: p.Browser, Proxy: p.ProxyURL()}
+}
+
 // Send accepts user text only. Paths, network settings, and confirmation policy are loaded locally.
 func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, delta func(string)) (_ ai.TurnResult, err error) {
 	if !b.mu.TryLock() {
@@ -72,14 +77,13 @@ func (b *Backend) Send(ctx context.Context, text string, confirm ai.Confirm, del
 	if e != nil {
 		return ai.TurnResult{}, e
 	}
-	c := media.Context{Folder: p.Folder, Browser: p.Browser}
+	c := MediaContext(p)
 	if c.Folder != "" {
 		info, err := os.Stat(c.Folder)
 		if err != nil || !info.IsDir() {
 			return ai.TurnResult{}, &settings.ContextError{Field: "folder", Message: "The selected download folder does not exist. Choose a folder again."}
 		}
 	}
-	c.Proxy = p.ProxyURL()
 	cfg := settings.EffectiveConfig(p.Provider, p.Configs[p.Provider])
 	server := ai.ServerIdentity(p.Provider, cfg)
 	if b.agent.HasHistory() && (b.provider != p.Provider || b.server != server) {

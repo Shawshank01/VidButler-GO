@@ -24,7 +24,6 @@ func validClassicSelector(code string) bool {
 
 type ClassicFiles struct {
 	Files, Existing, Messages []string
-	ReencodeFile              string
 	ReencodeFiles             []string
 	Output                    string
 }
@@ -222,7 +221,6 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 		if !saveThumbnail || strings.EqualFold(filepath.Ext(name), ".jpg") {
 			return
 		}
-		result.ReencodeFile = name
 		if !slices.Contains(result.ReencodeFiles, name) {
 			result.ReencodeFiles = append(result.ReencodeFiles, name)
 		}

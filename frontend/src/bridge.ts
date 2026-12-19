@@ -2,6 +2,7 @@ import * as Native from '../bindings/github.com/Shawshank01/VidButler-GO/interna
 import { Events } from '@wailsio/runtime';
 import type { ClassicRequest } from '../bindings/github.com/Shawshank01/VidButler-GO/internal/desktop/models';
 import type { DesktopAPI } from './types/desktop';
+import type { InvokeArgs, InvokeResult } from './types/ipc';
 import type { AiSettingsSnapshot } from './llm/types';
 
 const platform = /Mac/.test(navigator.platform) ? 'darwin' : /Win/.test(navigator.platform) ? 'win32' : 'linux';
@@ -9,9 +10,19 @@ let pendingSettings: Promise<unknown> = Promise.resolve();
 async function result<T>(call: Promise<unknown>): Promise<T> {
     return await call as T;
 }
-async function classic<T>(request: Partial<ClassicRequest> & Pick<ClassicRequest,'action'>): Promise<T> {
+type SubtitleQuery = { action: 'subtitles'; url: string };
+type MediaRequest =
+    | { action: InvokeArgs<'run-command'>[0]; url: string; format: string }
+    | { action: 'reencode'; files: string[] }
+    | { action: 'subtitle'; url: string; lang: string; subtitleType: string }
+    | { action: 'hardsub'; url: string; lang: string; subtitleType: string; codec: string; position: string };
+
+function classic(request: SubtitleQuery): Promise<InvokeResult<'list-subtitles'>>;
+function classic(request: MediaRequest): Promise<InvokeResult<'run-command'>>;
+async function classic(request: SubtitleQuery | MediaRequest): Promise<InvokeResult<'list-subtitles'> | InvokeResult<'run-command'>> {
     await pendingSettings;
-    return result(Native.Classic({ url:'', file:'', files: null, format:'', subtitleType:'', lang:'', codec:'', position:'', ...request }));
+    const payload: ClassicRequest = { url:'', format:'', subtitleType:'', lang:'', codec:'', position:'', ...request };
+    return result(Native.Classic(payload));
 }
 async function settingsResult(call: Promise<unknown>) {
     try {
@@ -34,8 +45,7 @@ const bridge: DesktopAPI = {
     chooseFolder: Native.ChooseFolder,
     setupDownloadFolder: Native.SetupDownloadFolder,
     runCommand: (action,url,format) => classic({action,url,format}),
-    reEncodeToMp4: (_folder,file) => classic({action:'reencode',file}),
-    reEncodeFiles: (_folder,files) => classic({action:'reencode',files}),
+    reEncodeFiles: files => classic({action:'reencode',files}),
     listSubtitles: (url) => classic({action:'subtitles',url}),
     downloadWithHardsub: o => classic({action:'hardsub',url:o.url,lang:o.subtitleLang,subtitleType:o.subtitleType,codec:o.codec,position:o.subtitlePosition}),
     downloadSubtitle: (url,lang,subtitleType) => classic({action:'subtitle',url,lang,subtitleType}),

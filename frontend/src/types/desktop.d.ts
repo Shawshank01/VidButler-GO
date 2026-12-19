@@ -18,7 +18,7 @@ export interface DesktopAPI {
     ai: AiApi;
     chooseFolder: InvokeMethod<'choose-folder'>;
     setupDownloadFolder: (choice: 'create' | 'choose' | 'cancel') => Promise<string>;
-    runCommand: (action: string, url: string, format: string) => Promise<InvokeResult<'run-command'>>;
+    runCommand: InvokeMethod<'run-command'>;
     downloadSubtitle: (url: string, lang: string, subtitleType: string) => Promise<InvokeResult<'run-command'>>;
     onProgress: EventMethod<'download-progress'>;
     getCurrentVersion: InvokeMethod<'get-current-version'>;
@@ -29,7 +29,6 @@ export interface DesktopAPI {
     onUpdateProgress: EventMethod<'app-update-progress'>;
     deleteLocalData: InvokeMethod<'delete-local-data'>;
     checkDependencies: InvokeMethod<'check-dependencies'>;
-    reEncodeToMp4: InvokeMethod<'re-encode-to-mp4'>;
     reEncodeFiles: InvokeMethod<'re-encode-files'>;
     openExternal: InvokeMethod<'open-external'>;
     openFilesAndFoldersSettings: () => Promise<InvokeResult<'open-external'>>;
