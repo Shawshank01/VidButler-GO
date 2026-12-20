@@ -167,6 +167,13 @@ func normalizeArgs(tool Tool, raw json.RawMessage, history []Message) (json.RawM
 		}
 	}
 	set("url", "link", "video_url", "video", "uri", "target_url", "webpage_url")
+	// Some providers mark every playlist URL as a whole-playlist request.
+	// Keep the narrower selection and let the tool validate every index.
+	if tool.Name == "download_video" || tool.Name == "download_audio" {
+		if items, ok := args["playlist_items"].([]any); ok && len(items) > 0 && args["playlist"] == true {
+			delete(args, "playlist")
+		}
+	}
 	set("file", "filename", "file_name", "filePath", "filepath", "file_path", "name", "video", "video_file", "media", "path", "target")
 	if _, ok := properties["lang"]; ok {
 		for _, key := range []string{"lang", "language", "subtitle", "subtitles", "subtitle_lang", "sub_lang", "subtitleLang", "subLanguage", "lang_code", "language_code", "code"} {

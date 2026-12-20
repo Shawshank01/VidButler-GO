@@ -322,13 +322,17 @@ case " $* " in
  *' --flat-playlist '*)
    echo inspect >> "$TRACE"
    echo "$PREVIEW" ;;
+ *' --playlist-items 2,5 '*) echo subset >> "$TRACE"; echo saved > subset.mp4 ;;
  *) echo download >> "$TRACE"; echo saved > track.mp4 ;;
 esac`
 	for _, tc := range []struct {
 		name, mode, kind, options                        string
 		foreign, single, noPicker, deny, cancel, invalid bool
 		want                                             string
+		selected                                         []int
 	}{
+		{name: "video with both playlist options", mode: "risky", kind: "download_video", options: `"playlist":true,"playlist_items":[2,5]`, selected: []int{2, 5}, want: "inspect picker subset"},
+		{name: "audio with both playlist options", mode: "risky", kind: "download_audio", options: `"playlist":true,"playlist_items":[2,5]`, selected: []int{2, 5}, want: "inspect picker subset"},
 		{name: "selected tracks", mode: "risky", kind: "download_video", options: `"playlist_items":[2,1]`, want: "inspect picker download"},
 		{name: "whole playlist", mode: "risky", kind: "download_audio", options: `"playlist":true`, want: "inspect picker download"},
 		{name: "cancel", mode: "risky", cancel: true, want: "inspect picker"},
@@ -347,6 +351,9 @@ esac`
 			trace := filepath.Join(bin, "trace")
 			t.Setenv("TRACE", trace)
 			t.Setenv("PREVIEW", `{"_type":"playlist","entries":[{"title":"One"},{"title":"Two"}]}`)
+			if tc.selected != nil {
+				t.Setenv("PREVIEW", `{"_type":"playlist","entries":[{},{},{},{},{}]}`)
+			}
 			if tc.invalid {
 				t.Setenv("PREVIEW", "invalid JSON")
 			}
@@ -367,6 +374,12 @@ esac`
 			if !tc.noPicker {
 				ctx = WithPlaylistConfirm(ctx, func(p media.PlaylistPrompt) (media.PlaylistChoice, error) {
 					record("picker")
+					if tc.selected != nil {
+						if !slices.Equal(p.Selected, tc.selected) {
+							t.Fatalf("preselected %v, want %v", p.Selected, tc.selected)
+						}
+						return "[2,5]", nil
+					}
 					if tc.cancel {
 						return media.PlaylistCancel, nil
 					}
@@ -397,7 +410,11 @@ esac`
 				agent.history = []Message{{Role: "user", Text: "show " + url}, {Role: "assistant", Text: "playlist"}}
 			}
 			tools := testMediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: t.TempDir()})
-			_, err := agent.Turn(ctx, provider, tools, "download tracks 2 and 1", tc.mode, confirm, nil)
+			request := "download tracks 2 and 1"
+			if tc.selected != nil {
+				request = "Download the second and fifth tracks from this playlist: " + url
+			}
+			_, err := agent.Turn(ctx, provider, tools, request, tc.mode, confirm, nil)
 			if (tc.cancel && !errors.Is(err, context.Canceled)) || (!tc.cancel && err != nil) {
 				t.Fatal(err)
 			}
