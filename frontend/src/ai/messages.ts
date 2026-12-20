@@ -114,7 +114,6 @@ export function createMessages(els: AiControls) {
 
         const groupsContainer = document.createElement('div');
         groupsContainer.className = 'ai-example-groups';
-        const linkPlaceholder = t('exampleLinkPlaceholder');
 
         for (const group of EXAMPLE_GROUPS) {
             const section = document.createElement('div');
@@ -135,10 +134,12 @@ export function createMessages(els: AiControls) {
                 btn.className = 'ai-example';
                 btn.textContent = example;
                 btn.addEventListener('click', () => {
-                    const position = example.indexOf(linkPlaceholder);
-                    els.input.value = example.replace(linkPlaceholder, '');
+                    // Keep the spaces around each localized placeholder for typing or pasting.
+                    const parts = example.split(/<[^<>]+>/);
+                    const position = parts[0].length;
+                    els.input.value = parts.join('');
                     els.input.focus();
-                    if (position >= 0) els.input.setSelectionRange(position, position);
+                    els.input.setSelectionRange(position, position);
                 });
                 item.appendChild(btn);
                 list.appendChild(item);
