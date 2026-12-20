@@ -1800,6 +1800,33 @@ input:checked+.slider::before {
     max-height: 32vh;
 }
 
+.playlist-picker .cleanup-file-item {
+    flex: none;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    white-space: normal;
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+.playlist-picker .cleanup-file-list .cleanup-file-item {
+    font-weight: 400;
+}
+
+.playlist-picker .cleanup-file-note {
+    flex: none;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+}
+
+#confirmModal:has(.playlist-picker) #confirmAcceptBtn:disabled {
+    opacity: 0.5;
+    box-shadow: none;
+    cursor: not-allowed;
+}
+
 #confirmMessage:has(.playlist-picker) {
     overflow-wrap: anywhere;
 }
