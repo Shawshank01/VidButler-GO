@@ -1788,3 +1788,29 @@ input:checked+.slider {
 input:checked+.slider::before {
     transform: translateX(14px);
 }
+
+.playlist-picker {
+    margin-top: 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.playlist-picker .cleanup-file-list {
+    margin: 8px 0 0;
+    max-height: 32vh;
+}
+
+#confirmMessage:has(.playlist-picker) {
+    overflow-wrap: anywhere;
+}
+
+#confirmModal .modal-content:has(.playlist-picker) {
+    max-width: 640px;
+    display: flex;
+    flex-direction: column;
+    max-height: 90vh;
+}
+
+#confirmModal .modal-buttons {
+    flex-shrink: 0;
+}

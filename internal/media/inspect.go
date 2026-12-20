@@ -31,6 +31,10 @@ type FormatListing struct {
 // inspectFirst limits metadata queries to one entry, even for playlist URLs.
 // Classic format tables handle playlist confirmation separately.
 func (r *Runner) inspectFirst(ctx context.Context, c Context, link string, extra []string, output ...string) ([]byte, error) {
+	return r.inspectAt(ctx, c, link, 1, extra, output...)
+}
+
+func (r *Runner) inspectAt(ctx context.Context, c Context, link string, index int, extra []string, output ...string) ([]byte, error) {
 	if !validURL(link) {
 		return nil, errors.New("invalid media URL")
 	}
@@ -39,7 +43,7 @@ func (r *Runner) inspectFirst(ctx context.Context, c Context, link string, extra
 		return nil, err
 	}
 	args = append(args, extra...)
-	args = append(args, "--playlist-items", "1")
+	args = playlistArgs(args, []int{index})
 	return r.runInspection(ctx, link, args, output...)
 }
 
@@ -83,8 +87,11 @@ type metadata struct {
 }
 
 func (r *Runner) metadata(ctx context.Context, c Context, link string, extra ...string) (metadata, error) {
+	return r.metadataAt(ctx, c, link, 1, extra...)
+}
+func (r *Runner) metadataAt(ctx context.Context, c Context, link string, index int, extra ...string) (metadata, error) {
 	var m metadata
-	data, e := r.inspectFirst(ctx, c, link, extra, "--dump-json")
+	data, e := r.inspectAt(ctx, c, link, index, extra, "--dump-json")
 	if e != nil {
 		return m, e
 	}
@@ -104,7 +111,7 @@ func (r *Runner) FormatTableConfirm(ctx context.Context, c Context, link string,
 	if !validURL(link) {
 		return "", errors.New("invalid media URL")
 	}
-	firstOnly, _, err := r.preflightPlaylist(ctx, c, link, "formats", confirmPlaylist)
+	items, _, err := r.preflightPlaylist(ctx, c, link, "formats", confirmPlaylist)
 	if err != nil {
 		return "", err
 	}
@@ -112,9 +119,7 @@ func (r *Runner) FormatTableConfirm(ctx context.Context, c Context, link string,
 	if err != nil {
 		return "", err
 	}
-	if firstOnly {
-		args = append(args, "--playlist-items", "1")
-	}
+	args = playlistArgs(args, items)
 	data, err := r.runInspection(ctx, link, args, "--list-formats", "--color", "never")
 	if err != nil {
 		return "", err
@@ -146,7 +151,7 @@ func (r *Runner) FormatTableConfirm(ctx context.Context, c Context, link string,
 	r.formatMu.Lock()
 	// The same format ID can have different codecs in different playlist entries.
 	r.formatTable, r.formatURL, r.formatContext = "", "", Context{}
-	if count == 1 {
+	if count == 1 && (len(items) == 0 || items[0] == 1) {
 		r.formatTable, r.formatURL, r.formatContext = table, link, c
 	}
 	r.formatMu.Unlock()

@@ -12,8 +12,6 @@ subtitles. This repository contains the Go and Wails 3 version of VidButler.
 
 ## Install
 
-The x64 and ARM64 packages bundle yt-dlp, FFmpeg, ffprobe, and Deno.
-
 ### Windows
 
 Install or update VidButler from the Microsoft Store. The Store selects the

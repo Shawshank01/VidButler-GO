@@ -225,9 +225,10 @@ func TestAIPlaylistChoice(t *testing.T) {
 	bin := t.TempDir()
 	script := `#!/bin/sh
 case " $* " in
- *' --flat-playlist '*) echo '{"_type":"playlist","title":"Mix","playlist_count":29}' ;;
+ *' --flat-playlist '*) echo '{"_type":"playlist","title":"Mix","playlist_count":29,"entries":[{"title":"First"},{"title":"Second"},{"title":"Third"}]}' ;;
  *' --dump-json '*) echo 'ERROR: video unavailable' >&2; exit 1 ;;
  *' --yes-playlist '*) echo saved > all.mp4 ;;
+ *' --playlist-items 1,3 '*) echo saved > subset.mp4 ;;
  *' --playlist-items 1 '*) echo saved > first.mp4 ;;
  *) exit 2 ;;
 esac`
@@ -256,6 +257,33 @@ esac`
 	data, summary := splitToolResult("get_online_video_info", info)
 	if data.(fields)["playlist_count"] != 29 || summary["title"] != "Mix" {
 		t.Fatal(data, summary)
+	}
+	for _, tool := range tools {
+		if tool.Name != "download_audio" {
+			continue
+		}
+		prepare := func(items string) (Action, error) {
+			return tool.Prepare(json.RawMessage(args[:len(args)-1] + `,"playlist_items":` + items + "}"))
+		}
+		for _, invalid := range []string{"[]", "[1,1]", "[0]", "[101]", "[1.5]"} {
+			if _, err := prepare(invalid); err == nil {
+				t.Fatal(invalid)
+			}
+		}
+		action, err := prepare("[2,3]")
+		if err != nil || !action.Risky {
+			t.Fatal(err)
+		}
+		ctx := WithPlaylistConfirm(t.Context(), func(p media.PlaylistPrompt) (media.PlaylistChoice, error) {
+			if !slices.Equal(p.Selected, []int{2, 3}) || p.Entries[1].Title != "Second" {
+				t.Fatal(p)
+			}
+			return "[1,3]", nil
+		})
+		result, err := action.Run(ctx)
+		if err != nil || !slices.Equal(result.(media.DownloadResult).Files, []string{"subset.mp4"}) {
+			t.Fatal(result, err)
+		}
 	}
 	for _, choice := range []media.PlaylistChoice{media.PlaylistCancel, media.PlaylistFirst, media.PlaylistAll} {
 		calls := 0

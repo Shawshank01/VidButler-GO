@@ -12,18 +12,19 @@ import (
 )
 
 type DownloadOptions struct {
-	URL        string `json:"url"`
-	Format     string `json:"format"`
-	Container  string `json:"container"`
-	Height     int    `json:"height"`
-	MaxHeight  int    `json:"max_height"`
-	FormatCode string `json:"format_code"`
-	Compatible bool   `json:"compatible"`
-	Playlist   bool   `json:"playlist"`
-	Lang       string `json:"lang"`
-	Start      string `json:"start_time"`
-	End        string `json:"end_time"`
-	MediaType  string `json:"media_type"`
+	URL           string `json:"url"`
+	Format        string `json:"format"`
+	Container     string `json:"container"`
+	Height        int    `json:"height"`
+	MaxHeight     int    `json:"max_height"`
+	FormatCode    string `json:"format_code"`
+	Compatible    bool   `json:"compatible"`
+	Playlist      bool   `json:"playlist"`
+	PlaylistItems []int  `json:"playlist_items"`
+	Lang          string `json:"lang"`
+	Start         string `json:"start_time"`
+	End           string `json:"end_time"`
+	MediaType     string `json:"media_type"`
 }
 
 var formatCode = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9+_./-]{0,59}$")
@@ -55,6 +56,12 @@ func (o DownloadOptions) sourceArgs(c Context) ([]string, error) {
 	a, err := c.options()
 	if err != nil {
 		return nil, err
+	}
+	if o.PlaylistItems != nil {
+		if o.Playlist || len(o.PlaylistItems) == 0 {
+			return nil, ValidationError("Choose either specific videos or the entire playlist.")
+		}
+		return playlistArgs(a, o.PlaylistItems), nil
 	}
 	if o.Playlist {
 		return append(a, "--yes-playlist"), nil
@@ -195,17 +202,28 @@ type DownloadResult struct {
 
 func (r *Runner) DownloadConfirm(ctx context.Context, c Context, kind string, o DownloadOptions, confirm PlaylistConfirmFunc) (DownloadResult, error) {
 	var result DownloadResult
-	if confirm != nil && (kind == "download_video" || kind == "download_audio") {
+	if o.PlaylistItems != nil && (o.Playlist || (kind != "download_video" && kind != "download_audio") || !isYouTubePlaylistPreflightURL(o.URL)) {
+		return result, ValidationError("Use playlist_items alone with a YouTube playlist URL for video or audio downloads.")
+	}
+	if (confirm != nil || o.PlaylistItems != nil) && (kind == "download_video" || kind == "download_audio") {
 		prompt, err := r.PlaylistInfo(ctx, c, o.URL, "download")
 		if err != nil {
 			return result, err
 		}
-		if prompt != nil && prompt.Count > 1 {
-			first, _, err := confirmPlaylistAction(confirm, *prompt)
+		if o.PlaylistItems != nil {
+			o.PlaylistItems, err = prompt.validateSelection(o.PlaylistItems)
 			if err != nil {
 				return result, err
 			}
-			o.Playlist = !first
+			prompt.Selected = o.PlaylistItems
+		}
+		if confirm != nil && prompt != nil && prompt.Count > 1 {
+			items, _, err := confirmPlaylistAction(confirm, *prompt)
+			if err != nil {
+				return result, err
+			}
+			o.Playlist = items == nil
+			o.PlaylistItems = items
 		}
 	}
 	files, err := r.fetch(ctx, c, kind, o, &result.Existing)

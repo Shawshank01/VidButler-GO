@@ -108,6 +108,20 @@ func validateArgument(key string, raw json.RawMessage, property fields) (json.Ra
 			message = fmt.Sprintf("%q must be true or false.", key)
 		}
 	case "array":
+		if key == "playlist_items" {
+			var items []int
+			if json.Unmarshal(raw, &items) != nil || len(items) == 0 || len(items) > media.PlaylistInspectionLimit {
+				return nil, media.ValidationError("Provide 1 to 100 playlist entry numbers.")
+			}
+			seen := map[int]bool{}
+			for _, index := range items {
+				if index < 1 || index > media.PlaylistInspectionLimit || seen[index] {
+					return nil, media.ValidationError("Use distinct playlist entry numbers between 1 and 100.")
+				}
+				seen[index] = true
+			}
+			return raw, nil
+		}
 		var value []json.RawMessage
 		if json.Unmarshal(raw, &value) != nil || len(value) > 20 {
 			message = `"files" must be a list of 1 to 20 file names.`

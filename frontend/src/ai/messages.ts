@@ -10,7 +10,7 @@ const EXAMPLE_GROUPS = [
         items: [
             'example1080',
             'exampleAudio',
-            'exampleExtract',
+            'examplePlaylist',
             'exampleClip'
         ]
     },

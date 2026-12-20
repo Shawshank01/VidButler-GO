@@ -39,24 +39,25 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		return fields{"type": "integer", "description": description, "minimum": min, "maximum": max}
 	}
 	schema := fields{
-		"url":         stringProperty("The HTTP(S) URL of the video or page, exactly as given by the user."),
-		"file":        stringProperty("The local filename from list_downloads or a recent download result."),
-		"format":      stringProperty("Audio output format. Best preserves the original audio stream. Use MP3 for legacy playback compatibility.", "best", "m4a", "mp3", "opus", "flac", "wav"),
-		"container":   stringProperty("Output video container. Defaults to MP4, which may fall back to MKV when a resolution is requested.", "mp4", "mkv", "webm"),
-		"lang":        stringProperty("Subtitle language code from list_subtitles, such as en or zh-Hans."),
-		"codec":       stringProperty("Video codec for burned-in subtitles. Defaults to H.264.", "h264", "hevc"),
-		"position":    stringProperty("Placement of burned-in subtitles. Defaults to bottom.", "bottom", "top"),
-		"height":      integerProperty("Exact vertical resolution in pixels, such as 720 for 720p or 1440 for QHD.", 144, 4320),
-		"max_height":  integerProperty("Maximum vertical resolution in pixels. Use only for an explicit cap.", 144, 4320),
-		"compatible":  fields{"type": "boolean", "description": "Choose an H.264/AAC MP4 download for playback compatibility."},
-		"playlist":    fields{"type": "boolean", "description": "Set true only when the user explicitly requests a whole playlist."},
-		"format_code": stringProperty("Exact yt-dlp stream ID or ID combination from list_formats, such as 137+140-0."),
-		"media_type":  stringProperty("Whether the clip should contain video or audio only.", "video", "audio"),
-		"start_time":  stringProperty("Clip start in seconds, M:SS or H:MM:SS, optionally with up to three decimals."),
-		"end_time":    stringProperty("Clip end in seconds, M:SS or H:MM:SS, optionally with up to three decimals."),
-		"mode":        stringProperty("Summarize the full transcript or read one page. Defaults to summary.", "summary", "page"),
-		"page":        integerProperty("One-based page number. Defaults to 1.", 1, 9007199254740991),
-		"files":       fields{"type": "array", "items": fields{"type": "string"}, "description": "Up to 20 exact file names from list_downloads or another tool result."},
+		"url":            stringProperty("The HTTP(S) URL of the video or page, exactly as given by the user."),
+		"file":           stringProperty("The local filename from list_downloads or a recent download result."),
+		"format":         stringProperty("Audio output format. Best preserves the original audio stream. Use MP3 for legacy playback compatibility.", "best", "m4a", "mp3", "opus", "flac", "wav"),
+		"container":      stringProperty("Output video container. Defaults to MP4, which may fall back to MKV when a resolution is requested.", "mp4", "mkv", "webm"),
+		"lang":           stringProperty("Subtitle language code from list_subtitles, such as en or zh-Hans."),
+		"codec":          stringProperty("Video codec for burned-in subtitles. Defaults to H.264.", "h264", "hevc"),
+		"position":       stringProperty("Placement of burned-in subtitles. Defaults to bottom.", "bottom", "top"),
+		"height":         integerProperty("Exact vertical resolution in pixels, such as 720 for 720p or 1440 for QHD.", 144, 4320),
+		"max_height":     integerProperty("Maximum vertical resolution in pixels. Use only for an explicit cap.", 144, 4320),
+		"compatible":     fields{"type": "boolean", "description": "Choose an H.264/AAC MP4 download for playback compatibility."},
+		"playlist_items": fields{"type": "array", "items": integerProperty("One-based video index", 1, media.PlaylistInspectionLimit), "description": "Distinct entry numbers from a YouTube playlist preview. Omit playlist when selecting entries."},
+		"playlist":       fields{"type": "boolean", "description": "Set true only when the user explicitly requests a whole playlist."},
+		"format_code":    stringProperty("Exact yt-dlp stream ID or ID combination from list_formats, such as 137+140-0."),
+		"media_type":     stringProperty("Whether the clip should contain video or audio only.", "video", "audio"),
+		"start_time":     stringProperty("Clip start in seconds, M:SS or H:MM:SS, optionally with up to three decimals."),
+		"end_time":       stringProperty("Clip end in seconds, M:SS or H:MM:SS, optionally with up to three decimals."),
+		"mode":           stringProperty("Summarize the full transcript or read one page. Defaults to summary.", "summary", "page"),
+		"page":           integerProperty("One-based page number. Defaults to 1.", 1, 9007199254740991),
+		"files":          fields{"type": "array", "items": fields{"type": "string"}, "description": "Up to 20 exact file names from list_downloads or another tool result."},
 	}
 	props := func(names string) fields {
 		p := fields{}
@@ -70,13 +71,13 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		name, desc string
 		run        func(context.Context, media.Context, string) (any, error)
 	}{
-		{"get_online_video_info", "Read video details or the title and entry count of a YouTube playlist.", func(ctx context.Context, c media.Context, u string) (any, error) {
+		{"get_online_video_info", "Read video details or the title, count and first 100 entries of a YouTube playlist.", func(ctx context.Context, c media.Context, u string) (any, error) {
 			p, err := r.PlaylistInfo(ctx, c, u, "info")
 			if err != nil {
 				return nil, err
 			}
 			if p != nil {
-				return summarizedResult{data: fields{"ok": true, "is_playlist": true, "title": p.Title, "playlist_count": p.Count, "known_total": p.KnownTotal}, summary: fields{"title": p.Title}}, nil
+				return summarizedResult{data: fields{"ok": true, "is_playlist": true, "title": p.Title, "playlist_count": p.Count, "known_total": p.KnownTotal, "entries": p.Entries}, summary: fields{"title": p.Title}}, nil
 			}
 			return r.Info(ctx, c, u)
 		}},
@@ -91,8 +92,8 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		}))
 	}
 	for _, s := range []struct{ name, desc, fields, required string }{
-		{"download_video", "Download video. Use height for exact resolution and max_height for a ceiling.", "url container height max_height format_code compatible playlist", "url"},
-		{"download_audio", "Download audio in best (default), m4a, mp3, opus, flac or wav format.", "url format playlist", "url"},
+		{"download_video", "Download video. Use height for exact resolution and max_height for a ceiling.", "url container height max_height format_code compatible playlist playlist_items", "url"},
+		{"download_audio", "Download audio in best (default), m4a, mp3, opus, flac or wav format.", "url format playlist playlist_items", "url"},
 		{"download_section", "Download a time range. Set media_type to video or audio and give start and end timestamps.", "url media_type start_time end_time format height max_height container", "url media_type start_time end_time"},
 		{"download_thumbnail", "Save the thumbnail.", "url", "url"},
 		{"download_subtitles", "Save a caption track as WebVTT.", "url lang", "url lang"},
@@ -101,7 +102,7 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 			if s.name == "download_video" && v.FormatCode != "" && (v.Height > 0 || v.MaxHeight > 0) {
 				return Action{}, media.ErrFormatResolutionConflict
 			}
-			return Action{URL: v.URL, Risky: v.Playlist, Run: func(ctx context.Context) (any, error) {
+			return Action{URL: v.URL, Risky: v.Playlist || v.PlaylistItems != nil, Run: func(ctx context.Context) (any, error) {
 				confirm, _ := ctx.Value(playlistConfirmKey{}).(media.PlaylistConfirmFunc)
 				return r.DownloadConfirm(ctx, c, s.name, v, confirm)
 			}}, nil

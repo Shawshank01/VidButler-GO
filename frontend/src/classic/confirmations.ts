@@ -1,8 +1,10 @@
+import { createPlaylistPicker } from './playlist';
 import { classicText } from './controls';
 
 export interface ConfirmModalOptions {
     title?: string;
     message?: string;
+    picker?: ReturnType<typeof createPlaylistPicker>;
     confirmText?: string;
     cancelText?: string | null;
 }
@@ -11,7 +13,7 @@ export function showConfirmModal(options: ConfirmModalOptions & { secondaryText:
 export function showConfirmModal(options?: ConfirmModalOptions): Promise<boolean>;
 export function showConfirmModal({
     title = classicText('confirmAction'), message = '', confirmText = classicText('confirm'),
-    cancelText = classicText('cancel'), secondaryText
+    cancelText = classicText('cancel'), secondaryText, picker
 }: ConfirmModalOptions & { secondaryText?: string } = {}) {
     return new Promise<boolean | 'secondary'>((resolve) => {
         const modal = document.getElementById('confirmModal');
@@ -19,7 +21,7 @@ export function showConfirmModal({
         const messageEl = document.getElementById('confirmMessage');
         const cancelBtn = document.getElementById('confirmCancelBtn');
         const secondaryBtn = document.getElementById('confirmSecondaryBtn');
-        const acceptBtn = document.getElementById('confirmAcceptBtn');
+        const acceptBtn = document.querySelector<HTMLButtonElement>('#confirmAcceptBtn');
 
         if (!modal || !cancelBtn || !secondaryBtn || !acceptBtn) {
             resolve(false);
@@ -29,6 +31,10 @@ export function showConfirmModal({
         if (titleEl) titleEl.textContent = title;
         if (messageEl) messageEl.textContent = message;
         acceptBtn.textContent = confirmText;
+        if (picker && messageEl) {
+            messageEl.append(picker.element);
+            picker.bind(acceptBtn);
+        }
         secondaryBtn.textContent = secondaryText || '';
         secondaryBtn.hidden = !secondaryText;
         if (cancelText) {
@@ -40,6 +46,8 @@ export function showConfirmModal({
 
         const cleanup = () => {
             modal.style.display = 'none';
+            picker?.element.remove();
+            acceptBtn.disabled = false;
             cancelBtn.style.display = '';
             acceptBtn.removeEventListener('click', handleAccept);
             cancelBtn.removeEventListener('click', handleCancel);
@@ -74,7 +82,8 @@ export function showConfirmModal({
         document.addEventListener('keydown', handleKeydown);
 
         modal.style.display = 'flex';
-        acceptBtn.focus();
+        if (picker) picker.focus();
+        else acceptBtn.focus();
     });
 }
 
@@ -95,6 +104,22 @@ export function bindClassicConfirmations() {
                         ? 'playlistThumbnailDetail'
                         : 'playlistDownloadDetail';
                 const confirmKey = isFormats ? 'playlistListAll' : 'playlistDownloadAll';
+                if (req.entries?.length) {
+                    const picker = createPlaylistPicker(req.entries, req.selected, isFormats);
+                    const limited = !req.knownTotal || req.entries.length < req.count;
+                    const choice = await showConfirmModal({
+                        title,
+                        message: header + (limited ? classicText('playlistPreview', {
+                            shown: req.entries.length, count: countText
+                        }) : ''),
+                        picker,
+                        secondaryText: limited ? classicText(confirmKey, { count: countText }) : classicText('playlistFirstOnly')
+                    });
+                    const reply = choice === true ? JSON.stringify(picker.selection())
+                        : choice === 'secondary' ? (limited ? 'all' : 'first') : 'cancel';
+                    await window.vidButler?.confirmClassicChoice(req.requestId, reply);
+                    return;
+                }
                 const choice = await showConfirmModal({
                     title,
                     message: header + classicText(detailKey, { count: countText }),

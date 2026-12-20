@@ -4,6 +4,10 @@ This repository contains the Wails 3 and Go implementation of VidButler.
 Compare the sibling Electron implementation when working on migration parity.
 User-facing installation and usage belong in [README.md](README.md).
 
+Follow markdownlint MD001 (`heading-increment`) in all Markdown files.
+Increase heading depth by at most one level at a time. For example, use
+`##` for sections under a `#` title and `###` for their subsections.
+
 ## Repository map
 
 | Path | Responsibility |
@@ -14,7 +18,7 @@ User-facing installation and usage belong in [README.md](README.md).
 | `internal/desktop/` | Native windows, updates, file dialogs, and Wails services. See `tasks.go` for ownership and cancellation, `approvals.go` for confirmations, `chat.go` for AI chat, and `preferences.go` for settings and credentials. |
 | `internal/backend/` | Coordinates preferences, the AI session, and media operations. |
 | `internal/ai/` | Agent loop, provider adapters, argument normalization, and tool definitions. |
-| `internal/media/` | yt-dlp and FFmpeg commands, downloads, and conversion. See `inspect.go` for metadata and formats and `classic_playlist.go` for playlist detection and confirmation. |
+| `internal/media/` | yt-dlp and FFmpeg commands, downloads, and conversion. See `inspect.go` for metadata and formats and `classic_playlist.go` for playlist selection and the 100-entry preview limit shared by Classic and AI modes. |
 | `internal/logging/` | Redacts secrets from diagnostic messages. |
 | `internal/settings/` | Validates and persists preferences. Stores API keys through the operating system’s credential store. |
 | `build/release/` | Tool version pins, package assembly and verification, Homebrew cask template, and Partner Center submission. |
@@ -181,24 +185,3 @@ an endpoint manifest named `vidbutler-update.json`. Set the artifact’s
 digest and signature encoded as base64. Windows Store builds receive updates
 through the Microsoft Store.
 [Wails updater guide](https://docs-preview.wails.io/guides/updater/)
-
-## Future improvements
-
-### Playlist video selection
-
-Classic mode currently defaults mixed `watch?v=...&list=...` links to the single
-video and prompts on multi-entry playlists (`Download All` vs. `First Video Only`
-vs. `Cancel`), aligning with AI mode's binary single-vs-playlist model. Extending
-this later so users can choose specific individual videos inside a playlist
-would involve:
-
-- Extending the existing `yt-dlp --flat-playlist` inspection in
-  `internal/media/classic_playlist.go` to return entry indices, titles, and
-  durations alongside the playlist summary, and supporting selected indices
-  in `--playlist-items`.
-- A Classic playlist picker modal (similar to **Select Subtitle Language**) or
-  item selector letting users check specific videos, click **Select All**, or choose
-  **First Video Only**, with pagination or an entry cap for large playlists and
-  endless Mixes.
-- Exposing the same playlist listing and item filter to AI mode so users can
-  request specific tracks or subsets in natural language.

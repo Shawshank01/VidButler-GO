@@ -129,14 +129,11 @@ func (d *Desktop) confirmClassicPlaylist(ctx context.Context, owner *activeTask,
 		"count":      prompt.Count,
 		"knownTotal": prompt.KnownTotal,
 		"title":      prompt.Title,
+		"entries":    prompt.Entries,
+		"selected":   prompt.Selected,
 	})
 	if err != nil {
 		return media.PlaylistCancel, err
 	}
-	switch media.PlaylistChoice(choice) {
-	case media.PlaylistAll, media.PlaylistFirst:
-		return media.PlaylistChoice(choice), nil
-	default:
-		return media.PlaylistCancel, nil
-	}
+	return media.PlaylistChoice(choice), nil
 }

@@ -60,6 +60,8 @@ export interface IpcEvents {
               action: 'download' | 'download-to-reencode' | 'thumbnail' | 'formats';
               count: number;
               knownTotal: boolean;
+              entries?: { index: number; title: string; duration?: string }[] | null;
+              selected?: number[] | null;
               title?: string;
           };
     'app-update-progress': {

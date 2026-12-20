@@ -32,7 +32,7 @@ func (r *Runner) ClassicThumbnailConfirm(ctx context.Context, c Context, link st
 	if !validURL(link) {
 		return nil, errors.New("invalid thumbnail URL")
 	}
-	firstOnly, confirmed, err := r.preflightPlaylist(ctx, c, link, "thumbnail", confirmPlaylist)
+	items, confirmed, err := r.preflightPlaylist(ctx, c, link, "thumbnail", confirmPlaylist)
 	if err != nil {
 		return nil, err
 	}
@@ -40,9 +40,7 @@ func (r *Runner) ClassicThumbnailConfirm(ctx context.Context, c Context, link st
 	if e != nil {
 		return nil, e
 	}
-	if firstOnly {
-		a = append(a, "--playlist-items", "1")
-	}
+	a = playlistArgs(a, items)
 	isThumb := func(name string) bool {
 		switch strings.ToLower(filepath.Ext(name)) {
 		case ".jpg", ".jpeg", ".jpe", ".jfif", ".jxl", ".png", ".webp", ".gif", ".avif",
@@ -59,7 +57,7 @@ func (r *Runner) ClassicThumbnailConfirm(ctx context.Context, c Context, link st
 		return runThumb(dir, a)
 	}, func(root *os.Root, dir string, staged []os.DirEntry) ([]string, error) {
 		if !confirmed && confirmPlaylist != nil && len(staged) > 1 {
-			first, _, err := confirmPlaylistAction(confirmPlaylist, PlaylistPrompt{
+			selected, _, err := confirmPlaylistAction(confirmPlaylist, PlaylistPrompt{
 				Action:     "thumbnail",
 				Count:      len(staged),
 				KnownTotal: true,
@@ -67,11 +65,11 @@ func (r *Runner) ClassicThumbnailConfirm(ctx context.Context, c Context, link st
 			if err != nil {
 				return nil, err
 			}
-			if first {
+			if len(selected) > 0 {
 				for _, entry := range staged {
 					_ = os.Remove(filepath.Join(dir, entry.Name()))
 				}
-				if err := runThumb(dir, append(slices.Clone(a), "--playlist-items", "1")); err != nil {
+				if err := runThumb(dir, playlistArgs(slices.Clone(a), selected)); err != nil {
 					return nil, err
 				}
 				staged, err = os.ReadDir(dir)
@@ -146,7 +144,7 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 	if saveThumbnail {
 		action = "download-to-reencode"
 	}
-	firstOnly, confirmed, e := r.preflightPlaylist(ctx, c, link, action, confirmPlaylist)
+	items, confirmed, e := r.preflightPlaylist(ctx, c, link, action, confirmPlaylist)
 	if e != nil {
 		return result, e
 	}
@@ -154,13 +152,22 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 	if e != nil {
 		return result, e
 	}
-	if firstOnly {
-		a = append(a, "--playlist-items", "1")
-	}
+
 	var f Format
 	if code != "" {
 		if exactFormat.MatchString(code) {
-			f, e = r.classicFormat(ctx, c, link, code)
+			if len(items) > 0 && items[0] != 1 {
+				var m metadata
+				m, e = r.metadataAt(ctx, c, link, items[0])
+				for _, format := range m.Formats {
+					if format.Code == code {
+						f = format
+						break
+					}
+				}
+			} else {
+				f, e = r.classicFormat(ctx, c, link, code)
+			}
 			if e != nil {
 				return result, e
 			}
@@ -172,7 +179,7 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 		}
 		a = append(a, "--format="+code)
 	}
-	selection := slices.Clone(a)
+	selection := playlistArgs(slices.Clone(a), items)
 	audio := ""
 	if f.Extension == "webm" && f.Video == "none" {
 		audio = classicAudioCodec(f.Audio)
@@ -202,16 +209,20 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 	}
 	defer os.RemoveAll(plan)
 	if !confirmed && confirmPlaylist != nil && len(entries) > 1 {
-		firstOnly, _, e := confirmPlaylistAction(confirmPlaylist, PlaylistPrompt{
-			Action:     action,
-			Count:      len(entries),
-			KnownTotal: true,
-		})
+		prompt := PlaylistPrompt{Action: action, Count: len(entries), KnownTotal: true}
+		for i, entry := range entries[:min(len(entries), PlaylistInspectionLimit)] {
+			prompt.Entries = append(prompt.Entries, PlaylistEntry{Index: i + 1, Title: entry.name})
+		}
+		selected, _, e := confirmPlaylistAction(confirmPlaylist, prompt)
 		if e != nil {
 			return result, e
 		}
-		if firstOnly {
-			entries = entries[:1]
+		if len(selected) > 0 {
+			filtered := make([]classicPlanEntry, 0, len(selected))
+			for _, index := range selected {
+				filtered = append(filtered, entries[index-1])
+			}
+			entries = filtered
 		}
 	}
 	addReencode := func(name string) {

@@ -1112,11 +1112,11 @@ func TestClassicPlaylistHandling(t *testing.T) {
 		for rawURL, wantPreflight := range map[string]bool{
 			"https://www.youtube.com/watch?v=8ZP5eqm4JqM&list=RD8ZP5eqm4JqM": false,
 			"https://youtu.be/8ZP5eqm4JqM?list=PL123":                        false,
-			"https://www.youtube.com/shorts/abc123?list=PL123":                false,
-			"https://www.youtube.com/playlist?list=PL123":                     true,
-			"https://music.youtube.com/playlist?list=OLAK123":                 true,
-			"https://www.youtube.com/@creator/videos":                         true,
-			"https://www.youtube.com/@creator/shorts":                         true,
+			"https://www.youtube.com/shorts/abc123?list=PL123":               false,
+			"https://www.youtube.com/playlist?list=PL123":                    true,
+			"https://music.youtube.com/playlist?list=OLAK123":                true,
+			"https://www.youtube.com/@creator/videos":                        true,
+			"https://www.youtube.com/@creator/shorts":                        true,
 		} {
 			if got := isYouTubePlaylistPreflightURL(rawURL); got != wantPreflight {
 				t.Fatalf("isYouTubePlaylistPreflightURL(%q) = %v, want %v", rawURL, got, wantPreflight)
@@ -1185,7 +1185,7 @@ exit 1
 		script := `#!/bin/sh
 case " $* " in
   *' --flat-playlist '*)
-    printf '%s\n' '{"_type":"playlist","title":"Two Track List","playlist_count":2,"entries":[{},{}]}'
+    printf '%s\n' '{"_type":"playlist","title":"Two Track List","playlist_count":2,"entries":[{"title":"One"},{"title":"Two","duration":75.4}]}'
     exit 0 ;;
   *' --list-formats '*)
     printf 'formats\n' >> ` + workLog + `
@@ -1199,6 +1199,9 @@ case " $* " in
   *' --write-info-json '*)
     printf 'plan\n' >> ` + workLog + `
     case " $* " in
+      *' --playlist-items 2 '*)
+        printf '{}\n' > 2.info.json
+        printf '2\t"Two.mkv"\n' ;;
       *' --playlist-items 1 '*)
         printf '{}\n' > 1.info.json
         printf '1\t"One.mkv"\n' ;;
@@ -1278,6 +1281,18 @@ exit 1
 			t.Fatalf("first-only non-YT download = %+v, %v", dlFirst, err)
 		}
 
+		for _, link := range []string{ytPlaylist, "https://example.test/playlist"} {
+			selected, err := r.ClassicDownloadConfirm(t.Context(), Context{Folder: t.TempDir()}, link, "", true, func(p PlaylistPrompt) (PlaylistChoice, error) {
+				if len(p.Entries) != 2 || p.Entries[1].Index != 2 || !strings.HasPrefix(p.Entries[1].Title, "Two") || (link == ytPlaylist && p.Entries[1].Duration != "01:15") {
+					t.Fatal(p)
+				}
+				return "[2]", nil
+			})
+			if err != nil || !slices.Equal(selected.ReencodeFiles, []string{"Two.mkv"}) || slices.Contains(selected.Files, "One.jpg") {
+				t.Fatal(link, selected, err)
+			}
+		}
+
 		// Approve-all downloads every entry and collects all media items for batch re-encoding.
 		allFolder := t.TempDir()
 		dlAll, err := r.ClassicDownloadConfirm(t.Context(), Context{Folder: allFolder}, ytPlaylist, "", true, func(PlaylistPrompt) (PlaylistChoice, error) {
@@ -1339,4 +1354,18 @@ printf 'encoded:%s' "$(basename "$out")" > "$out"`,
 			t.Fatalf("missing batch item progress events: %v", progress)
 		}
 	})
+}
+
+func TestPlaylistSubset(t *testing.T) {
+	p := PlaylistPrompt{Count: 120, Entries: []PlaylistEntry{{Index: 1}, {Index: 3}, {Index: 4}}}
+	for _, choice := range []PlaylistChoice{"[]", "null", "[0]", "[3,3]", "[2]", "[120]", "[1.2]", "--all", "[4,1]"} {
+		items, confirmed, err := confirmPlaylistAction(func(PlaylistPrompt) (PlaylistChoice, error) { return choice, nil }, p)
+		if choice == "[4,1]" {
+			if err != nil || !confirmed || !slices.Equal(playlistArgs(nil, items), []string{"--playlist-items", "1,4"}) {
+				t.Fatal(items, confirmed, err)
+			}
+		} else if err == nil || confirmed {
+			t.Fatal(choice, items)
+		}
+	}
 }
