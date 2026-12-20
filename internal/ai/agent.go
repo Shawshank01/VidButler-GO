@@ -38,6 +38,7 @@ type Provider interface {
 	Chat(context.Context, []Message, []Declaration, func(string)) (Message, error)
 }
 type Action struct {
+	hasPicker func(context.Context) (bool, error)
 	URL       string
 	Risky     bool
 	Run       func(context.Context) (any, error)
@@ -186,9 +187,19 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 					result = action.Immediate
 				} else {
 					foreignURL := foreign(history, action.URL)
-					allowed := true
 					cleanup := call.Name == "delete_files" && deletesConversionFiles(history, args)
-					if inferredDelete || cleanup || mode == "always" || (mode == "risky" && (action.Risky || foreignURL)) {
+					needsApproval := inferredDelete || cleanup || mode == "always" || (mode == "risky" && foreignURL)
+					if !needsApproval && mode == "risky" && action.Risky {
+						// Only inspect user-provided playlists before approval. A failed
+						// inspection follows the usual tool error path without downloading.
+						picker := false
+						if action.hasPicker != nil {
+							picker, e = action.hasPicker(ctx)
+						}
+						needsApproval = !picker && e == nil
+					}
+					allowed := true
+					if needsApproval {
 						allowed = false
 						if confirm != nil {
 							wait, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -205,7 +216,9 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 					}
 					if allowed {
 						event(ctx, map[string]any{"type": "tool_start", "id": call.ID, "name": call.Name, "args": args, "description": call.Name})
-						result, e = action.Run(ctx)
+						if e == nil {
+							result, e = action.Run(ctx)
+						}
 						if errors.Is(e, media.ErrPlaylistCancelled) {
 							event(ctx, fields{"type": "tool_result", "id": call.ID, "name": call.Name, "ok": false, "cancelled": true, "result": fields{}})
 							return TurnResult{}, context.Canceled

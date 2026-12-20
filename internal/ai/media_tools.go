@@ -106,10 +106,20 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 			if s.name == "download_video" && v.FormatCode != "" && (v.Height > 0 || v.MaxHeight > 0) {
 				return Action{}, media.ErrFormatResolutionConflict
 			}
-			return Action{URL: v.URL, Risky: v.Playlist || v.PlaylistItems != nil, Run: func(ctx context.Context) (any, error) {
+			action := Action{URL: v.URL, Risky: v.Playlist || v.PlaylistItems != nil, Run: func(ctx context.Context) (any, error) {
 				confirm, _ := ctx.Value(playlistConfirmKey{}).(media.PlaylistConfirmFunc)
 				return r.DownloadConfirm(ctx, c, s.name, v, confirm)
-			}}, nil
+			}}
+			if s.name == "download_video" || s.name == "download_audio" {
+				action.hasPicker = func(ctx context.Context) (bool, error) {
+					confirm, _ := ctx.Value(playlistConfirmKey{}).(media.PlaylistConfirmFunc)
+					if confirm == nil {
+						return false, nil
+					}
+					return r.PreviewPlaylist(ctx, c, &v)
+				}
+			}
+			return action, nil
 		}))
 	}
 	for _, s := range []struct {

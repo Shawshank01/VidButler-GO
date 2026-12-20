@@ -311,3 +311,100 @@ esac`
 		}
 	}
 }
+
+func TestPlaylistApprovalRouting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixture")
+	}
+	const url = "https://www.youtube.com/playlist?list=PLtracks"
+	const script = `#!/bin/sh
+case " $* " in
+ *' --flat-playlist '*)
+   echo inspect >> "$TRACE"
+   echo "$PREVIEW" ;;
+ *) echo download >> "$TRACE"; echo saved > track.mp4 ;;
+esac`
+	for _, tc := range []struct {
+		name, mode, kind, options                        string
+		foreign, single, noPicker, deny, cancel, invalid bool
+		want                                             string
+	}{
+		{name: "selected tracks", mode: "risky", kind: "download_video", options: `"playlist_items":[2,1]`, want: "inspect picker download"},
+		{name: "whole playlist", mode: "risky", kind: "download_audio", options: `"playlist":true`, want: "inspect picker download"},
+		{name: "cancel", mode: "risky", cancel: true, want: "inspect picker"},
+		{name: "always", mode: "always", want: "approve inspect picker download"},
+		{name: "unfamiliar", mode: "risky", foreign: true, want: "approve inspect picker download"},
+		{name: "unfamiliar denied", mode: "risky", foreign: true, deny: true, want: "approve"},
+		{name: "failed inspection", mode: "risky", invalid: true, want: "inspect"},
+		{name: "one entry", mode: "risky", single: true, want: "inspect approve download"},
+		{name: "no picker", mode: "risky", noPicker: true, deny: true, want: "approve"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			trace := filepath.Join(bin, "trace")
+			t.Setenv("TRACE", trace)
+			t.Setenv("PREVIEW", `{"_type":"playlist","entries":[{"title":"One"},{"title":"Two"}]}`)
+			if tc.invalid {
+				t.Setenv("PREVIEW", "invalid JSON")
+			}
+			if tc.single {
+				t.Setenv("PREVIEW", `{"_type":"playlist","entries":[{"title":"One"}]}`)
+			}
+			record := func(step string) {
+				f, err := os.OpenFile(trace, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				if _, err := fmt.Fprintln(f, step); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx := t.Context()
+			if !tc.noPicker {
+				ctx = WithPlaylistConfirm(ctx, func(p media.PlaylistPrompt) (media.PlaylistChoice, error) {
+					record("picker")
+					if tc.cancel {
+						return media.PlaylistCancel, nil
+					}
+					return media.PlaylistFirst, nil
+				})
+			}
+			confirm := func(_ context.Context, a Approval) <-chan bool {
+				record("approve")
+				answer := make(chan bool, 1)
+				answer <- !tc.deny
+				return answer
+			}
+			if tc.kind == "" {
+				tc.kind = "download_video"
+			}
+			if tc.options == "" {
+				tc.options = `"playlist":true`
+			}
+			provider := chatFunc(func(_ context.Context, h []Message) (Message, error) {
+				if h[len(h)-1].Role == "user" {
+					args := json.RawMessage(`{"url":"` + url + `",` + tc.options + "}")
+					return Message{Calls: []Call{{"id", tc.kind, args}}}, nil
+				}
+				return Message{Text: "done"}, nil
+			})
+			agent := Agent{}
+			if !tc.foreign {
+				agent.history = []Message{{Role: "user", Text: "show " + url}, {Role: "assistant", Text: "playlist"}}
+			}
+			tools := testMediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: t.TempDir()})
+			_, err := agent.Turn(ctx, provider, tools, "download tracks 2 and 1", tc.mode, confirm, nil)
+			if (tc.cancel && !errors.Is(err, context.Canceled)) || (!tc.cancel && err != nil) {
+				t.Fatal(err)
+			}
+			log, err := os.ReadFile(trace)
+			if err != nil || strings.Join(strings.Fields(string(log)), " ") != tc.want {
+				t.Fatalf("got %q (%v), want %q", log, err, tc.want)
+			}
+		})
+	}
+}

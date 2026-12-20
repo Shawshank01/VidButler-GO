@@ -12,6 +12,7 @@ import (
 )
 
 type DownloadOptions struct {
+	preview       *PlaylistPrompt
 	URL           string `json:"url"`
 	Format        string `json:"format"`
 	Container     string `json:"container"`
@@ -200,22 +201,33 @@ type DownloadResult struct {
 	Existing []string `json:"existing_files,omitempty"`
 }
 
+// PreviewPlaylist retains the exact playlist used to decide whether the picker
+// will handle approval. Reuse it for this download only.
+func (r *Runner) PreviewPlaylist(ctx context.Context, c Context, o *DownloadOptions) (bool, error) {
+	prompt, err := r.PlaylistInfo(ctx, c, o.URL, "download")
+	o.preview = prompt
+	return prompt != nil && prompt.Count > 1, err
+}
+
 func (r *Runner) DownloadConfirm(ctx context.Context, c Context, kind string, o DownloadOptions, confirm PlaylistConfirmFunc) (DownloadResult, error) {
 	var result DownloadResult
 	if o.PlaylistItems != nil && (o.Playlist || (kind != "download_video" && kind != "download_audio") || !isYouTubePlaylistPreflightURL(o.URL)) {
 		return result, ValidationError("Use playlist_items alone with a YouTube playlist URL for video or audio downloads.")
 	}
 	if (confirm != nil || o.PlaylistItems != nil) && (kind == "download_video" || kind == "download_audio") {
-		prompt, err := r.PlaylistInfo(ctx, c, o.URL, "download")
-		if err != nil {
-			return result, err
+		if o.preview == nil {
+			if _, err := r.PreviewPlaylist(ctx, c, &o); err != nil {
+				return result, err
+			}
 		}
+		prompt := o.preview
 		if o.PlaylistItems != nil {
-			o.PlaylistItems, err = prompt.validateSelection(o.PlaylistItems)
+			selected, err := prompt.validateSelection(o.PlaylistItems)
 			if err != nil {
 				return result, err
 			}
-			prompt.Selected = o.PlaylistItems
+			o.PlaylistItems = selected
+			prompt.Selected = selected
 		}
 		if confirm != nil && prompt != nil && prompt.Count > 1 {
 			items, _, err := confirmPlaylistAction(confirm, *prompt)
