@@ -508,12 +508,11 @@ esac`
 				{"retry", "download_video", args},
 			}}, nil
 		case 4:
-			for _, reply := range h[len(h)-3:] {
+			for _, reply := range h[len(h)-5 : len(h)-2] {
 				if reply.Role != "tool" || !strings.Contains(reply.Text, `"skipped":true`) {
 					t.Fatalf("unhandled duplicate: %+v", reply)
 				}
 			}
-		case 5:
 			return Message{Calls: []Call{{"new-request", "download_video", args}}}, nil
 		}
 		return Message{Text: "done"}, nil
@@ -528,7 +527,7 @@ esac`
 	}
 	out, err := agent.Turn(ctx, provider, tools, "Download tracks 2 and 5 from "+link, "risky", confirm, nil)
 	log, readErr := os.ReadFile(trace)
-	if err != nil || out.StoppedBecause != "done" || readErr != nil || string(log) != "call\ncall\n" || approvals != 0 || pickers != 1 {
+	if err != nil || out.StoppedBecause != "done" || step != 3 || !strings.Contains(out.Text, "1, 3, 4") || readErr != nil || string(log) != "call\ncall\n" || approvals != 0 || pickers != 1 {
 		t.Fatalf("out=%+v err=%v trace=%q approvals=%d pickers=%d", out, err, log, approvals, pickers)
 	}
 
@@ -540,5 +539,61 @@ esac`
 	_, err = agent.Turn(ctx, provider, tools, "Now download tracks 2 and 5", "risky", confirm, nil)
 	if !errors.Is(err, context.Canceled) || pickers != 2 || approvals != 0 {
 		t.Fatal(err, pickers, approvals)
+	}
+}
+
+func TestPlaylistCompletionAtStepLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		downloadStep int
+		failRead     bool
+		want         string
+	}{
+		{"download on last step", 8, false, "done"},
+		{"repeated folder checks", 1, false, "done"},
+		{"failed follow-up", 1, true, "max_steps"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			step := 0
+			provider := chatFunc(func(context.Context, []Message) (Message, error) {
+				step++
+				name := "list_downloads"
+				args := json.RawMessage(`{}`)
+				if step == tc.downloadStep {
+					name = "download_video"
+					args = json.RawMessage(`{"url":"https://example.test/album","playlist_items":[2,5]}`)
+				}
+				return Message{Calls: []Call{{fmt.Sprint(step), name, args}}}, nil
+			})
+			tools := []Tool{
+				{Declaration: Declaration{Name: "download_video"}, Prepare: func(json.RawMessage) (Action, error) {
+					return Action{Run: func(context.Context) (any, error) {
+						return media.DownloadResult{Files: []string{"three.mp4", "four.mp4"}, ConfirmedPlaylist: &media.ConfirmedPlaylist{Items: []int{3, 4}}}, nil
+					}}, nil
+				}},
+				{Declaration: Declaration{Name: "list_downloads"}, Prepare: func(json.RawMessage) (Action, error) {
+					return Action{Run: func(context.Context) (any, error) {
+						if tc.failRead {
+							return nil, errors.New("folder unavailable")
+						}
+						return []string{"three.mp4", "four.mp4"}, nil
+					}}, nil
+				}},
+			}
+			var displayed string
+			ctx := WithEvents(t.Context(), func(e fields) {
+				if e["type"] == "assistant_text" {
+					displayed = e["text"].(string)
+				}
+			})
+			agent := Agent{}
+			result, err := agent.Turn(ctx, provider, tools, "Download tracks 2 and 5", "never", nil, nil)
+			if err != nil || result.Steps != 8 || result.StoppedBecause != tc.want || displayed != result.Text || agent.history[len(agent.history)-1].Text != result.Text {
+				t.Fatalf("result=%+v displayed=%q err=%v", result, displayed, err)
+			}
+			if tc.want == "done" && (!strings.Contains(result.Text, "tracks 3, 4") || strings.Contains(result.Text, "stopped")) {
+				t.Fatal(result.Text)
+			}
+		})
 	}
 }

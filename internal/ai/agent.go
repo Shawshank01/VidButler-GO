@@ -121,6 +121,7 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 	}
 	// A picker decision applies only to this turn, including later tool batches.
 	completedPlaylists := make(map[string][]*media.ConfirmedPlaylist)
+	var playlistReceipts []string
 	var retriedEmpty bool
 	var retryHistory []Message
 	var cookieGuidance string
@@ -167,7 +168,7 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 			}
 			return TurnResult{Text: reply.Text, StoppedBecause: "done"}, nil
 		}
-		cookieFailures := 0
+		cookieFailures, duplicates := 0, 0
 		assistantIndex := len(history) - 1
 		for i, call := range reply.Calls {
 			if ctx.Err() != nil {
@@ -175,6 +176,9 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 			}
 			result := any(map[string]string{"error": "unknown tool"})
 			var providerFailure error
+			// Only successful playlist downloads, retries and verification reads
+			// can establish or preserve a download-only completion.
+			preserveReceipt := false
 			if t, ok := registry[call.Name]; ok {
 				args, inferredDelete := normalizeArgs(t, call.Args, history)
 				history[assistantIndex].Calls[i].Args = args
@@ -182,6 +186,8 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 				if e == nil {
 					for _, completed := range completedPlaylists[call.Name] {
 						if completed.Covers(action.URL) {
+							duplicates++
+							preserveReceipt = true
 							action.Immediate = fields{
 								"skipped": true, "confirmed_playlist": completed,
 								"message": "The confirmed playlist selection was already downloaded. Report the previous result. Do not retry.",
@@ -240,6 +246,12 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 						if e == nil {
 							if download, ok := result.(media.DownloadResult); ok && download.ConfirmedPlaylist != nil {
 								completedPlaylists[call.Name] = append(completedPlaylists[call.Name], download.ConfirmedPlaylist)
+								if len(download.Files) > 0 {
+									playlistReceipts = append(playlistReceipts, playlistReceipt(download))
+									preserveReceipt = true
+								}
+							} else if call.Name == "list_downloads" || call.Name == "get_online_video_info" {
+								preserveReceipt = true
 							}
 							result, payload = splitToolResult(call.Name, result)
 						} else {
@@ -269,6 +281,9 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 					}
 				}
 			}
+			if !preserveReceipt {
+				playlistReceipts = nil
+			}
 			data, e := json.Marshal(result)
 			if e != nil {
 				return TurnResult{}, e
@@ -283,6 +298,10 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 				return TurnResult{}, providerFailure
 			}
 		}
+		// Keep a tool response for every call before closing a retry loop.
+		if duplicates == len(reply.Calls) && len(playlistReceipts) > 0 {
+			break
+		}
 		if ctx.Err() == nil && cookieFailures == len(reply.Calls) {
 			history = append(history, Message{Role: "assistant", Text: cookieGuidance})
 			event(ctx, fields{"type": "assistant_text", "text": cookieGuidance})
@@ -293,12 +312,17 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 		return TurnResult{}, err
 	}
 	text := fmt.Sprintf("I stopped after %d steps without finishing. Tell me if you want me to continue.", maxSteps)
+	reason := "max_steps"
+	if len(playlistReceipts) > 0 {
+		text = strings.Join(playlistReceipts, "\n")
+		reason = "done"
+	}
 	if cookieGuidance != "" {
 		text += "\n\n" + cookieGuidance
 	}
 	history = append(history, Message{Role: "assistant", Text: text})
 	event(ctx, fields{"type": "assistant_text", "text": text})
-	return TurnResult{Text: text, StoppedBecause: "max_steps"}, nil
+	return TurnResult{Text: text, StoppedBecause: reason}, nil
 }
 
 func trimHistory(history []Message) []Message {

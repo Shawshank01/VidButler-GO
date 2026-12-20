@@ -43,6 +43,22 @@ func splitToolResult(name string, result any) (any, fields) {
 	return result, fields{}
 }
 
+func playlistReceipt(download media.DownloadResult) string {
+	message := "Playlist download complete."
+	if items := download.ConfirmedPlaylist.Items; len(items) > 0 {
+		tracks := make([]string, len(items))
+		for i, index := range items {
+			tracks[i] = fmt.Sprint(index)
+		}
+		if len(items) == 1 {
+			message = "Playlist download complete for track " + tracks[0] + "."
+		} else {
+			message = "Playlist download complete for tracks " + strings.Join(tracks, ", ") + "."
+		}
+	}
+	return message
+}
+
 func localMediaSummary(info media.LocalInfo) string {
 	var parts []string
 	width, _ := info.Video["width"].(*int)
