@@ -89,8 +89,13 @@ func TestDownloadOutputFlags(t *testing.T) {
 	}{
 		{"default video", "download_video", DownloadOptions{}, []string{"--format-sort", mp4Sort, "--remux-video"}, []string{"-o"}},
 		{"compatible video", "download_video", DownloadOptions{Compatible: true}, []string{"--format-sort", mp4Sort}, []string{"-o"}},
-		{"exact height", "download_video", DownloadOptions{Height: 720}, []string{"-o", title + " [720p].%(ext)s", "mp4/mkv", mp4Sort}, nil},
-		{"height cap", "download_video", DownloadOptions{MaxHeight: 1080}, []string{"mp4/mkv", mp4Sort}, []string{"-o"}},
+		{"exact height", "download_video", DownloadOptions{Height: 720}, []string{"-o", title + " [%(height)sp].%(ext)s", "bv*[height=720]+ba/b[height=720]/bv*+ba/b", mp4Sort}, nil},
+		{"height cap", "download_video", DownloadOptions{MaxHeight: 1080}, []string{"bv*[height<=1080]+ba/b[height<=1080]", mp4Sort}, []string{"-o"}},
+		{"height and cap", "download_video", DownloadOptions{Height: 720, MaxHeight: 1080}, []string{"bv*[height=720][height<=1080]+ba/b[height=720][height<=1080]/bv*[height<=1080]+ba/b[height<=1080]"}, nil},
+		{"compatible fallback", "download_video", DownloadOptions{Height: 720, Compatible: true}, []string{"bv[vcodec^=avc][height=720]+ba[acodec^=mp4a]/b[vcodec^=avc][acodec^=mp4a][height=720]/bv[vcodec^=avc]+ba[acodec^=mp4a]/b[vcodec^=avc][acodec^=mp4a]"}, nil},
+		{"explicit streams", "download_video", DownloadOptions{FormatCode: "137+140"}, []string{"137+140"}, nil},
+		{"MP4 clip fallback", "download_section", DownloadOptions{MediaType: "video", Height: 1080, Start: "1", End: "2"},
+			[]string{"bv*[height=1080]+ba/b[height=1080]/bv*+ba/b", title + " [clip 1-2 video mp4 %(height)sp].%(ext)s"}, nil},
 		{"MP3 cover", "download_audio", DownloadOptions{Format: "mp3"}, []string{"--convert-thumbnails", "jpg", "--embed-thumbnail"}, []string{"-o"}},
 		{"M4A cover", "download_audio", DownloadOptions{Format: "m4a"}, []string{"--convert-thumbnails", "jpg", "--embed-thumbnail"}, []string{"-o"}},
 		{"best audio", "download_audio", DownloadOptions{}, nil, []string{"--embed-thumbnail", "-o"}},
@@ -106,6 +111,14 @@ func TestDownloadOutputFlags(t *testing.T) {
 			args, err := tc.options.flags(tc.tool, Context{})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.tool == "download_video" || tc.options.MediaType == "video" && tc.options.Container == "" {
+				for _, flag := range []string{"--merge-output-format", "--remux-video"} {
+					i := slices.Index(args, flag)
+					if i < 0 || i+1 >= len(args) || args[i+1] != "mp4" {
+						t.Errorf("expected %s mp4 in %v", flag, args)
+					}
+				}
 			}
 			for _, flag := range tc.include {
 				if !slices.Contains(args, flag) {

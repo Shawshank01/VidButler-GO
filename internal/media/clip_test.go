@@ -145,7 +145,7 @@ printf 'clip fixture\n' > clip.out
 		if len(lines) != 4 || !strings.Contains(lines[1], "-c:v h264_videotoolbox") ||
 			strings.Contains(lines[2], "-c:v ") || strings.Contains(lines[3], "-c:v ") ||
 			!strings.Contains(lines[2], "-c:a aac_at") || !strings.Contains(lines[3], "-c:a aac ") ||
-			!strings.Contains(lines[3], "--remux-video mp4 -- ") {
+			!strings.Contains(lines[3], "--remux-video mp4 ") {
 			t.Fatal(string(logged))
 		}
 		if len(progress) != 2 || !strings.Contains(progress[0], "FFmpeg’s default encoder") ||

@@ -7,7 +7,6 @@ import (
 	"math"
 	"regexp"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -220,10 +219,6 @@ func (r *Runner) clip(ctx context.Context, c Context, o DownloadOptions, base []
 	mac := runtime.GOOS == "darwin" && (mp4Video || (!video && o.Format == "m4a"))
 	vt := mac && video
 	at := mac
-	if mac && video && !slices.Contains(base, "--remux-video") {
-		// The macOS downloader writes an MP4 intermediate regardless of the source extension.
-		base = slices.Insert(base, len(base)-2, "--remux-video", "mp4")
-	}
 	for {
 		output := []string{"-abort_on", "empty_output"}
 		if mp4Video {

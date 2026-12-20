@@ -127,54 +127,51 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 		if !slices.Contains([]string{"mp4", "mkv", "webm"}, container) {
 			return nil, errors.New("invalid container")
 		}
-		filter := ""
 		variant = "video " + container
 		for _, height := range []int{o.Height, o.MaxHeight} {
 			if height != 0 && (height < 144 || height > 4320) {
 				return nil, errors.New("invalid resolution")
 			}
 		}
-		if o.Height > 0 {
-			filter = fmt.Sprintf("[height=%d]", o.Height)
-			variant += fmt.Sprintf(" %dp", o.Height)
-			template = titleTemplate + fmt.Sprintf(" [%dp]", o.Height)
-		} else if o.MaxHeight > 0 {
-			filter = fmt.Sprintf("[height<=%d]", o.MaxHeight)
-			variant += fmt.Sprintf(" %dp-max", o.MaxHeight)
+		if o.Compatible && (container != "mp4" || o.FormatCode != "") {
+			return nil, ValidationError("compatible requires MP4 and cannot be combined with format_code")
 		}
-		var selector string
-		if filter != "" {
-			selector = "bv*" + filter + "+ba/b" + filter
-		} else if container == "mp4" {
-			selector = "bv*[vcodec^=avc]+ba[acodec^=mp4a]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
-		}
-		if o.FormatCode != "" {
-			if err := ValidateFormatCode(o.FormatCode); err != nil {
+		selector := o.FormatCode
+		if selector != "" {
+			if err := ValidateFormatCode(selector); err != nil {
 				return nil, err
 			}
-			if filter != "" {
+			if o.Height > 0 || o.MaxHeight > 0 {
 				return nil, ErrFormatResolutionConflict
 			}
-			selector = o.FormatCode
-		}
-		if o.Compatible {
-			if container != "mp4" || o.FormatCode != "" {
-				return nil, ValidationError("compatible requires MP4 and cannot be combined with format_code")
+		} else if o.Height > 0 || o.MaxHeight > 0 || container == "mp4" {
+			selectVideo := func(filter string) string {
+				if o.Compatible {
+					return "bv[vcodec^=avc]" + filter + "+ba[acodec^=mp4a]/b[vcodec^=avc][acodec^=mp4a]" + filter
+				}
+				return "bv*" + filter + "+ba/b" + filter
 			}
-			selector = "bv*[vcodec^=avc]" + filter + "+ba[acodec^=mp4a]/b[vcodec^=avc][acodec^=mp4a]" + filter
+			limit := ""
+			if o.MaxHeight > 0 {
+				limit = fmt.Sprintf("[height<=%d]", o.MaxHeight)
+				variant += fmt.Sprintf(" %dp-max", o.MaxHeight)
+			}
+			selector = selectVideo(limit)
+			if o.Height > 0 {
+				// Let yt-dlp choose the fallback independently for each playlist item.
+				selector = selectVideo(fmt.Sprintf("[height=%d]", o.Height)+limit) + "/" + selector
+				variant += " %(height)sp"
+				template = titleTemplate + " [%(height)sp]"
+			}
 		}
 		if selector != "" {
 			a = append(a, "-f", selector)
 		}
-		if container == "mp4" && filter != "" && !o.Compatible && o.FormatCode == "" {
-			a = append(a, "--merge-output-format", "mp4/mkv")
-		} else {
-			postprocess := "--remux-video"
-			if clip && container == "webm" {
-				postprocess = "--recode-video"
-			}
-			a = append(a, "--merge-output-format", container, postprocess, container)
+		postprocess := "--remux-video"
+		if clip && container == "webm" {
+			postprocess = "--recode-video"
 		}
+		a = append(a, "--merge-output-format", container, postprocess, container)
 		if container == "mp4" {
 			a = append(a, "--format-sort", "res,vcodec:h264,ext:mp4:m4a")
 		}
@@ -247,9 +244,6 @@ func (r *Runner) DownloadConfirm(ctx context.Context, c Context, kind string, o 
 	}
 	files, err := r.fetch(ctx, c, kind, o, &result.Existing)
 	result.Files = files
-	if o.Height > 0 && Diagnostic(err) == "requested format is not available" {
-		err = &diagnosticError{tool: "yt-dlp", detail: fmt.Sprintf("Exact resolution %dp is unavailable. Check available formats before choosing another resolution.", o.Height), cause: err}
-	}
 	return result, err
 }
 
