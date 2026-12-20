@@ -1403,3 +1403,21 @@ func TestTransferProgressMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestConfirmedPlaylistCovers(t *testing.T) {
+	p := ConfirmedPlaylist{source: "https://www.youtube.com/playlist?list=PLtracks", Items: []int{1}, entries: []PlaylistEntry{{Index: 1, videoID: "one"}, {Index: 2, videoID: "two"}}}
+	for link, want := range map[string]bool{
+		p.source: true,
+		"https://music.youtube.com/playlist?list=PLtracks&feature=share": true,
+		"https://www.youtube.com/watch?v=one":                            true,
+		"https://youtu.be/two?t=20":                                      true,
+		"https://www.youtube.com/shorts/two":                             true,
+		"https://www.youtube.com/watch?v=other":                          false,
+		"https://www.youtube.com/playlist?list=PLother":                  false,
+		"https://example.test/watch?v=one&list=PLtracks":                 false,
+	} {
+		if got := p.Covers(link); got != want {
+			t.Errorf("Covers(%q) = %v, want %v", link, got, want)
+		}
+	}
+}

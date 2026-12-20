@@ -119,6 +119,8 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 		registry[t.Name] = t
 		declarations = append(declarations, t.Declaration)
 	}
+	// A picker decision applies only to this turn, including later tool batches.
+	completedPlaylists := make(map[string][]*media.ConfirmedPlaylist)
 	var retriedEmpty bool
 	var retryHistory []Message
 	var cookieGuidance string
@@ -177,6 +179,17 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 				args, inferredDelete := normalizeArgs(t, call.Args, history)
 				history[assistantIndex].Calls[i].Args = args
 				action, e := t.Prepare(args)
+				if e == nil {
+					for _, completed := range completedPlaylists[call.Name] {
+						if completed.Covers(action.URL) {
+							action.Immediate = fields{
+								"skipped": true, "confirmed_playlist": completed,
+								"message": "The confirmed playlist selection was already downloaded. Report the previous result. Do not retry.",
+							}
+							break
+						}
+					}
+				}
 				if e != nil {
 					message := media.Diagnostic(e)
 					if message == "" {
@@ -225,6 +238,9 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 						}
 						var payload fields
 						if e == nil {
+							if download, ok := result.(media.DownloadResult); ok && download.ConfirmedPlaylist != nil {
+								completedPlaylists[call.Name] = append(completedPlaylists[call.Name], download.ConfirmedPlaylist)
+							}
 							result, payload = splitToolResult(call.Name, result)
 						} else {
 							detail := media.Diagnostic(e)

@@ -197,8 +197,9 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 var ErrFormatResolutionConflict = errors.New("choose either a resolution or an exact format code before downloading")
 
 type DownloadResult struct {
-	Files    []string `json:"files"`
-	Existing []string `json:"existing_files,omitempty"`
+	ConfirmedPlaylist *ConfirmedPlaylist `json:"confirmed_playlist,omitempty"`
+	Files             []string           `json:"files"`
+	Existing          []string           `json:"existing_files,omitempty"`
 }
 
 // PreviewPlaylist retains the exact playlist used to decide whether the picker
@@ -234,6 +235,7 @@ func (r *Runner) DownloadConfirm(ctx context.Context, c Context, kind string, o 
 			if err != nil {
 				return result, err
 			}
+			result.ConfirmedPlaylist = &ConfirmedPlaylist{Items: items, All: items == nil, source: strings.TrimSpace(o.URL), entries: prompt.Entries}
 			o.Playlist = items == nil
 			o.PlaylistItems = items
 		}

@@ -19,6 +19,7 @@ const (
 )
 
 type PlaylistEntry struct {
+	videoID  string
 	Index    int    `json:"index"`
 	Title    string `json:"title"`
 	Duration string `json:"duration,omitempty"`
@@ -32,6 +33,42 @@ type PlaylistPrompt struct {
 	Title      string
 	Count      int
 	KnownTotal bool
+}
+
+// ConfirmedPlaylist records the user's final choice. Keep source IDs local to
+// recognize retries for both selected and deselected videos.
+type ConfirmedPlaylist struct {
+	Items   []int `json:"items,omitempty"`
+	All     bool  `json:"all,omitempty"`
+	source  string
+	entries []PlaylistEntry
+}
+
+func (p *ConfirmedPlaylist) Covers(link string) bool {
+	if link == p.source {
+		return true
+	}
+	if !isYouTubeURL(link) {
+		return false
+	}
+	source, _ := url.Parse(p.source)
+	u, _ := url.Parse(strings.TrimSpace(link))
+	if list := source.Query().Get("list"); list != "" && list == u.Query().Get("list") {
+		return true
+	}
+	id := u.Query().Get("v")
+	path := strings.Trim(u.Path, "/")
+	if strings.EqualFold(u.Hostname(), "youtu.be") {
+		id = path
+	} else if kind, value, ok := strings.Cut(path, "/"); ok && (kind == "shorts" || kind == "live" || kind == "embed") {
+		id = value
+	}
+	for _, entry := range p.entries {
+		if id != "" && id == entry.videoID {
+			return true
+		}
+	}
+	return false
 }
 
 type PlaylistConfirmFunc func(PlaylistPrompt) (PlaylistChoice, error)
@@ -90,6 +127,7 @@ func (r *Runner) inspectPlaylist(ctx context.Context, c Context, link, action st
 		Title         string `json:"title"`
 		PlaylistCount *int   `json:"playlist_count"`
 		Entries       []struct {
+			ID         string  `json:"id"`
 			Index      int     `json:"playlist_index"`
 			Title      string  `json:"title"`
 			Duration   float64 `json:"duration"`
@@ -118,7 +156,7 @@ func (r *Runner) inspectPlaylist(ctx context.Context, c Context, link, action st
 		if index <= 0 {
 			index = i + 1
 		}
-		entry := PlaylistEntry{Index: index, Title: strings.TrimSpace(item.Title), Upcoming: item.LiveStatus == "is_upcoming"}
+		entry := PlaylistEntry{videoID: item.ID, Index: index, Title: strings.TrimSpace(item.Title), Upcoming: item.LiveStatus == "is_upcoming"}
 		if item.Duration > 0 {
 			entry.Duration = displayDuration(item.Duration)
 		}

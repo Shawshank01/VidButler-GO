@@ -425,3 +425,92 @@ esac`
 		})
 	}
 }
+
+func TestChangedPlaylistSelectionIsFinal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixture")
+	}
+	const link = "https://www.youtube.com/playlist?list=PLtracks"
+	bin := t.TempDir()
+	folder := t.TempDir()
+	trace := filepath.Join(bin, "trace")
+	t.Setenv("TRACE", trace)
+	const script = `#!/bin/sh
+echo call >> "$TRACE"
+case " $* " in
+ *' --flat-playlist '*) echo '{"_type":"playlist","entries":[{"id":"one"},{"id":"two"},{"id":"three"},{"id":"four"},{"id":"five"}]}' ;;
+ *' --playlist-items 1,3,4 '*) for n in one three four; do echo saved > "$n.mp4"; done ;;
+ *) exit 1 ;;
+esac`
+	if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pickers := 0
+	ctx := WithPlaylistConfirm(t.Context(), func(p media.PlaylistPrompt) (media.PlaylistChoice, error) {
+		pickers++
+		if !slices.Equal(p.Selected, []int{2, 5}) {
+			t.Fatalf("picker got %v", p.Selected)
+		}
+		return "[1,3,4]", nil
+	})
+	tools := testMediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: folder})
+	args := json.RawMessage(`{"url":"` + link + `","playlist_items":[2,5]}`)
+	step := 0
+	provider := chatFunc(func(_ context.Context, h []Message) (Message, error) {
+		step++
+		switch step {
+		case 1:
+			return Message{Calls: []Call{{"original", "download_video", args}}}, nil
+		case 2:
+			var result struct {
+				Confirmed struct {
+					Items []int `json:"items"`
+				} `json:"confirmed_playlist"`
+				Files []string `json:"files"`
+			}
+			last := h[len(h)-1].Text
+			if json.Unmarshal([]byte(last), &result) != nil || !slices.Equal(result.Confirmed.Items, []int{1, 3, 4}) || len(result.Files) != 3 {
+				t.Errorf("wrong completion: %s", last)
+			}
+			return Message{Calls: []Call{{"list", "list_downloads", json.RawMessage(`{}`)}}}, nil
+		case 3:
+			return Message{Calls: []Call{
+				{"saved", "download_video", json.RawMessage(`{"url":"https://www.youtube.com/watch?v=one"}`)},
+				{"deselected", "download_video", json.RawMessage(`{"url":"https://youtu.be/two"}`)},
+				{"retry", "download_video", args},
+			}}, nil
+		case 4:
+			for _, reply := range h[len(h)-3:] {
+				if reply.Role != "tool" || !strings.Contains(reply.Text, `"skipped":true`) {
+					t.Fatalf("unhandled duplicate: %+v", reply)
+				}
+			}
+		case 5:
+			return Message{Calls: []Call{{"new-request", "download_video", args}}}, nil
+		}
+		return Message{Text: "done"}, nil
+	})
+	agent := Agent{}
+	approvals := 0
+	confirm := func(context.Context, Approval) <-chan bool {
+		approvals++
+		ch := make(chan bool, 1)
+		ch <- false
+		return ch
+	}
+	out, err := agent.Turn(ctx, provider, tools, "Download tracks 2 and 5 from "+link, "risky", confirm, nil)
+	log, readErr := os.ReadFile(trace)
+	if err != nil || out.StoppedBecause != "done" || readErr != nil || string(log) != "call\ncall\n" || approvals != 0 || pickers != 1 {
+		t.Fatalf("out=%+v err=%v trace=%q approvals=%d pickers=%d", out, err, log, approvals, pickers)
+	}
+
+	// A new user request for the same playlist must still open the picker.
+	ctx = WithPlaylistConfirm(t.Context(), func(media.PlaylistPrompt) (media.PlaylistChoice, error) {
+		pickers++
+		return media.PlaylistCancel, nil
+	})
+	_, err = agent.Turn(ctx, provider, tools, "Now download tracks 2 and 5", "risky", confirm, nil)
+	if !errors.Is(err, context.Canceled) || pickers != 2 || approvals != 0 {
+		t.Fatal(err, pickers, approvals)
+	}
+}
