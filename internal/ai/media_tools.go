@@ -77,7 +77,11 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 				return nil, err
 			}
 			if p != nil {
-				return summarizedResult{data: fields{"ok": true, "is_playlist": true, "title": p.Title, "playlist_count": p.Count, "known_total": p.KnownTotal, "entries": p.Entries}, summary: fields{"title": p.Title}}, nil
+				playlist := fields{
+					"ok": true, "is_playlist": true, "title": p.Title,
+					"playlist_count": p.Count, "known_total": p.KnownTotal, "entries": p.Entries,
+				}
+				return summarizedResult{data: playlist, summary: playlist}, nil
 			}
 			return r.Info(ctx, c, u)
 		}},

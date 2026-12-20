@@ -225,7 +225,7 @@ func TestAIPlaylistChoice(t *testing.T) {
 	bin := t.TempDir()
 	script := `#!/bin/sh
 case " $* " in
- *' --flat-playlist '*) echo '{"_type":"playlist","title":"Mix","playlist_count":29,"entries":[{"title":"First"},{"title":"Second"},{"title":"Third"}]}' ;;
+ *' --flat-playlist '*) echo '{"_type":"playlist","title":"Mix","playlist_count":29,"entries":[{"title":"First","live_status":"is_upcoming"},{"title":"Second","duration":75},{"title":"Third"}]}' ;;
  *' --dump-json '*) echo 'ERROR: video unavailable' >&2; exit 1 ;;
  *' --yes-playlist '*) echo saved > all.mp4 ;;
  *' --playlist-items 1,3 '*) echo saved > subset.mp4 ;;
@@ -257,6 +257,10 @@ esac`
 	data, summary := splitToolResult("get_online_video_info", info)
 	if data.(fields)["playlist_count"] != 29 || summary["title"] != "Mix" {
 		t.Fatal(data, summary)
+	}
+	entries, ok := summary["entries"].([]media.PlaylistEntry)
+	if !ok || len(entries) != 3 || !entries[0].Upcoming || entries[1].Index != 2 || entries[1].Duration != "01:15" || summary["playlist_count"] != 29 || summary["known_total"] != true {
+		t.Fatalf("incomplete playlist preview: %+v", summary)
 	}
 	for _, tool := range tools {
 		if tool.Name != "download_audio" {

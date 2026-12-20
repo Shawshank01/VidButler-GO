@@ -949,6 +949,40 @@ body[data-mode='ai'] .ai-panel {
     text-decoration: underline;
 }
 
+.ai-playlist summary {
+    font: inherit;
+    font-weight: 600;
+}
+
+.ai-playlist ol {
+    max-height: min(36vh, 320px);
+    overflow-y: auto;
+    margin: 8px 0 0;
+    padding: 0 12px 0 42px;
+    background: var(--bg-input);
+    border-radius: 6px;
+    font-variant-numeric: tabular-nums;
+}
+
+.ai-playlist li {
+    padding: 8px 0;
+    line-height: 1.5;
+}
+
+.ai-playlist li + li {
+    border-top: 1px solid var(--border-default);
+}
+
+.ai-playlist li span:first-child {
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+.ai-playlist li span + span {
+    margin-left: 10px;
+    white-space: nowrap;
+}
+
 .ai-step-raw {
     margin: 6px 0 2px 0;
     max-height: 260px;

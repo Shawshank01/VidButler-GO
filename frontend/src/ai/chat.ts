@@ -9,6 +9,41 @@ const t = window.UiLanguage.text;
 type AiFailure = Extract<AiSendResult, { ok: false }>['error'];
 type ToolStep = { el: HTMLDivElement; title: HTMLDivElement; detail: HTMLDivElement; description: string };
 
+function appendPlaylist(parent: HTMLElement, result: Record<string, unknown>) {
+    const { entries, playlist_count: total, known_total: known } = result;
+    if (!Array.isArray(entries) || !entries.length || typeof total !== 'number') return;
+
+    const count = known ? String(total) : `${total}+`;
+    const details = document.createElement('details');
+    details.className = 'ai-step-expander ai-playlist';
+    const summary = document.createElement('summary');
+    summary.textContent = t('viewPlaylist', { count });
+    details.append(summary);
+    if (!known || entries.length < total) {
+        const note = document.createElement('div');
+        note.textContent = t('playlistPreview', { shown: entries.length, count });
+        details.append(note);
+    }
+
+    const list = document.createElement('ol');
+    list.tabIndex = 0;
+    for (const entry of entries) {
+        const row = document.createElement('li');
+        row.value = entry.index;
+        const title = document.createElement('span');
+        title.textContent = entry.title?.trim() || t('playlistMissingDetails');
+        row.append(title);
+        if (entry.upcoming || entry.duration) {
+            const detail = document.createElement('span');
+            detail.textContent = entry.upcoming ? t('playlistUpcoming') : entry.duration;
+            row.append(detail);
+        }
+        list.append(row);
+    }
+    details.append(list);
+    parent.append(details);
+}
+
 export function bindChat(
     els: AiControls,
     api: AiAPI,
@@ -211,6 +246,9 @@ export function bindChat(
                 const summary = event.cancelled ? '' : summarizeResult(event.name, event.result);
                 step.detail.textContent = summary.length > 300 ? `${summary.slice(0, 300)}…` : summary;
 
+                if (!failed && event.name === 'get_online_video_info' && event.result.is_playlist) {
+                    appendPlaylist(step.el, event.result);
+                }
                 if (event.name === 'list_formats' && event.result && typeof event.result.output === 'string' && event.result.output.trim()) {
                     const expander = document.createElement('details');
                     expander.className = 'ai-step-expander';
