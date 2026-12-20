@@ -326,6 +326,10 @@ type Info struct {
 func (r *Runner) Info(ctx context.Context, c Context, link string) (Info, error) {
 	m, e := r.metadata(ctx, c, link)
 	m.Info.OK = e == nil
+	return m.videoInfo(), e
+}
+
+func (m metadata) videoInfo() Info {
 	if m.DurationString != "" {
 		m.Info.Duration = m.DurationString
 	} else if m.DurationSeconds != nil && *m.DurationSeconds >= 0 && *m.DurationSeconds < math.MaxInt64 {
@@ -333,7 +337,7 @@ func (r *Runner) Info(ctx context.Context, c Context, link string) (Info, error)
 	} else {
 		m.Info.Duration = "NA"
 	}
-	return m.Info, e
+	return m.Info
 }
 
 func (r *Runner) Audio(ctx context.Context, c Context, name, format string) (string, error) {

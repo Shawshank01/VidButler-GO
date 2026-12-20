@@ -49,7 +49,7 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		"height":         integerProperty("Exact vertical resolution in pixels, such as 720 for 720p or 1440 for QHD.", 144, 4320),
 		"max_height":     integerProperty("Maximum vertical resolution in pixels. Use only for an explicit cap.", 144, 4320),
 		"compatible":     fields{"type": "boolean", "description": "Choose an H.264/AAC MP4 download for playback compatibility."},
-		"playlist_items": fields{"type": "array", "items": integerProperty("One-based video index", 1, media.PlaylistInspectionLimit), "description": "Distinct entry numbers from a YouTube playlist preview. Omit playlist when selecting entries."},
+		"playlist_items": fields{"type": "array", "items": integerProperty("One-based video index", 1, media.PlaylistInspectionLimit), "description": "Distinct entry numbers from a playlist preview. Omit playlist when selecting entries."},
 		"playlist":       fields{"type": "boolean", "description": "Set true only when the user explicitly requests a whole playlist."},
 		"format_code":    stringProperty("Exact yt-dlp stream ID or ID combination from list_formats, such as 137+140-0."),
 		"media_type":     stringProperty("Whether the clip should contain video or audio only.", "video", "audio"),
@@ -71,8 +71,8 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		name, desc string
 		run        func(context.Context, media.Context, string) (any, error)
 	}{
-		{"get_online_video_info", "Read video details or the title, count and first 100 entries of a YouTube playlist.", func(ctx context.Context, c media.Context, u string) (any, error) {
-			p, err := r.PlaylistInfo(ctx, c, u, "info")
+		{"get_online_video_info", "Read video details or the title, count and first 100 entries of a playlist.", func(ctx context.Context, c media.Context, u string) (any, error) {
+			p, video, err := r.InspectSource(ctx, c, u, "info")
 			if err != nil {
 				return nil, err
 			}
@@ -83,7 +83,7 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 				}
 				return summarizedResult{data: playlist, summary: playlist}, nil
 			}
-			return r.Info(ctx, c, u)
+			return video, nil
 		}},
 		{"list_formats", "List stream IDs for one video. On playlists this checks only the first entry, which may be unavailable.", func(ctx context.Context, c media.Context, u string) (any, error) { return r.ListFormats(ctx, c, u) }},
 		{"list_subtitles", "List manual subtitles, or the original-language automatic track if there are no manual subtitles.", func(ctx context.Context, c media.Context, u string) (any, error) {

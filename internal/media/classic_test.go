@@ -1294,7 +1294,7 @@ exit 1
 
 		for _, link := range []string{ytPlaylist, "https://example.test/playlist"} {
 			selected, err := r.ClassicDownloadConfirm(t.Context(), Context{Folder: t.TempDir()}, link, "", true, func(p PlaylistPrompt) (PlaylistChoice, error) {
-				if len(p.Entries) != 2 || p.Entries[1].Index != 2 || !strings.HasPrefix(p.Entries[1].Title, "Two") || (link == ytPlaylist && p.Entries[1].Duration != "01:15") {
+				if len(p.Entries) != 2 || p.Entries[1].Index != 2 || !strings.HasPrefix(p.Entries[1].Title, "Two") || p.Entries[1].Duration != "01:15" {
 					t.Fatal(p)
 				}
 				return "[2]", nil

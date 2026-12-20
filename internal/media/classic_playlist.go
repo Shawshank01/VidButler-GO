@@ -20,6 +20,7 @@ const (
 
 type PlaylistEntry struct {
 	videoID  string
+	links    [3]string
 	Index    int    `json:"index"`
 	Title    string `json:"title"`
 	Duration string `json:"duration,omitempty"`
@@ -35,7 +36,7 @@ type PlaylistPrompt struct {
 	KnownTotal bool
 }
 
-// ConfirmedPlaylist records the user's final choice. Keep source IDs local to
+// ConfirmedPlaylist records the user's final choice. Keep entry URLs and IDs local to
 // recognize retries for both selected and deselected videos.
 type ConfirmedPlaylist struct {
 	Items   []int `json:"items,omitempty"`
@@ -45,10 +46,21 @@ type ConfirmedPlaylist struct {
 }
 
 func (p *ConfirmedPlaylist) Covers(link string) bool {
+	link = strings.TrimSpace(link)
+	if link == "" {
+		return false
+	}
 	if link == p.source {
 		return true
 	}
-	if !isYouTubeURL(link) {
+	for _, entry := range p.entries {
+		for _, candidate := range entry.links {
+			if candidate == link {
+				return true
+			}
+		}
+	}
+	if !isYouTubeURL(p.source) || !isYouTubeURL(link) {
 		return false
 	}
 	source, _ := url.Parse(p.source)
@@ -110,36 +122,52 @@ func isYouTubePlaylistPreflightURL(rawURL string) bool {
 	return false
 }
 
-func (r *Runner) inspectPlaylist(ctx context.Context, c Context, link, action string) (PlaylistPrompt, error) {
+// InspectSource uses yt-dlp's result to distinguish collections from individual
+// videos on sites where the URL alone cannot tell us which to expect.
+func (r *Runner) InspectSource(ctx context.Context, c Context, link, action string) (*PlaylistPrompt, Info, error) {
+	link = strings.TrimSpace(link)
+	if err := ValidateURL(link); err != nil {
+		return nil, Info{}, err
+	}
+	if isYouTubeURL(link) && !isYouTubePlaylistPreflightURL(link) {
+		if action == "info" {
+			video, err := r.Info(ctx, c, link)
+			return nil, video, err
+		}
+		return nil, Info{}, nil
+	}
 	a, err := c.options()
 	if err != nil {
-		return PlaylistPrompt{}, err
+		return nil, Info{}, err
 	}
 	a = append(a, "--flat-playlist", "--skip-download", "--no-warnings",
 		"--playlist-end", strconv.Itoa(PlaylistInspectionLimit+1),
 		"--dump-single-json", "--", link)
 	data, err := r.run(ctx, "yt-dlp", "", a)
 	if err != nil {
-		return PlaylistPrompt{}, err
+		return nil, Info{}, err
 	}
 	var flat struct {
-		Type          string `json:"_type"`
-		Title         string `json:"title"`
-		PlaylistCount *int   `json:"playlist_count"`
+		Type string `json:"_type"`
+		metadata
+		PlaylistCount *int `json:"playlist_count"`
 		Entries       []struct {
-			ID         string  `json:"id"`
-			Index      int     `json:"playlist_index"`
-			Title      string  `json:"title"`
-			Duration   float64 `json:"duration"`
-			LiveStatus string  `json:"live_status"`
+			ID          string  `json:"id"`
+			URL         string  `json:"url"`
+			WebpageURL  string  `json:"webpage_url"`
+			OriginalURL string  `json:"original_url"`
+			Index       int     `json:"playlist_index"`
+			Title       string  `json:"title"`
+			Duration    float64 `json:"duration"`
+			LiveStatus  string  `json:"live_status"`
 		} `json:"entries"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(data), &flat); err != nil {
-		return PlaylistPrompt{}, err
+		return nil, Info{}, err
 	}
-	isPlaylist := flat.Type == "playlist" || len(flat.Entries) > 1 || (flat.PlaylistCount != nil && *flat.PlaylistCount > 1)
-	if !isPlaylist {
-		return PlaylistPrompt{Action: action, Title: strings.TrimSpace(flat.Title), Count: 1, KnownTotal: true}, nil
+	if flat.Type != "playlist" && flat.Type != "multi_video" && flat.Entries == nil {
+		flat.OK = true
+		return nil, flat.videoInfo(), nil
 	}
 	count := len(flat.Entries)
 	known := count <= PlaylistInspectionLimit
@@ -156,19 +184,25 @@ func (r *Runner) inspectPlaylist(ctx context.Context, c Context, link, action st
 		if index <= 0 {
 			index = i + 1
 		}
-		entry := PlaylistEntry{videoID: item.ID, Index: index, Title: strings.TrimSpace(item.Title), Upcoming: item.LiveStatus == "is_upcoming"}
+		entry := PlaylistEntry{
+			videoID:  item.ID,
+			links:    [3]string{item.URL, item.WebpageURL, item.OriginalURL},
+			Index:    index,
+			Title:    strings.TrimSpace(item.Title),
+			Upcoming: item.LiveStatus == "is_upcoming",
+		}
 		if item.Duration > 0 {
 			entry.Duration = displayDuration(item.Duration)
 		}
 		entries = append(entries, entry)
 	}
-	return PlaylistPrompt{
+	return &PlaylistPrompt{
 		Entries:    entries,
 		Action:     action,
 		Title:      strings.TrimSpace(flat.Title),
 		Count:      count,
 		KnownTotal: known,
-	}, nil
+	}, Info{}, nil
 }
 
 // A nil selection means all entries. Never treat an empty or malformed reply as all.
@@ -230,26 +264,11 @@ func confirmPlaylistAction(confirm PlaylistConfirmFunc, prompt PlaylistPrompt) (
 	return selected, err == nil, err
 }
 
-// PlaylistInfo returns nil for URLs that should use single-video inspection.
-func (r *Runner) PlaylistInfo(ctx context.Context, c Context, link, action string) (*PlaylistPrompt, error) {
-	if !isYouTubePlaylistPreflightURL(link) {
-		return nil, nil
-	}
-	if err := ValidateURL(link); err != nil {
-		return nil, err
-	}
-	prompt, err := r.inspectPlaylist(ctx, c, link, action)
-	if err != nil {
-		return nil, err
-	}
-	return &prompt, nil
-}
-
 func (r *Runner) preflightPlaylist(ctx context.Context, c Context, link, action string, confirm PlaylistConfirmFunc) ([]int, bool, error) {
 	if confirm == nil {
 		return nil, false, nil
 	}
-	prompt, err := r.PlaylistInfo(ctx, c, link, action)
+	prompt, _, err := r.InspectSource(ctx, c, link, action)
 	if err != nil || prompt == nil {
 		return nil, false, err
 	}

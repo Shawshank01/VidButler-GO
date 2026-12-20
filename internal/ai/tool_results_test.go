@@ -23,8 +23,8 @@ func TestMediaToolSummariesReachRenderer(t *testing.T) {
 	bin := t.TempDir()
 	for name, script := range map[string]string{
 		"yt-dlp": `case " $* " in
-  *' --dump-json '*' https://example.test/no-duration-string '*) printf '%s\n' '{"title":"Fallback fixture","duration":12.7}'; exit ;;
-  *' --dump-json '*) printf '%s\n' '{"title":"Fixture video","duration":12.7,"duration_string":"0:13","subtitles":{"en":[{"name":"English"}]},"automatic_captions":{"en-orig":[{"name":"English (Original)"}]}}'; exit ;;
+  *' --dump-'*' https://example.test/no-duration-string '*) printf '%s\n' '{"title":"Fallback fixture","duration":12.7}'; exit ;;
+  *' --dump-json '*|*' --dump-single-json '*) printf '%s\n' '{"title":"Fixture video","duration":12.7,"duration_string":"0:13","subtitles":{"en":[{"name":"English"}]},"automatic_captions":{"en-orig":[{"name":"English (Original)"}]}}'; exit ;;
 esac
 printf 'WEBVTT\n\n00:01.000 --> 00:00:07.500\nCafé\n\n00:04.000 --> 00:06.000\nNext\n' > caption.en.vtt`,
 		"ffprobe": `printf '%s\n' '{"streams":[{"codec_type":"video","codec_name":"h264","width":640,"height":480},{"codec_type":"audio","codec_name":"aac"}],"format":{"duration":"10"}}'`,
@@ -219,13 +219,23 @@ func TestTranscriptProviderFailureEndsTurnAfterToolResult(t *testing.T) {
 }
 
 func TestAIPlaylistChoice(t *testing.T) {
+	for name, link := range map[string]string{
+		"youtube": "https://www.youtube.com/playlist?list=PLaL5TESB8RD0",
+		"album":   "https://music.example.test/42",
+	} {
+		t.Run(name, func(t *testing.T) { checkPlaylistChoice(t, link) })
+	}
+}
+
+func checkPlaylistChoice(t *testing.T, link string) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses executable shell fixture")
 	}
 	bin := t.TempDir()
 	script := `#!/bin/sh
 case " $* " in
- *' --flat-playlist '*) echo '{"_type":"playlist","title":"Mix","playlist_count":29,"entries":[{"title":"First","live_status":"is_upcoming"},{"title":"Second","duration":75},{"title":"Third"}]}' ;;
+ *' --flat-playlist '*' https://music.example.test/single '*) echo '{"_type":"video","title":"Single","playlist_count":8}' ;;
+ *' --flat-playlist '*) echo '{"_type":"playlist","title":"Mix","playlist_count":29,"entries":[{"title":"First","live_status":"is_upcoming"},{"id":"second","url":"https://music.example.test/signed","title":"Second","duration":75},{"webpage_url":"https://music.example.test/third","title":"Third"}]}' ;;
  *' --dump-json '*) echo 'ERROR: video unavailable' >&2; exit 1 ;;
  *' --yes-playlist '*) echo saved > all.mp4 ;;
  *' --playlist-items 1,3 '*) echo saved > subset.mp4 ;;
@@ -235,7 +245,7 @@ esac`
 	if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	const args = `{"url":"https://www.youtube.com/playlist?list=PLaL5TESB8RD0"}`
+	args := `{"url":"` + link + `"}`
 	tools := testMediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: t.TempDir()})
 	run := func(ctx context.Context, name string) (any, error) {
 		for _, tool := range tools {
@@ -262,9 +272,20 @@ esac`
 	if !ok || len(entries) != 3 || !entries[0].Upcoming || entries[1].Index != 2 || entries[1].Duration != "01:15" || summary["playlist_count"] != 29 || summary["known_total"] != true {
 		t.Fatalf("incomplete playlist preview: %+v", summary)
 	}
+	encoded, err := json.Marshal(summary)
+	if err != nil || strings.Contains(string(encoded), "music.example.test") {
+		t.Fatalf("unexpected entry URLs in preview: %s (%v)", encoded, err)
+	}
 	for _, tool := range tools {
 		if tool.Name != "download_audio" {
 			continue
+		}
+		single, err := tool.Prepare(json.RawMessage(`{"url":"https://music.example.test/single","playlist_items":[2]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := single.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "requires a playlist URL") {
+			t.Fatalf("expected a single-video selection error, got %v", err)
 		}
 		prepare := func(items string) (Action, error) {
 			return tool.Prepare(json.RawMessage(args[:len(args)-1] + `,"playlist_items":` + items + "}"))
@@ -287,6 +308,13 @@ esac`
 		result, err := action.Run(ctx)
 		if err != nil || !slices.Equal(result.(media.DownloadResult).Files, []string{"subset.mp4"}) {
 			t.Fatal(result, err)
+		}
+		confirmed := result.(media.DownloadResult).ConfirmedPlaylist
+		if confirmed == nil || !confirmed.Covers(link) || !confirmed.Covers("https://music.example.test/signed") || !confirmed.Covers("https://music.example.test/third") || confirmed.Covers("https://music.example.test/other") {
+			t.Fatal("confirmed selection must cover selected and deselected entry URLs only")
+		}
+		if link == "https://music.example.test/42" && confirmed.Covers("https://youtu.be/second") {
+			t.Fatal("unrelated YouTube ID matched album entry")
 		}
 	}
 	for _, choice := range []media.PlaylistChoice{media.PlaylistCancel, media.PlaylistFirst, media.PlaylistAll} {

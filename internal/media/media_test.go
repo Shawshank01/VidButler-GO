@@ -99,7 +99,15 @@ func TestMediaRoundTrip(t *testing.T) {
 		t.Fatal(e)
 	}
 	progress = nil
-	_, e = r.fetch(t.Context(), c, "download_audio", DownloadOptions{URL: server.URL + "/playlist.html", Format: "mp3", PlaylistItems: []int{1, 3}}, nil)
+	result, e := r.DownloadConfirm(t.Context(), c, "download_audio", DownloadOptions{URL: server.URL + "/playlist.html", Format: "mp3", PlaylistItems: []int{1, 3}}, func(p PlaylistPrompt) (PlaylistChoice, error) {
+		if len(p.Entries) != 3 || len(p.Selected) != 2 || p.Selected[1] != 3 {
+			t.Fatalf("unexpected preview: %+v", p)
+		}
+		return "[1,3]", nil
+	})
+	if e == nil && (result.ConfirmedPlaylist == nil || len(result.Files) != 2) {
+		t.Fatalf("unexpected result: %+v", result)
+	}
 	if e != nil {
 		t.Fatal(e)
 	}
