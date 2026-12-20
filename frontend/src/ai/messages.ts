@@ -114,6 +114,7 @@ export function createMessages(els: AiControls) {
 
         const groupsContainer = document.createElement('div');
         groupsContainer.className = 'ai-example-groups';
+        const linkPlaceholder = t('exampleLinkPlaceholder');
 
         for (const group of EXAMPLE_GROUPS) {
             const section = document.createElement('div');
@@ -134,8 +135,10 @@ export function createMessages(els: AiControls) {
                 btn.className = 'ai-example';
                 btn.textContent = example;
                 btn.addEventListener('click', () => {
-                    els.input.value = example;
+                    const position = example.indexOf(linkPlaceholder);
+                    els.input.value = example.replace(linkPlaceholder, '');
                     els.input.focus();
+                    if (position >= 0) els.input.setSelectionRange(position, position);
                 });
                 item.appendChild(btn);
                 list.appendChild(item);
