@@ -53,6 +53,11 @@ node --test test/*.test.mjs
 suite with race detection on Ubuntu 24.04. A local `wails3 dev` build only
 compiles files for the host platform.
 
+[Dependency security checks](.github/workflows/security.yml) runs every Monday
+at 06:37 UTC and can also be started manually. It runs `pnpm audit` and
+`govulncheck` in independent jobs. [Dependabot](.github/dependabot.yml) checks
+Go and frontend dependencies weekly and opens pull requests for review.
+
 To reproduce the Go checks on headless Linux x64, install the native build
 dependencies listed in the workflow plus `unzip`, `xvfb`, and `xauth`, then
 run these commands after building the frontend.
