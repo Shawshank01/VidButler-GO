@@ -9,16 +9,22 @@ const t = window.UiLanguage.text;
 type AiFailure = Extract<AiSendResult, { ok: false }>['error'];
 type ToolStep = { el: HTMLDivElement; title: HTMLDivElement; detail: HTMLDivElement; description: string };
 
+function createExpander(label: string) {
+    const details = document.createElement('details');
+    details.className = 'ai-step-expander';
+    const summary = document.createElement('summary');
+    summary.textContent = label;
+    details.append(summary);
+    return details;
+}
+
 function appendPlaylist(parent: HTMLElement, result: Record<string, unknown>) {
     const { entries, playlist_count: total, known_total: known } = result;
     if (!Array.isArray(entries) || !entries.length || typeof total !== 'number') return;
 
     const count = known ? String(total) : `${total}+`;
-    const details = document.createElement('details');
-    details.className = 'ai-step-expander ai-playlist';
-    const summary = document.createElement('summary');
-    summary.textContent = t('viewPlaylist', { count });
-    details.append(summary);
+    const details = createExpander(t('viewPlaylist', { count }));
+    details.classList.add('ai-playlist');
     if (!known || entries.length < total) {
         const note = document.createElement('div');
         note.textContent = t('playlistPreview', { shown: entries.length, count });
@@ -250,15 +256,12 @@ export function bindChat(
                     appendPlaylist(step.el, event.result);
                 }
                 if (event.name === 'list_formats' && event.result && typeof event.result.output === 'string' && event.result.output.trim()) {
-                    const expander = document.createElement('details');
-                    expander.className = 'ai-step-expander';
-                    const summaryEl = document.createElement('summary');
-                    summaryEl.textContent = t('fullFormatList');
+                    const expander = createExpander(t('fullFormatList'));
                     const pre = document.createElement('pre');
-                    pre.className = 'ai-step-raw';
+                    pre.tabIndex = 0;
                     pre.textContent = event.result.output.trim();
-                    expander.append(summaryEl, pre);
-                    step.detail.append(expander);
+                    expander.append(pre);
+                    step.el.append(expander);
                 }
 
                 els.progress.textContent = t('thinking');
