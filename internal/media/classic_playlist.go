@@ -22,6 +22,7 @@ type PlaylistEntry struct {
 	Index    int    `json:"index"`
 	Title    string `json:"title"`
 	Duration string `json:"duration,omitempty"`
+	Upcoming bool   `json:"upcoming,omitempty"`
 }
 
 type PlaylistPrompt struct {
@@ -89,9 +90,10 @@ func (r *Runner) inspectPlaylist(ctx context.Context, c Context, link, action st
 		Title         string `json:"title"`
 		PlaylistCount *int   `json:"playlist_count"`
 		Entries       []struct {
-			Index    int     `json:"playlist_index"`
-			Title    string  `json:"title"`
-			Duration float64 `json:"duration"`
+			Index      int     `json:"playlist_index"`
+			Title      string  `json:"title"`
+			Duration   float64 `json:"duration"`
+			LiveStatus string  `json:"live_status"`
 		} `json:"entries"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(data), &flat); err != nil {
@@ -116,7 +118,7 @@ func (r *Runner) inspectPlaylist(ctx context.Context, c Context, link, action st
 		if index <= 0 {
 			index = i + 1
 		}
-		entry := PlaylistEntry{Index: index, Title: strings.TrimSpace(item.Title)}
+		entry := PlaylistEntry{Index: index, Title: strings.TrimSpace(item.Title), Upcoming: item.LiveStatus == "is_upcoming"}
 		if item.Duration > 0 {
 			entry.Duration = displayDuration(item.Duration)
 		}

@@ -1185,7 +1185,7 @@ exit 1
 		script := `#!/bin/sh
 case " $* " in
   *' --flat-playlist '*)
-    printf '%s\n' '{"_type":"playlist","title":"Two Track List","playlist_count":2,"entries":[{"title":"One"},{"title":"Two","duration":75.4}]}'
+    printf '%s\n' '{"_type":"playlist","title":"Two Track List","playlist_count":2,"entries":[{"title":"One","live_status":"is_upcoming"},{"title":"Two","duration":75.4,"live_status":"was_live"}]}'
     exit 0 ;;
   *' --list-formats '*)
     printf 'formats\n' >> ` + workLog + `
@@ -1260,6 +1260,9 @@ exit 1
 		}
 		if len(seen) != 3 || seen[0].Count != 2 || !seen[0].KnownTotal || seen[0].Title != "Two Track List" {
 			t.Fatalf("unexpected preflight prompts: %+v", seen)
+		}
+		if entries := seen[0].Entries; len(entries) != 2 || !entries[0].Upcoming || entries[0].Duration != "" || entries[1].Upcoming {
+			t.Fatalf("unexpected playlist live status: %+v", entries)
 		}
 		if _, err := os.Stat(workLog); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("yt-dlp executed playlist work despite preflight cancellation")

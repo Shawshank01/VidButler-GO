@@ -31,9 +31,10 @@ export function createPlaylistPicker(entries: NonNullable<PlaylistRequest['entri
     const list = document.createElement('div');
     list.className = 'cleanup-file-list';
     element.append(list);
-    const boxes = entries.map(({ index, title, duration }) => {
+    const boxes = entries.map(({ index, title, duration, upcoming }) => {
         const name = title.trim() || classicText('playlistMissingDetails');
-        const box = checkbox(list, '#' + index + '  ' + name, duration);
+        const detail = upcoming ? classicText('playlistUpcoming') : duration;
+        const box = checkbox(list, '#' + index + '  ' + name, detail);
         box.checked = selected?.includes(index) ?? false;
         return box;
     });
