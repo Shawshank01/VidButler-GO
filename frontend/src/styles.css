@@ -451,6 +451,26 @@ button.run-button:active {
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
+.classic-progress-name {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--text-primary);
+    font: 600 13px/1.4 system-ui, sans-serif;
+}
+
+.classic-progress-name:not(:empty) {
+    margin-bottom: 6px;
+}
+
+.classic-progress-container.processing .classic-progress-fill {
+    opacity: 0.5;
+}
+
+.classic-progress-percent:empty {
+    display: none;
+}
+
 .classic-progress-info {
     display: flex;
     align-items: center;
@@ -462,6 +482,7 @@ button.run-button:active {
 }
 
 .classic-progress-title {
+    white-space: normal;
     font-weight: 700;
     color: #ffffff;
 }
@@ -487,6 +508,22 @@ button.run-button:active {
     border-radius: 4px;
     font-weight: 700;
     font-size: 11px;
+}
+
+@media (max-width: 760px) {
+    .classic-progress-info {
+        flex-wrap: wrap;
+        row-gap: 4px;
+    }
+
+    .classic-progress-status:not(:empty) {
+        order: 1;
+        flex-basis: 100%;
+    }
+
+    .classic-progress-eta {
+        margin-left: auto;
+    }
 }
 
 .classic-progress-track {

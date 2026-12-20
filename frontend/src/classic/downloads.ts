@@ -1,7 +1,7 @@
 import { classicElement, classicErrorMessage, classicText } from './controls';
 import { buildCleanupItems, showCleanupModal } from './cleanup';
 import {
-    cleanYtDlpResult, hideCancelButton, renderStatusBanner, resetDownloadProgress,
+    cleanYtDlpResult, finishTransfer, hideCancelButton, renderStatusBanner, resetDownloadProgress,
     showCancelButton, showMediaFailure, updateDownloadProgress, formatClassicProgress, setProgressTitle
 } from './progress';
 import { showConfirmModal } from './confirmations';
@@ -180,6 +180,7 @@ export async function runCommand() {
             ? `${commandLine}\n${classicText('actionCancelled')}`
             : `${commandLine}\n${cleanResult}`;
 
+        if (!isFormatList && !isCancelled && !isError) finishTransfer();
         let handledReEncode = false;
         if (isFormatList) {
             if (res.success && !isCancelled) selectCustomFormat();
@@ -196,12 +197,6 @@ export async function runCommand() {
                 resetDownloadProgress();
             } else {
                 renderStatusBanner('success', '✅ ' + classicText('downloadDone'));
-                const fill = document.getElementById('classicProgressBarFill');
-                if (fill && fill.style.width !== '0%') {
-                    fill.style.width = '100%';
-                    const percentEl = document.getElementById('classicProgressPercent');
-                    if (percentEl) percentEl.textContent = '100%';
-                }
             }
         }
     } catch (e) {

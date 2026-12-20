@@ -356,9 +356,17 @@ func TestClassicWorkflows(t *testing.T) {
 	if e != nil || strings.TrimSpace(string(transcript.Text)) != "[00:00:00.000–00:00:00.750] Test" {
 		t.Fatal(transcript, e)
 	}
+	beforePlaylist := len(progress)
 	playlist, e := r.ClassicDownloadConfirm(t.Context(), c, playlistURL, playlistCode, true, nil)
 	if e != nil || len(playlist.Files) != 2 || playlist.Files[0] == playlist.Files[1] || !slices.Equal(playlist.ReencodeFiles, playlist.Files) {
 		t.Fatal(playlist, e)
+	}
+	for _, position := range []string{`"current":1,"total":2,"index":1`, `"current":2,"total":2,"index":2`} {
+		if !slices.ContainsFunc(progress[beforePlaylist:], func(line string) bool {
+			return strings.Contains(line, position) && strings.Contains(line, "Two entries")
+		}) {
+			t.Errorf("missing position %s in %v", position, progress[beforePlaylist:])
+		}
 	}
 	page := srv.URL + "/video.html"
 	listing, e := r.ListFormats(t.Context(), c, page)
@@ -1369,6 +1377,29 @@ func TestPlaylistSubset(t *testing.T) {
 			}
 		} else if err == nil || confirmed {
 			t.Fatal(choice, items)
+		}
+	}
+}
+
+func TestTransferProgressMetadata(t *testing.T) {
+	var lines []string
+	w := progressWriter{emit: func(s string) { lines = append(lines, s) }}
+	title := strings.Repeat("音楽", 60) + " | Part 2\nextra"
+	raw, _ := json.Marshal(title)
+	item := "|2|3|9|" + string(raw) + "\n"
+	w.Write([]byte("vidbutler-progress: 32.5%|2MiB/s|00:10|20MiB|NA|6.5MiB" + item +
+		"vidbutler-process:started|Merger" + item +
+		"vidbutler-process:finished|Merger" + item +
+		"vidbutler-progress:NA|2MiB/s|NA|NA|NA|7MiB" + item))
+	want := []string{"[download] 32.5% of 20MiB at 2MiB/s ETA 00:10", "[merging]", "[download] at 2MiB/s"}
+	if len(lines) != len(want) {
+		t.Fatal(lines)
+	}
+	for i, line := range lines {
+		status, data, _ := strings.Cut(line, "\t")
+		var info transferInfo
+		if status != want[i] || json.Unmarshal([]byte(data), &info) != nil || info.Title != title || info.Index != 9 || info.Current != 2 || info.Total != 3 || info.Downloaded != []string{"6.5MiB", "", "7MiB"}[i] {
+			t.Fatal(line)
 		}
 	}
 }

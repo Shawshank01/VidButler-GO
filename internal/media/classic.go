@@ -233,7 +233,7 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 			result.ReencodeFiles = append(result.ReencodeFiles, name)
 		}
 	}
-	for _, entry := range entries {
+	for i, entry := range entries {
 		if e := ctx.Err(); e != nil {
 			return result, e
 		}
@@ -270,7 +270,9 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 		if !errors.Is(err, os.ErrNotExist) {
 			return result, errors.New("unsafe or inaccessible destination")
 		}
-		files, ex, e := r.classicTransfer(ctx, c, root, a, info, name, false)
+		// Classic reloads one metadata file per process, so yt-dlp loses the selection order.
+		transferCtx := context.WithValue(ctx, transferPositionKey{}, transferPosition{Current: i + 1, Total: len(entries)})
+		files, ex, e := r.classicTransfer(transferCtx, c, root, a, info, name, false)
 		if e != nil {
 			return result, e
 		}

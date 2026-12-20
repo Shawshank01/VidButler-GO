@@ -1,3 +1,4 @@
+import { progressText } from '../transfer';
 import { classicElement, classicErrorMessage, classicText } from './controls';
 import { buildCleanupItems, showCleanupModal } from './cleanup';
 import {
@@ -36,7 +37,7 @@ export async function handleSubtitleDownload(url: string, downloadFolder: string
         output.textContent = commandLine + '\n';
 
         const unsubscribe = window.vidButler.onProgress((progress) => {
-            output.textContent = commandLine + '\n' + progress;
+            output.textContent = commandLine + '\n' + progressText(progress);
         });
 
         showCancelButton();
@@ -84,7 +85,7 @@ export async function handleHardsubAction(url: string) {
         showCancelButton();
         resetDownloadProgress();
         const unsubscribe = window.vidButler.onProgress((progress) => {
-            output.textContent = progress;
+            output.textContent = progressText(progress);
             updateDownloadProgress(progress, 'hardsubProgress');
         });
 

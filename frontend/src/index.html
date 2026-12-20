@@ -154,6 +154,7 @@
 
         <!-- Classic Mode Download Progress Bar -->
         <div id="classicProgressBarContainer" class="classic-progress-container classic-only" style="display: none;">
+            <div class="classic-progress-name"></div>
             <div class="classic-progress-info">
                 <span id="classicProgressTitle" class="classic-progress-title" data-i18n="downloadProgress">Download
                     Progress:</span>
@@ -185,6 +186,18 @@
             </div>
             <div id="aiMessages" class="ai-messages" role="log" aria-live="polite" aria-label="Conversation"
                 data-i18n-aria-label="conversation"></div>
+            <template id="aiTransferTemplate">
+                <div class="classic-progress-container">
+                    <div class="classic-progress-name"></div>
+                    <div class="classic-progress-info">
+                        <span class="classic-progress-title"></span>
+                        <span class="classic-progress-status"></span>
+                        <span class="classic-progress-eta"></span>
+                        <span class="classic-progress-percent"></span>
+                    </div>
+                    <div class="classic-progress-track"><div class="classic-progress-fill"></div></div>
+                </div>
+            </template>
             <div id="aiProgress" class="ai-progress" aria-live="off"></div>
             <div class="ai-composer">
                 <div class="ai-composer-side">

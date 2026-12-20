@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -10,8 +11,26 @@ import (
 	"strings"
 )
 
+// Keep the JSON-escaped title last so pipes and newlines in titles are harmless.
+const progressItem = "|%(info.playlist_autonumber)s|%(info.n_entries)s|%(info.playlist_index)s|%(info.title)j"
+const downloadTemplate = "download:vidbutler-progress:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._total_bytes_str)s|%(progress._total_bytes_estimate_str)s|%(progress._downloaded_bytes_str)s" + progressItem
+const processingTemplate = "postprocess:vidbutler-process:%(progress.status)s|%(progress.postprocessor)s" + progressItem
+
+type transferPositionKey struct{}
+type transferPosition struct {
+	Current int `json:"current"`
+	Total   int `json:"total"`
+}
+type transferInfo struct {
+	transferPosition
+	Index      int    `json:"index"`
+	Title      string `json:"title"`
+	Downloaded string `json:"downloaded,omitempty"`
+}
+
 type encodeDuration struct{}
 type progressWriter struct {
+	position          transferPosition
 	line              []byte
 	discard           bool
 	emit              func(string)
@@ -27,15 +46,47 @@ func clockTime(s float64) string {
 	seconds := int(math.Round(s))
 	return fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)
 }
+func (w *progressWriter) emitTransfer(status, downloaded string, fields []string) {
+	info := transferInfo{transferPosition: w.position}
+	if info.Total == 0 {
+		info.Current, _ = strconv.Atoi(fields[0])
+		info.Total, _ = strconv.Atoi(fields[1])
+	}
+	info.Index, _ = strconv.Atoi(fields[2])
+	if json.Unmarshal([]byte(fields[3]), &info.Title) != nil {
+		info.Title = ""
+	}
+	if byteSize.MatchString(downloaded) {
+		info.Downloaded = downloaded
+	}
+	data, _ := json.Marshal(info)
+	w.emit(status + "\t" + string(data))
+}
+
 func (w *progressWriter) parse(line string) {
-	if val, ok := strings.CutPrefix(line, "vidbutler-progress:"); ok {
-		cols := strings.Split(val, "|")
-		pct, e := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(cols[0]), "%"), 64)
-		if e != nil || !(pct >= 0 && pct <= 100) {
+	if val, ok := strings.CutPrefix(line, "vidbutler-process:started|"); ok {
+		fields := strings.SplitN(val, "|", 5)
+		if len(fields) != 5 {
 			return
 		}
-		s := fmt.Sprintf("[download] %.1f%%", pct)
-		if len(cols) == 5 {
+		switch fields[0] {
+		case "Merger":
+			w.emitTransfer("[merging]", "", fields[1:])
+		case "ExtractAudio", "VideoConvertor", "VideoRemuxer":
+			w.emitTransfer("[converting]", "", fields[1:])
+		}
+		return
+	}
+	if val, ok := strings.CutPrefix(line, "vidbutler-progress:"); ok {
+		cols := strings.SplitN(val, "|", 10)
+		pct, e := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(cols[0]), "%"), 64)
+		s := "[download]"
+		if e == nil && pct >= 0 && pct <= 100 {
+			s = fmt.Sprintf("[download] %.1f%%", pct)
+		} else if len(cols) != 10 || !byteSize.MatchString(strings.TrimSpace(cols[5])) {
+			return
+		}
+		if len(cols) >= 5 {
 			size, estimate := strings.TrimSpace(cols[3]), strings.TrimSpace(cols[4])
 			if byteSize.MatchString(size) {
 				s += " of " + size
@@ -53,7 +104,11 @@ func (w *progressWriter) parse(line string) {
 				s += " ETA " + v
 			}
 		}
-		w.emit(s)
+		if len(cols) == 10 {
+			w.emitTransfer(s, strings.TrimSpace(cols[5]), cols[6:])
+		} else {
+			w.emit(s)
+		}
 		return
 	}
 	if w.duration <= 0 {
@@ -88,7 +143,7 @@ func (w *progressWriter) Write(data []byte) (int, error) {
 		if i >= 0 {
 			p = data[:i]
 		}
-		if !w.discard && len(w.line)+len(p) <= 256 {
+		if !w.discard && len(w.line)+len(p) <= 16*1024 {
 			w.line = append(w.line, p...)
 		} else {
 			w.discard = true

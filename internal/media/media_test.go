@@ -83,6 +83,11 @@ func TestMediaRoundTrip(t *testing.T) {
 		t.Skip("requires yt-dlp")
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path == "/playlist.html" {
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte(`<title>Demo | playlist</title><audio src="/one.wav"></audio><audio src="/two.wav"></audio><audio src="/three.wav"></audio>`))
+			return
+		}
 		w.Header().Set("Content-Type", "audio/wav")
 		w.Write(data)
 	}))
@@ -92,6 +97,18 @@ func TestMediaRoundTrip(t *testing.T) {
 	}
 	if _, e = r.fetch(t.Context(), c, "download_video", DownloadOptions{URL: server.URL + "/fixture.wav", Container: "mkv"}, nil); e != nil {
 		t.Fatal(e)
+	}
+	progress = nil
+	_, e = r.fetch(t.Context(), c, "download_audio", DownloadOptions{URL: server.URL + "/playlist.html", Format: "mp3", PlaylistItems: []int{1, 3}}, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	log := strings.Join(progress, "\n")
+	for _, want := range []string{`"current":1,"total":2,"index":1`, `"current":2,"total":2,"index":3`, "Demo | playlist", "[converting]", `"downloaded":`} {
+		if !strings.Contains(log, want) {
+			t.Errorf("missing %s in %s", want, log)
+			break
+		}
 	}
 }
 

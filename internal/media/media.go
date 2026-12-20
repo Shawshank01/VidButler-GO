@@ -244,7 +244,7 @@ func (r *Runner) runTool(ctx context.Context, tool, dir string, args []string, i
 	}
 	if showProgress {
 		args = slices.DeleteFunc(args, func(s string) bool { return s == "--no-progress" })
-		args = append([]string{"--progress", "--newline", "--progress-template", "download:vidbutler-progress:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._total_bytes_str)s|%(progress._total_bytes_estimate_str)s"}, args...)
+		args = append([]string{"--progress", "--newline", "--progress-template", downloadTemplate, "--progress-template", processingTemplate}, args...)
 	}
 	duration, _ := ctx.Value(encodeDuration{}).(float64)
 	encodeProgress := tool == "ffmpeg" && duration > 0 && r.OnProgress != nil
@@ -288,7 +288,8 @@ func (r *Runner) runTool(ctx context.Context, tool, dir string, args []string, i
 	var diagnostics tailBuffer
 	cmd.Stderr = &diagnostics
 	if showProgress || encodeProgress {
-		cmd.Stdout = &progressWriter{emit: r.OnProgress, duration: duration}
+		position, _ := ctx.Value(transferPositionKey{}).(transferPosition)
+		cmd.Stdout = &progressWriter{emit: r.OnProgress, duration: duration, position: position}
 	}
 	e := cmd.Run()
 	output := toolOutput{stdout: out.data, stderr: diagnostics}

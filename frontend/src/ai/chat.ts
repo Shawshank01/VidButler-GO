@@ -1,3 +1,4 @@
+import { renderTransfer } from '../transfer';
 import type { AiControls, AiAPI } from './controls';
 import type { AiEvent, AiSendResult } from '../llm/types';
 import type { bindConfirmation } from './confirmation';
@@ -58,6 +59,8 @@ export function bindChat(
 ) {
     const { showConfirm, hideConfirm } = confirmation;
     const messages = createMessages(els);
+    const template = document.querySelector<HTMLTemplateElement>('#aiTransferTemplate')!;
+    const transfer = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
     const { append, renderEmptyHint, scrollMessagesToBottom } = messages;
     let busy = false;
     let retryTimer: number | null = null;
@@ -223,7 +226,11 @@ export function bindChat(
                 break;
             case 'progress':
                 clearRetryProgress();
-                els.progress.textContent = event.text;
+                if (renderTransfer(transfer, event.text)) {
+                    if (transfer.parentElement !== els.progress) els.progress.replaceChildren(transfer);
+                } else {
+                    els.progress.textContent = event.text;
+                }
                 break;
             case 'retrying':
                 startRetryProgress(event);
