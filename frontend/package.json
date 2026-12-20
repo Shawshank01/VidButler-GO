@@ -9,7 +9,7 @@
   },
   "devDependencies": {
     "typescript": "6.0.3",
-    "vite": "8.2.6"
+    "vite": "8.4.4"
   },
   "dependencies": {
     "@wailsio/runtime": "3.1.0"
