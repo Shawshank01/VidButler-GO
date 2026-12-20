@@ -193,8 +193,8 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
       vite:
-        specifier: 8.2.4
-        version: 8.2.4
+        specifier: 8.2.6
+        version: 8.2.6
 
 packages:
 
@@ -456,8 +456,8 @@ packages:
     engines: {node: '>=14.17'}
     hasBin: true
 
-  vite@8.2.4:
-    resolution: {integrity: sha512-lfauXnrf2x0p+UoA+wXh0dgFWnUjCyG6Js95KBkgaCwUU9k0DAHI4W6Q0WCx+h+5g+Alce1y4Zi2QjjK0UvGBw==}
+  vite@8.2.6:
+    resolution: {integrity: sha512-+4YoQBpUCk8NeFrUV/sgmJA/5RFoj+IFkDazfvidLg/wrP8h1ujnCfg9+IS8TLPaP4O5BDPJehyi9mDSrrzezQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -691,7 +691,7 @@ snapshots:
 
   typescript@6.0.3: {}
 
-  vite@8.2.4:
+  vite@8.2.6:
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
