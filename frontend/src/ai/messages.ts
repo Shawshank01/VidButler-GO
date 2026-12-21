@@ -1,3 +1,4 @@
+import { renderMarkdown } from '../render-markdown';
 import type { AiControls } from './controls';
 
 const t = window.UiLanguage.text;
@@ -60,28 +61,10 @@ export function createMessages(els: AiControls) {
         scrollMessagesToBottom();
     }
 
-    function openLink(url: string) {
-        // Only http(s) links are ever rendered, but check again before handing a URL to the OS.
-        if (window.MarkdownLite && window.MarkdownLite.isSafeUrl(url)) window.vidButler.openExternal(url);
-    }
-
-    // Assistant text is Markdown. It is rendered with DOM calls only (see markdown.ts), so model or
-    // website text can never inject markup. If anything goes wrong we fall back to plain text.
     function fillMessage(el: HTMLElement, kind: MessageKind, text: string) {
         el.dataset.rawText = text;
-        if (kind === 'assistant' && window.MarkdownLite) {
-            try {
-                el.classList.add('md');
-                el.textContent = '';
-                el.appendChild(window.MarkdownLite.render(text, document, { onLink: openLink }));
-                return;
-            } catch (err) {
-                console.error('Markdown rendering failed, showing plain text:', err);
-                el.classList.remove('md');
-                el.textContent = '';
-            }
-        }
-        el.textContent = text;
+        if (kind === 'assistant') renderMarkdown(el, text);
+        else el.textContent = text;
     }
 
     function addMessage(kind: MessageKind, text: string) {

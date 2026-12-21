@@ -14,6 +14,11 @@ final class PreviewCheck: NSObject, WKNavigationDelegate {
             document.getElementById('modeAiBtn').click();
             if (!visible()) return 'AI switch failed';
             if (!document.getElementById('runCommandBtn').disabled) return 'Native action enabled';
+            window.showUpdateModal({ notes: "## What's New\\n\\n### Playlist downloads\\n- Choose **videos**\\n- [Details](https://example.com) <img>" });
+            const notes = document.getElementById('updateModalNotes');
+            if (!notes.getClientRects().length || !notes.querySelector('h4') || !notes.querySelector('h5')
+                || notes.querySelectorAll('ul > li').length !== 2 || !notes.querySelector('strong')
+                || !notes.querySelector('a') || notes.querySelector('img')) return 'Release notes Markdown failed';
             return window.previewErrors.join(' / ') || 'ok';
         })()
         """) { result, error in

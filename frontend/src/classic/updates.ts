@@ -1,3 +1,4 @@
+import { renderMarkdown } from '../render-markdown';
 import type { ConfirmModalOptions } from './confirmations';
 import { classicErrorMessage, classicText } from './controls';
 
@@ -174,7 +175,8 @@ export function showUpdateModal({
         if (notesSection && notesContent) {
             if (notes && notes.trim()) {
                 notesSection.style.display = 'block';
-                notesContent.textContent = notes.trim();
+                renderMarkdown(notesContent, notes.trim());
+                notesContent.scrollTop = 0;
             } else {
                 notesSection.style.display = 'none';
                 notesContent.textContent = '';

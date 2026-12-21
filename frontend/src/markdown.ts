@@ -1,4 +1,4 @@
-// A small, dependency-free Markdown renderer for the assistant's chat bubbles.
+// A small, dependency-free Markdown renderer for assistant messages and release notes.
 //
 // Security model: the output is built with createElement / createTextNode only (never innerHTML),
 // from a fixed allowlist of tags. Raw HTML in the input is shown as literal text. Links are limited
