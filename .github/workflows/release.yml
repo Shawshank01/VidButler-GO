@@ -161,9 +161,7 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.commit }}
           persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
+      - uses: ./.github/actions/setup-go
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: frontend/package.json

@@ -1,0 +1,16 @@
+name: Set up Go
+description: Install the latest patch in the Go release series required by go.mod.
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      run: |
+        minimum=$(awk '$1 == "go" {print $2; exit}' go.mod)
+        [[ "$minimum" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        echo "minimum=$minimum" >> "$GITHUB_OUTPUT"
+    - uses: actions/setup-go@v6
+      with:
+        # ~1.27.5 accepts patches from 1.27.5 up to, but excluding, 1.28.0.
+        go-version: '~${{ steps.version.outputs.minimum }}'
+        check-latest: true

@@ -69,7 +69,7 @@ caches, then quits. Your downloads stay in the folder you chose.
 
 ## Run from source
 
-Install Go 1.26 or later, Node.js 24, pnpm, and the Wails CLI. Put `yt-dlp`,
+Install Go 1.27.5 or later, Node.js 24+, pnpm, and the Wails CLI. Put `yt-dlp`,
 `ffmpeg`, `ffprobe`, and `deno` on your `PATH` to exercise media features in
 source builds. Local media operations need FFmpeg and ffprobe with `fd:`
 support. Subtitle burning uses FFmpeg’s `subtitles` filter.
