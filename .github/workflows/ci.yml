@@ -2,54 +2,32 @@ name: Code checks
 
 on:
   pull_request:
+    paths-ignore: &files
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.gitignore'
+      - '.vscode/**'
+      - '.github/dependabot.yml'
+      - '.github/workflows/**'
+      - 'build/release/update-tool-versions.mjs'
+      - 'build/release/package.mjs'
+      - 'build/release/submit-microsoft-store.mts'
+      - 'test/*.test.mjs'
   push:
     branches: [main]
+    paths-ignore: *files
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  # A later push checks only its own diff and may skip the application job.
-  group: checks-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: checks-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  release-tests:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      release_only: ${{ steps.paths.outputs.release_only }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Identify release-only changes
-        id: paths
-        if: github.event_name != 'workflow_dispatch'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          # Compare the PR merge result or the entire push. An unavailable base
-          # leaves the output unset, so the application checks still run.
-          if git diff --quiet --no-renames "$BASE" HEAD -- . \
-            ':(exclude)build/release/update-tool-versions.mjs' \
-            ':(exclude)build/release/package.mjs' \
-            ':(exclude)build/release/submit-microsoft-store.mts' \
-            ':(exclude,glob)test/*.test.mjs'; then
-            echo "release_only=true" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Test release scripts
-        run: node --test test/*.test.mjs
-
   checks:
-    needs: release-tests
-    if: needs.release-tests.outputs.release_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

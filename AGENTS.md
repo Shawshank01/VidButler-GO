@@ -48,12 +48,20 @@ go test ./...
 node --test test/*.test.mjs
 ```
 
-[Code checks](.github/workflows/ci.yml) runs on pull requests, pushes to
-`main`, and manual dispatches. Changes limited to the tool updater, packaging
-script, Microsoft Store submission script, or `test/*.test.mjs` run only the
-Node.js tests. Manual runs and other changes, including tool pins and the
-media installer, also build the frontend and run Go vet, Staticcheck, and the
-Go suite with race detection on Ubuntu 24.04. A local `wails3 dev` build only
+Pull requests and pushes to `main` select checks by changed path. Each
+workflow also supports manual dispatch. Documentation-only changes skip all three.
+
+- [Code checks](.github/workflows/ci.yml) builds the frontend and runs Go vet,
+  Staticcheck, and Go tests with race detection on Ubuntu 24.04. It skips
+  changes limited to workflow files, release-only scripts, Node.js tests,
+  and repository metadata.
+- [Release script tests](.github/workflows/release-tests.yml) runs the Node.js
+  tests for release scripts, their inputs, and their tests. Tool pins and
+  the media installer trigger both release tests and Code checks.
+- [Workflow lint](.github/workflows/workflow-lint.yml) runs actionlint for
+  changes to workflows and local actions.
+
+A local `wails3 dev` build only
 compiles files for the host platform.
 
 [Dependency security checks](.github/workflows/security.yml) runs every Monday

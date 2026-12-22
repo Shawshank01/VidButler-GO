@@ -1,0 +1,38 @@
+name: Release script tests
+
+on:
+  pull_request:
+    paths: &files
+      - 'build/release/*.mjs'
+      - 'build/release/*.mts'
+      - 'build/release/tool-versions.json'
+      - 'build/config.yml'
+      - 'build/windows/msix/app_manifest.xml'
+      - 'test/*.test.mjs'
+      - '.github/workflows/release-tests.yml'
+  push:
+    branches: [main]
+    paths: *files
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test release scripts
+        run: node --test test/*.test.mjs
