@@ -49,8 +49,11 @@ node --test test/*.test.mjs
 ```
 
 [Code checks](.github/workflows/ci.yml) runs on pull requests, pushes to
-`main`, and manual dispatches. It also runs Go vet, Staticcheck, and the Go
-suite with race detection on Ubuntu 24.04. A local `wails3 dev` build only
+`main`, and manual dispatches. Changes limited to the tool updater, packaging
+script, Microsoft Store submission script, or `test/*.test.mjs` run only the
+Node.js tests. Manual runs and other changes, including tool pins and the
+media installer, also build the frontend and run Go vet, Staticcheck, and the
+Go suite with race detection on Ubuntu 24.04. A local `wails3 dev` build only
 compiles files for the host platform.
 
 [Dependency security checks](.github/workflows/security.yml) runs every Monday
