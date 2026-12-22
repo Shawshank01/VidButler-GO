@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const transientCodes = new Set([
+    'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
+    'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'EPIPE',
+]);
+const transientStatuses = new Set([408, 500, 502, 503, 504]);
 
 const manifest = new URL('./tool-versions.json', import.meta.url);
 const github = 'https://api.github.com';
@@ -51,21 +58,37 @@ function releasePin(repo, release, oldPin) {
     return githubPin(repo, release, asset);
 }
 
-export async function updateToolVersions(pins, { fetchImpl = fetch, token = process.env.GITHUB_TOKEN, log = console.log } = {}) {
+export async function updateToolVersions(pins, { fetchImpl = fetch, token = process.env.GITHUB_TOKEN, log = console.log, sleep = delay } = {}) {
     const next = structuredClone(pins);
-    async function get(url, { allowNotFound = false } = {}) {
+    async function get(url, read, { allowNotFound = false } = {}) {
         const headers = { 'User-Agent': 'vidbutler-go-tool-check' };
         if (new URL(url).origin === github) {
             headers.Accept = 'application/vnd.github+json';
             if (token) headers.Authorization = 'Bearer ' + token;
         }
-        const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(90_000) });
-        if (!response.ok && !(allowNotFound && response.status === 404)) {
-            throw new Error('HTTP ' + response.status + ' from ' + url);
+        for (let attempt = 1; ; attempt++) {
+            try {
+                const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(90_000) });
+                if (!response.ok && !(allowNotFound && response.status === 404)) {
+                    await response.body?.cancel();
+                    throw Object.assign(new Error('HTTP ' + response.status), { status: response.status });
+                }
+                // A socket can close after headers arrive. Restart the entire read on retry.
+                return await read(response);
+            } catch (error) {
+                const code = error.cause?.code ?? error.code;
+                const transient = transientCodes.has(code) || error.name === 'TimeoutError' ||
+                    transientStatuses.has(error.status);
+                const message = url + ': ' + (code || error.message);
+                if (!transient || attempt >= 3) throw new Error(message, { cause: error });
+                const seconds = 2 ** (attempt - 1);
+                log(message + '. Retrying in ' + seconds + 's.');
+                await sleep(seconds * 1000);
+            }
         }
-        return response;
     }
-    const json = async url => (await get(url)).json();
+    const json = url => get(url, response => response.json());
+    const text = url => get(url, response => response.text());
     const releases = repo => github + '/repos/' + repo + '/releases';
 
     function updateBinaries(tool, repo, release, current) {
@@ -120,16 +143,20 @@ export async function updateToolVersions(pins, { fetchImpl = fetch, token = proc
             if (sameRevision) {
                 // FFmpeg-Builds prunes old daily releases, even when the branch revision did not change.
                 if (builds.some(build => build.tag_name === pinnedBuild)) return;
-                const previous = await get(releases(repo) + '/tags/' + pinnedBuild, { allowNotFound: true });
-                await previous.body?.cancel();
-                if (previous.ok) return;
+                const available = await get(releases(repo) + '/tags/' + pinnedBuild, async response => {
+                    await response.body?.cancel();
+                    return response.ok;
+                }, { allowNotFound: true });
+                if (available) return;
             }
             if (change > 0) {
                 const url = 'https://ffmpeg.org/releases/ffmpeg-' + version + '.tar.xz';
-                const response = await get(url);
-                const hash = createHash('sha256');
-                for await (const chunk of response.body) hash.update(chunk);
-                next.macSources.ffmpeg = archivePin(url, hash.digest('hex'));
+                const sha256 = await get(url, async response => {
+                    const hash = createHash('sha256');
+                    for await (const chunk of response.body) hash.update(chunk);
+                    return hash.digest('hex');
+                });
+                next.macSources.ffmpeg = archivePin(url, sha256);
             }
             for (const [platform, asset] of assets) next.targets[platform].ffmpeg = githubPin(repo, release, asset);
             next.ffmpeg = version;
@@ -140,14 +167,14 @@ export async function updateToolVersions(pins, { fetchImpl = fetch, token = proc
     }
 
     async function checkDav1d() {
-        const listing = await (await get(dav1dIndex + 'last/')).text();
+        const listing = await text(dav1dIndex + 'last/');
         const version = stableVersion(listing.match(/href="dav1d-(\d+\.\d+\.\d+)\.tar\.xz"/)?.[1]);
         const current = archiveVersion(pins.macSources.dav1d);
         log('dav1d: ' + current + ' pinned, ' + version + ' upstream');
         if (compareVersions(version, current) <= 0) return;
         const archive = 'dav1d-' + version + '.tar.xz';
         const url = dav1dIndex + version + '/' + archive;
-        const [sha256, filename] = (await (await get(url + '.sha256')).text()).trim().split(/\s+/);
+        const [sha256, filename] = (await text(url + '.sha256')).trim().split(/\s+/);
         if (filename?.replace(/^\*/, '') !== archive) throw new Error('VideoLAN checksum did not name ' + archive);
         next.macSources.dav1d = archivePin(url, sha256);
     }

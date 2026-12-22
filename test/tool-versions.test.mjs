@@ -43,14 +43,49 @@ function fixture(overrides) {
     return {
         token: 'test-token',
         log() {},
+        async sleep() {},
         async fetchImpl(url, { headers }) {
             assert.equal(headers.Authorization, url.startsWith(api) ? 'Bearer test-token' : undefined);
             assert.ok(responses.has(url), 'Unexpected request: ' + url);
             const response = responses.get(url);
+            if (typeof response === 'function') return response();
             return response instanceof Response ? response : Response.json(response);
         },
     };
 }
+
+test('a closed GitHub socket retries only the interrupted request, including body reads', async () => {
+    const url = api + denoRepo + '/releases/latest';
+    const failure = new TypeError('fetch failed', { cause: { code: 'UND_ERR_SOCKET' } });
+    let calls = 0;
+    const options = fixture([[url, () => {
+        calls++;
+        if (calls === 1) throw failure;
+        if (calls === 2) return new Response(new ReadableStream({
+            start(controller) { controller.error(failure); },
+        }));
+        return Response.json({ tag_name: 'v' + pins.deno });
+    }]]);
+    const delays = [];
+    options.sleep = async ms => delays.push(ms);
+    assert.deepEqual(await updateToolVersions(pins, options), pins);
+    assert.equal(calls, 3);
+    assert.deepEqual(delays, [1000, 2000]);
+});
+
+test('persistent upstream failures report the URL and permanent errors fail immediately', async () => {
+    const url = api + denoRepo + '/releases/latest';
+    for (const [status, attempts] of [[503, 3], [403, 1], [404, 1]]) {
+        let calls = 0;
+        const options = fixture([[url, () => {
+            calls++;
+            return new Response(null, { status });
+        }]]);
+        await assert.rejects(updateToolVersions(pins, options), error =>
+            error.message.includes(url) && error.message.includes('HTTP ' + status));
+        assert.equal(calls, attempts);
+    }
+});
 
 test('a Deno update refreshes versions and checksums for every bundled target', async () => {
     const names = Object.values(pins.targets).map(entry => basename(entry.deno.url));
