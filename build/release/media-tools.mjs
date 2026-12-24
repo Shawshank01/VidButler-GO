@@ -11,6 +11,8 @@ const cache = join(root, 'build-tools');
 const pins = JSON.parse(await readFile(new URL('./tool-versions.json', import.meta.url), 'utf8'));
 export const hostTarget = `${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch === 'x64' ? 'amd64' : process.arch}`;
 
+const macSources = { ffmpeg: pins.ffmpegSource, ...pins.macSources };
+
 export function run(command, args, options = {}) {
     const result = spawnSync(command, args, { stdio: 'inherit', ...options });
     if (result.error) throw result.error;
@@ -80,9 +82,16 @@ async function executable(source, destination) {
 async function bundleID(target) {
     const hash = createHash('sha256').update(JSON.stringify(pins.targets[target]));
     if (target.startsWith('darwin-')) {
-        hash.update(JSON.stringify(pins.macSources)).update(await readFile(join(root, 'build/release/build-macos-ffmpeg.sh')));
+        hash.update(JSON.stringify(macSources)).update(await readFile(join(root, 'build/release/build-macos-ffmpeg.sh')));
+    } else {
+        hash.update(JSON.stringify(pins.ffmpegSource)).update(await readFile(join(root, 'build/release/build-ffmpeg.sh')));
     }
     return hash.digest('hex');
+}
+
+async function bundleFiles(directory, target) {
+    const libraries = (await readdir(directory)).filter(name => /(?:\.dll|\.so(?:\.[\d.]+)?)$/i.test(name));
+    return [...tools(target), ...libraries.sort()];
 }
 
 async function checkBundle(directory, target, id) {
@@ -90,14 +99,16 @@ async function checkBundle(directory, target, id) {
     if (id && (await readFile(join(directory, 'bundle-id'), 'utf8')).trim() !== id) {
         throw new Error(`Tool bundle for ${target} was made from different versions`);
     }
-    for (const name of tools(target)) {
+    const files = await bundleFiles(directory, target);
+    if (files.length !== expected.length) throw new Error('Unexpected tool bundle contents');
+    for (const name of files) {
         const digest = await sha256(join(directory, name));
         if (!expected.includes(`${digest}  ${name}`)) throw new Error(`SHA-256 mismatch for bundled ${name}`);
     }
 }
 
 export async function writeChecksums(directory, target) {
-    const lines = await Promise.all(tools(target).map(async name => `${await sha256(join(directory, name))}  ${name}`));
+    const lines = await Promise.all((await bundleFiles(directory, target)).map(async name => `${await sha256(join(directory, name))}  ${name}`));
     await writeFile(join(directory, 'SHA256SUMS'), `${lines.join('\n')}\n`);
 }
 
@@ -112,29 +123,28 @@ async function prepare(target, { checkOnly = false } = {}) {
     } catch (error) {
         if (checkOnly) throw error;
     }
-    if (target.startsWith('darwin-') && hostTarget !== target) {
-        throw new Error(`Build the ${target} tool bundle on a matching macOS host first`);
+    if (hostTarget !== target) {
+        throw new Error(`Build the ${target} tool bundle on a matching host first`);
     }
     await mkdir(cache, { recursive: true });
     const scratch = await mkdtemp(join(cache, `.build-${target}-`));
     const bundle = join(scratch, 'bundle');
-    const [ytDlp, ffmpeg, ffprobe, deno] = tools(target);
+    const [ytDlp, , , deno] = tools(target);
     try {
         await mkdir(bundle);
         await executable(await download(entry['yt-dlp']), join(bundle, ytDlp));
         await extract(await download(entry.deno), join(scratch, 'deno'));
         await executable(await locate(join(scratch, 'deno'), deno), join(bundle, deno));
-        if (entry.ffmpeg) {
-            await extract(await download(entry.ffmpeg), join(scratch, 'ffmpeg'));
-            for (const name of [ffmpeg, ffprobe]) {
-                await executable(await locate(join(scratch, 'ffmpeg'), name), join(bundle, name));
-            }
-            const license = await locate(join(scratch, 'ffmpeg'), 'LICENSE.txt');
-            if (license) await copyFile(license, join(bundle, 'FFmpeg-LICENSE.txt'));
-        } else {
+        const mac = target.startsWith('darwin-');
+        if (mac) {
             run('bash', [join(root, 'build/release/build-macos-ffmpeg.sh'), target, scratch, bundle], { cwd: root });
+        } else {
+            const source = join(scratch, 'ffmpeg');
+            await extract(await download(pins.ffmpegSource), source, 1);
+            run('bash', ['build/release/build-ffmpeg.sh', target, source, bundle], { cwd: root });
         }
-        await writeFile(join(bundle, 'TOOL-SOURCES.json'), JSON.stringify(entry.ffmpeg ? entry : { ...entry, ffmpeg: pins.macSources }, null, 2) + '\n');
+        const provenance = { ...entry, ffmpeg: mac ? macSources : pins.ffmpegSource };
+        await writeFile(join(bundle, 'TOOL-SOURCES.json'), JSON.stringify(provenance, null, 2) + '\n');
         await writeChecksums(bundle, target);
         await writeFile(join(bundle, 'bundle-id'), `${id}\n`);
         await rm(directory, { recursive: true, force: true });
@@ -162,6 +172,10 @@ export async function verifyTools(directory, target) {
     run(ytDlp, ['--version']);
     run(deno, ['--version']);
     const capture = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+    for (const tool of [ffmpeg, ffprobe]) {
+        const version = run(tool, ['-version'], capture).split(/\s+/)[2];
+        if (version !== pins.ffmpeg) throw new Error(`Expected ${basename(tool)} ${pins.ffmpeg}, got ${version}`);
+    }
     for (const [flag, expected] of [['-filters', ['subtitles']], ['-encoders', ['libx264', 'libx265', 'libmp3lame', 'libopus', 'png']]]) {
         const output = run(ffmpeg, ['-hide_banner', flag], capture);
         for (const name of expected) {
@@ -198,7 +212,7 @@ export async function appImageTool(target) {
 }
 
 async function sources(directory) {
-    for (const [name, source] of Object.entries(pins.macSources)) {
+    for (const [name, source] of Object.entries(macSources)) {
         const destination = join(directory, name);
         if (source.commit) {
             await mkdir(destination, { recursive: true });

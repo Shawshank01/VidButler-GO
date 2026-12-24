@@ -9,7 +9,6 @@ const pins = JSON.parse(await readFile(new URL('../build/release/tool-versions.j
 const checksum = 'a'.repeat(64);
 const api = 'https://api.github.com/repos/';
 const denoRepo = 'denoland/deno';
-const ffmpegRepo = 'FFmpeg-Builds/FFmpeg-Builds';
 const version = '20.1.1';
 
 function release(repo, tag_name, names) {
@@ -28,12 +27,11 @@ function fixture(overrides) {
         [api + 'yt-dlp/yt-dlp/releases/latest', { tag_name: pins['yt-dlp'] }],
         [api + denoRepo + '/releases/latest', { tag_name: 'v' + pins.deno }],
         [api + 'FFmpeg/FFmpeg/tags?per_page=100', [{ name: 'n' + pins.ffmpeg }]],
-        [api + ffmpegRepo + '/releases?per_page=10', []],
         [api + 'AppImage/appimagetool/releases?per_page=30', [{ tag_name: 'continuous' }, { tag_name: appImageTag }]],
         ['https://download.videolan.org/pub/videolan/dav1d/last/', new Response('<a href="' + basename(pins.macSources.dav1d.url) + '">dav1d</a>')],
     ]);
     for (const [name, source] of Object.entries(pins.macSources)) {
-        if (name === 'ffmpeg' || name === 'dav1d') continue;
+        if (name === 'dav1d') continue;
         const stable = basename(source.url).match(/(\d+(?:\.\d+)+)\.tar\./)?.[1];
         responses.set('https://formulae.brew.sh/api/formula/' + name + '.json', {
             versions: { stable }, urls: { stable: { url: source.url, revision: source.commit, checksum: source.sha256 } },
@@ -98,24 +96,13 @@ test('a Deno update refreshes versions and checksums for every bundled target', 
     }
 });
 
-test('FFmpeg refreshes a changed stable-branch revision and skips a rebuild of the same revision', async () => {
-    const names = Object.values(pins.targets).filter(entry => entry.ffmpeg)
-        .map(entry => basename(entry.ffmpeg.url));
-    const buildsUrl = api + ffmpegRepo + '/releases?per_page=10';
-    const pinnedTag = new URL(pins.targets['linux-amd64'].ffmpeg.url).pathname.split('/').at(-2);
-    const pinnedUrl = api + ffmpegRepo + '/releases/tags/' + pinnedTag;
-    const tag = 'autobuild-2200-01-01-00-00';
-    const same = release(ffmpegRepo, tag, names);
-    assert.deepEqual(await updateToolVersions(pins, fixture([[buildsUrl, [same]], [pinnedUrl, {}]])), pins);
-    const expired = await updateToolVersions(pins, fixture([
-        [buildsUrl, [same]], [pinnedUrl, new Response(null, { status: 404 })],
-    ]));
-    assert.match(expired.targets['linux-amd64'].ffmpeg.url, /\/autobuild-2200-01-01-00-00\//);
-    const promoted = release(ffmpegRepo, tag, names.map(name => name.replace(/-\d+-g[0-9a-f]+-/, '-99-g0123456789-')));
-    const next = await updateToolVersions(pins, fixture([[buildsUrl, [promoted]]]));
-    assert.deepEqual(next.macSources.ffmpeg, pins.macSources.ffmpeg);
-    assert.equal(next.ffmpeg, pins.ffmpeg);
-    assert.match(next.targets['linux-amd64'].ffmpeg.url, /-99-g0123456789-/);
+const tagsUrl = api + 'FFmpeg/FFmpeg/tags?per_page=100';
+
+test('FFmpeg ignores release candidates, snapshots and older tags', async () => {
+    const tags = ['n21.0-rc1', 'n21.0-dev', 'n9.1-56-ge31618adba', 'n1.0', 'n' + pins.ffmpeg];
+    assert.deepEqual(await updateToolVersions(pins, fixture([[tagsUrl, tags.map(name => ({ name }))]])), pins);
+    assert.equal(pins.ffmpegSource.url, 'https://ffmpeg.org/releases/ffmpeg-' + pins.ffmpeg + '.tar.xz');
+    for (const entry of Object.values(pins.targets)) assert.ok(!entry.ffmpeg);
 });
 
 test('a missing architecture stops a binary pin update', async () => {
@@ -125,31 +112,20 @@ test('a missing architecture stops a binary pin update', async () => {
     ])), /is missing deno-/);
 });
 
-test('an FFmpeg update requires one versioned build with all four target binaries', async () => {
-    const names = [
-        'linux64-gpl-20.1.tar.xz', 'linuxarm64-gpl-20.1.tar.xz',
-        'win64-gpl-20.1.zip', 'winarm64-gpl-20.1.zip',
-    ].map(suffix => 'ffmpeg-n' + version + '-5-gabc-' + suffix);
-    const mutable = release(ffmpegRepo, 'latest', names);
-    const incomplete = release(ffmpegRepo, 'autobuild-2026-01-02-00-00', names.slice(0, -1));
-    const complete = release(ffmpegRepo, 'autobuild-2026-01-01-00-00', names);
-    const tagsUrl = api + 'FFmpeg/FFmpeg/tags?per_page=100';
-    const buildsUrl = api + ffmpegRepo + '/releases?per_page=10';
-    const tags = [{ name: 'n21.0-dev' }, { name: 'n' + version }];
-    const deferred = await updateToolVersions(pins, fixture([[tagsUrl, tags], [buildsUrl, [mutable, incomplete]]]));
-    assert.deepEqual(deferred, pins);
+test('FFmpeg waits for the official archive then pins one release for every target', async () => {
+    const tags = [{ name: 'n21.0-dev' }, { name: 'n' + version }, { name: 'n20.1' }];
     const archiveUrl = 'https://ffmpeg.org/releases/ffmpeg-' + version + '.tar.xz';
+    const deferred = await updateToolVersions(pins, fixture([
+        [tagsUrl, tags], [archiveUrl, new Response(null, { status: 404 })],
+    ]));
+    assert.deepEqual(deferred, pins);
     const next = await updateToolVersions(pins, fixture([
-        [tagsUrl, tags], [buildsUrl, [mutable, incomplete, complete]], [archiveUrl, new Response('source archive fixture')],
+        [tagsUrl, tags], [archiveUrl, new Response('source archive fixture')],
     ]));
     assert.equal(next.ffmpeg, version);
-    assert.deepEqual(next.macSources.ffmpeg, {
+    assert.deepEqual(next.ffmpegSource, {
         url: archiveUrl,
         sha256: createHash('sha256').update('source archive fixture').digest('hex'),
     });
-    for (const [target, entry] of Object.entries(next.targets)) {
-        if (!pins.targets[target].ffmpeg) continue;
-        assert.match(entry.ffmpeg.url, /\/autobuild-2026-01-01-00-00\/ffmpeg-n20\.1\.1-/);
-        assert.equal(entry.ffmpeg.sha256, checksum);
-    }
+    assert.deepEqual(next.targets, pins.targets);
 });

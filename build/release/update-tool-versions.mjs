@@ -15,12 +15,6 @@ const stableTag = /^v?(\d+\.\d+(?:\.\d+)?)$/;
 const sha256Pattern = /^[0-9a-f]{64}$/i;
 const dav1dIndex = 'https://download.videolan.org/pub/videolan/dav1d/';
 const macFormulas = ['freetype', 'fribidi', 'harfbuzz', 'libass', 'lame', 'opus', 'x265', 'x264'];
-const ffmpegPlatforms = {
-    'linux-amd64': ['linux64', 'tar.xz'],
-    'linux-arm64': ['linuxarm64', 'tar.xz'],
-    'windows-amd64': ['win64', 'zip'],
-    'windows-arm64': ['winarm64', 'zip'],
-};
 
 function stableVersion(tag) {
     const version = tag?.match(stableTag)?.[1];
@@ -123,47 +117,20 @@ export async function updateToolVersions(pins, { fetchImpl = fetch, token = proc
             .sort(compareVersions);
         const version = stableVersion(versions.at(-1));
         log('FFmpeg and ffprobe: ' + pins.ffmpeg + ' pinned, ' + version + ' upstream');
-        const change = compareVersions(version, pins.ffmpeg);
-        if (change < 0) return;
-
-        const repo = 'FFmpeg-Builds/FFmpeg-Builds';
-        const branch = version.split('.').slice(0, 2).join('.');
-        const pinnedBuild = new URL(pins.targets['linux-amd64'].ffmpeg.url).pathname.split('/').at(-2);
-        const builds = (await json(releases(repo) + '?per_page=10'))
-            .filter(release => !release.draft && /^autobuild-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}$/.test(release.tag_name))
-            .sort((a, b) => b.tag_name.localeCompare(a.tag_name));
-        for (const release of builds) {
-            if (change === 0 && release.tag_name <= pinnedBuild) break;
-            const assets = Object.entries(ffmpegPlatforms).map(([platform, [arch, ext]]) => [platform,
-                release.assets.find(asset => asset.name.startsWith('ffmpeg-n' + version + '-') &&
-                    asset.name.endsWith('-' + arch + '-gpl-' + branch + '.' + ext))]);
-            if (assets.some(([, asset]) => !asset)) continue;
-            const sameRevision = change === 0 &&
-                assets.every(([platform, asset]) => basename(new URL(pins.targets[platform].ffmpeg.url).pathname) === asset.name);
-            if (sameRevision) {
-                // FFmpeg-Builds prunes old daily releases, even when the branch revision did not change.
-                if (builds.some(build => build.tag_name === pinnedBuild)) return;
-                const available = await get(releases(repo) + '/tags/' + pinnedBuild, async response => {
-                    await response.body?.cancel();
-                    return response.ok;
-                }, { allowNotFound: true });
-                if (available) return;
-            }
-            if (change > 0) {
-                const url = 'https://ffmpeg.org/releases/ffmpeg-' + version + '.tar.xz';
-                const sha256 = await get(url, async response => {
-                    const hash = createHash('sha256');
-                    for await (const chunk of response.body) hash.update(chunk);
-                    return hash.digest('hex');
-                });
-                next.macSources.ffmpeg = archivePin(url, sha256);
-            }
-            for (const [platform, asset] of assets) next.targets[platform].ffmpeg = githubPin(repo, release, asset);
-            next.ffmpeg = version;
-            log('FFmpeg Linux and Windows builds: ' + release.tag_name);
+        if (compareVersions(version, pins.ffmpeg) <= 0) return;
+        const url = 'https://ffmpeg.org/releases/ffmpeg-' + version + '.tar.xz';
+        const sha256 = await get(url, async response => {
+            if (response.status === 404) return null;
+            const hash = createHash('sha256');
+            for await (const chunk of response.body) hash.update(chunk);
+            return hash.digest('hex');
+        }, { allowNotFound: true });
+        if (!sha256) {
+            log('Waiting for the official FFmpeg ' + version + ' source archive.');
             return;
         }
-        if (change > 0) log('FFmpeg ' + version + ' is waiting for matching pinned Linux and Windows builds.');
+        next.ffmpegSource = archivePin(url, sha256);
+        next.ffmpeg = version;
     }
 
     async function checkDav1d() {

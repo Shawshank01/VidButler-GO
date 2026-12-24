@@ -29,7 +29,7 @@ concurrency:
 jobs:
   checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -51,11 +51,16 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev unzip xvfb xauth
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev unzip xvfb xauth patchelf \
+            nasm xz-utils libass-dev libx264-dev libx265-dev libdav1d-dev libmp3lame-dev libopus-dev libvorbis-dev libvpx-dev zlib1g-dev libssl-dev
       - name: Go vet
         run: go vet ./...
       - name: Staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - uses: actions/cache@v5
+        with:
+          path: build-tools/linux-amd64
+          key: media-tools-linux-amd64-${{ hashFiles('build/release/tool-versions.json', 'build/release/build*ffmpeg.sh', 'build/release/media-tools.mjs') }}
       - name: Prepare pinned media tools
         run: |
           node build/release/media-tools.mjs prepare linux-amd64

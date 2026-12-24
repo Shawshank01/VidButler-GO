@@ -174,11 +174,10 @@ jobs:
       - uses: actions/cache@v5
         with:
           path: build-tools/${{ env.VIDBUTLER_TARGET }}
-          key: media-tools-${{ env.VIDBUTLER_TARGET }}-${{ hashFiles('build/release/tool-versions.json', 'build/release/build-macos-ffmpeg.sh', 'build/release/media-tools.mjs') }}
+          key: media-tools-${{ env.VIDBUTLER_TARGET }}-${{ hashFiles('build/release/tool-versions.json', 'build/release/build*ffmpeg.sh', 'build/release/media-tools.mjs') }}
           restore-keys: media-tools-${{ env.VIDBUTLER_TARGET }}-
-      - name: Check cached macOS media tools
-        if: runner.os == 'macOS'
-        id: mac-tools
+      - name: Check cached media tools
+        id: media-tools
         shell: bash
         run: |
           if [[ -f "build-tools/$VIDBUTLER_TARGET/bundle-id" ]] &&
@@ -186,10 +185,10 @@ jobs:
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Install macOS ARM64 tool build dependencies
-        if: env.VIDBUTLER_TARGET == 'darwin-arm64' && steps.mac-tools.outputs.ready != 'true'
+        if: env.VIDBUTLER_TARGET == 'darwin-arm64' && steps.media-tools.outputs.ready != 'true'
         run: brew install cmake meson ninja pkgconf nasm
       - name: Install macOS Intel tool build dependencies
-        if: env.VIDBUTLER_TARGET == 'darwin-amd64' && steps.mac-tools.outputs.ready != 'true'
+        if: env.VIDBUTLER_TARGET == 'darwin-amd64' && steps.media-tools.outputs.ready != 'true'
         run: |
           # Homebrew no longer provides Intel bottles for current formulae.
           package="$RUNNER_TEMP/MacPorts-2.12.7-15-Sequoia.pkg"
@@ -205,12 +204,28 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev patchelf file desktop-file-utils unzip
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev patchelf file desktop-file-utils unzip \
+            nasm xz-utils libass-dev libx264-dev libx265-dev libdav1d-dev libmp3lame-dev libopus-dev libvorbis-dev libvpx-dev zlib1g-dev libssl-dev
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
+      - name: Install Windows FFmpeg build dependencies
+        if: runner.os == 'Windows' && steps.media-tools.outputs.ready != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.arch == 'arm64' && 'CLANGARM64' || 'CLANG64' }}
+          path-type: inherit
+          update: true
+          install: make diffutils nasm
+          pacboy: >-
+            clang:p llvm-tools:p pkgconf:p libass:p libx264:p x265:p dav1d:p
+            lame:p opus:p libvorbis:p libvpx:p zlib:p
+      - name: Prepare Windows media tools
+        if: runner.os == 'Windows' && steps.media-tools.outputs.ready != 'true'
+        shell: msys2 {0}
+        run: node build/release/media-tools.mjs prepare "$VIDBUTLER_TARGET"
       - name: Prepare media tools
-        if: steps.mac-tools.outputs.ready != 'true'
+        if: runner.os != 'Windows' && steps.media-tools.outputs.ready != 'true'
         shell: bash
         run: node build/release/media-tools.mjs prepare "$VIDBUTLER_TARGET"
       - name: Build and verify package

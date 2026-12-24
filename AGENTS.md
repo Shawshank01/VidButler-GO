@@ -70,7 +70,7 @@ at 06:37 UTC and can also be started manually. It runs `pnpm audit` and
 Go and frontend dependencies weekly and opens pull requests for review.
 
 To reproduce the Go checks on headless Linux x64, install the native build
-dependencies listed in the workflow plus `unzip`, `xvfb`, and `xauth`, then
+and FFmpeg dependencies listed in the Code checks workflow, then
 run these commands after building the frontend.
 
 ```sh
@@ -91,14 +91,17 @@ VIDBUTLER_NATIVE_SMOKE=1 go test -count=1 -v .
 ## Local packaging
 
 Run the task for your host platform. The first release build downloads and
-verifies media tools using the version and checksum pins.
+verifies media tools using the version and checksum pins. All targets compile
+FFmpeg and ffprobe from the same official release archive. Build each tool
+bundle on a matching native host. Linux and Windows bundle the codec libraries
+from Ubuntu and MSYS2 respectively. Their versions depend on the build host.
 [Tool pins](build/release/tool-versions.json)
 
 | Platform | Extra dependencies | Command | Output |
 | --- | --- | --- | --- |
 | macOS | Xcode command line tools and `brew install cmake meson ninja pkgconf nasm` | `wails3 task darwin:release` | DMG in `bin/release` |
-| Windows | Windows SDK | `wails3 task windows:package` | Partner Center MSIX in `bin/store` |
-| Linux | GTK4 and WebKitGTK 6 development libraries, `patchelf`, `file`, `desktop-file-utils`, and `unzip` | `wails3 task linux:package` | AppImage in `bin/release` |
+| Windows | Windows SDK and an MSYS2 CLANG64 or CLANGARM64 shell with the packages in [the packaging workflow](.github/workflows/release.yml) | `wails3 task windows:package` | Partner Center MSIX in `bin/store` |
+| Linux | GTK4, WebKitGTK 6 and FFmpeg build dependencies from [Code checks](.github/workflows/ci.yml), `patchelf`, `file`, `desktop-file-utils`, and `unzip` | `wails3 task linux:package` | AppImage in `bin/release` |
 
 `wails3 task build` builds the app alone. The packaged app looks for media
 executables in `Contents/Resources/tools` on macOS and `tools/` beside the app
