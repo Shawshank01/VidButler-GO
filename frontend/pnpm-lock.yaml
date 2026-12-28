@@ -186,8 +186,8 @@ importers:
   .:
     dependencies:
       '@wailsio/runtime':
-        specifier: 3.1.0
-        version: 3.1.0
+        specifier: 3.2.0
+        version: 3.2.0
     devDependencies:
       typescript:
         specifier: 7.1.2
@@ -431,8 +431,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@wailsio/runtime@3.1.0':
-    resolution: {integrity: sha512-noEAedvRyO8TLCrqhGwzrp+mbMxAIDa2rYmdJQOzvJV9MxgaZeXAJGNBiMiKMTSSy4ESOtQi4VH/5heSzi6ZmA==}
+  '@wailsio/runtime@3.2.0':
+    resolution: {integrity: sha512-13shM2DTd25Bpdd2eYyipB/LaZirAboOc6fx2fUl0c8F4n0pVHvUplwyH9k7xLjxBsEhlaMh9RHnUKMR0H6IrA==}
 
   detect-libc@2.1.2:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
@@ -728,7 +728,7 @@ snapshots:
   '@typescript/typescript-win32-x64@7.1.2':
     optional: true
 
-  '@wailsio/runtime@3.1.0': {}
+  '@wailsio/runtime@3.2.0': {}
 
   detect-libc@2.1.2: {}
 
