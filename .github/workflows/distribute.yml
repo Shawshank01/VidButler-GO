@@ -123,10 +123,12 @@ jobs:
           pattern: release-*
           path: release-assets
           merge-multiple: true
-      - name: Sign the macOS update metadata
+      - name: Sign macOS and Linux update metadata
         env:
           VIDBUTLER_UPDATE_PRIVATE_KEY: ${{ secrets.VIDBUTLER_UPDATE_PRIVATE_KEY }}
-        run: node build/release/package.mjs mac-update-notes release-assets > "$RUNNER_TEMP/vidbutler-notes.md"
+        run: |
+          node build/release/package.mjs mac-update-notes release-assets > "$RUNNER_TEMP/vidbutler-notes.md"
+          node build/release/package.mjs linux-update-manifest release-assets > release-assets/vidbutler-update.json
       - name: Prepare GitHub Release draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -134,7 +136,7 @@ jobs:
         run: |
           version=$(node build/release/package.mjs version)
           tag="v$version"
-          assets=()
+          assets=(release-assets/vidbutler-update.json)
           for arch in x64 arm64; do
             assets+=(
               "release-assets/VidButler-mac-$arch-$version.dmg"

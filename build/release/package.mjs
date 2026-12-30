@@ -12,6 +12,7 @@ if (!identity) throw new Error('The MSIX manifest is missing the Store identity'
 export const storeIdentity = { name: identity[1], publisher: identity[2] };
 export const storePackageVersion = `${version}.0`;
 export const windowsPackageName = arch => `VidButler-win-${arch}-${storePackageVersion}.msix`;
+const linuxImageName = arch => `VidButler-linux-${releaseArch(arch)}-${version}.AppImage`;
 
 function isReleaseVersion(value) {
     return typeof value === 'string' && /^[1-9]\d*\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value) &&
@@ -118,7 +119,7 @@ async function packageMac(arch, bin) {
     await copyFile(dmg, join(out, `${artifact}.dmg`));
 }
 
-export async function signedMacUpdateNotes(directory, publicKey, privateKey) {
+function updateSigningKey(publicKey, privateKey) {
     if (!publicKey || !privateKey) {
         throw new Error('Set updates.publicKey in build/config.yml and the VIDBUTLER_UPDATE_PRIVATE_KEY GitHub secret before preparing a release');
     }
@@ -132,13 +133,37 @@ export async function signedMacUpdateNotes(directory, publicKey, privateKey) {
     if (key.asymmetricKeyType !== 'ed25519' || Buffer.from(x, 'base64url').toString('base64') !== publicKey) {
         throw new Error('VIDBUTLER_UPDATE_PRIVATE_KEY does not match the Ed25519 key in build/config.yml');
     }
+    return key;
+}
+
+async function signArtifact(path, key) {
+    const { size } = await stat(path);
+    if (size <= 0 || size > 2 ** 31) throw new Error(`Invalid update size for ${basename(path)}`);
+    const digest = Buffer.from(await sha256(path), 'hex');
+    return { size, digest: digest.toString('base64'), signature: sign(null, digest, key).toString('base64') };
+}
+
+export async function signedLinuxManifest(directory, publicKey, privateKey) {
+    const key = updateSigningKey(publicKey, privateKey);
+    const artifacts = [];
+    for (const arch of ['amd64', 'arm64']) {
+        const filename = linuxImageName(arch);
+        artifacts.push({
+            platform: 'linux', arch, filename, filetype: 'appimage',
+            url: `https://github.com/Shawshank01/VidButler-GO/releases/download/v${version}/${filename}`,
+            digestAlgo: 'sha256', signatureAlgo: 'ed25519',
+            ...await signArtifact(join(directory, filename), key),
+        });
+    }
+    return { schemaVersion: 1, version, artifacts };
+}
+
+export async function signedMacUpdateNotes(directory, publicKey, privateKey) {
+    const key = updateSigningKey(publicKey, privateKey);
     const artifacts = {};
     for (const arch of ['amd64', 'arm64']) {
         const path = join(directory, `VidButler-mac-${releaseArch(arch)}-${version}.dmg`);
-        const { size } = await stat(path);
-        if (size <= 0 || size > 2 ** 31) throw new Error(`Invalid macOS update size for ${basename(path)}`);
-        const digest = Buffer.from(await sha256(path), 'hex');
-        artifacts[arch] = { size, digest: digest.toString('base64'), signature: sign(null, digest, key).toString('base64') };
+        artifacts[arch] = await signArtifact(path, key);
     }
     return `<!-- vidbutler-macos-update: ${JSON.stringify({ version, artifacts })} -->\n\n`;
 }
@@ -206,7 +231,7 @@ async function packageLinux(arch, bin) {
         await mkdir(icons, { recursive: true });
         await copyFile(icon, join(icons, 'VidButler.png'));
         await copyFile(join(root, 'LICENSE'), join(appDir, 'LICENSE.txt'));
-        const image = join(scratch, `VidButler-linux-${releaseArch(arch)}-${version}.AppImage`);
+        const image = join(scratch, linuxImageName(arch));
         run(tool, ['--appimage-extract-and-run', '--no-appstream', '--comp', 'zstd', appDir, image], {
             cwd: scratch, env: { ...process.env, ARCH: imageArch },
         });
@@ -248,9 +273,12 @@ if (import.meta.main) {
             break;
         }
         case 'mac': await packageMac(arch, resolve(bin)); break;
+        case 'linux-update-manifest':
         case 'mac-update-notes': {
             const publicKey = config.match(/^updates:\r?\n  publicKey: "([A-Za-z0-9+/=]+)"/m)?.[1];
-            process.stdout.write(await signedMacUpdateNotes(resolve(arch), publicKey, process.env.VIDBUTLER_UPDATE_PRIVATE_KEY));
+            const signUpdate = command === 'mac-update-notes' ? signedMacUpdateNotes : signedLinuxManifest;
+            const result = await signUpdate(resolve(arch), publicKey, process.env.VIDBUTLER_UPDATE_PRIVATE_KEY);
+            process.stdout.write(typeof result === 'string' ? result : JSON.stringify(result, null, 2) + '\n');
             break;
         }
         case 'windows': await packageWindows(arch, resolve(bin)); break;

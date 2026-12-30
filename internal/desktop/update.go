@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -194,6 +195,19 @@ func (u *appUpdates) canInstall(release *updater.Release, tag string) bool {
 		return false
 	}
 	name := strings.ToLower(release.Artifact.Filename)
+	if u.artifact == ".appimage" {
+		arch := release.Artifact.Arch
+		switch arch {
+		case "amd64":
+			arch = "x64"
+		case "arm64":
+		default:
+			return false
+		}
+		return release.Artifact.Platform == "linux" && release.Artifact.Size > 0 &&
+			name == "vidbutler-linux-"+arch+"-"+strings.TrimPrefix(tag, "v")+".appimage" &&
+			release.Verification.DigestAlgo == "sha256" && len(release.Verification.Digest) == sha256.Size
+	}
 	if u.artifact == ".exe" {
 		return name == "vidbutler.exe"
 	}
