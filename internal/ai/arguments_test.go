@@ -26,7 +26,7 @@ func TestFollowupUsesOnlyAnUnambiguousUserURL(t *testing.T) {
 	}
 	history := []Message{{Role: "user", Text: "List formats for https://EXAMPLE.test:443"}, {Role: "user", Text: "Download in 2K"}}
 	args, _ := normalizeArgs(tool, json.RawMessage(`{"format_code":"313+140","max_height":2560}`), history)
-	if string(args) != `{"container":"mp4","height":1440,"url":"https://example.test/"}` {
+	if string(args) != `{"height":1440,"max_height":2560,"url":"https://example.test/"}` {
 		t.Fatal(string(args))
 	}
 	if foreign(history, "https://example.test/") || !foreign(history, "https://example.test/?other=1") {
@@ -305,7 +305,10 @@ func TestMediaArgumentAliasesAndInference(t *testing.T) {
 		tool, args, request, want string
 	}{
 		{"download_video", `{"url":null,"video":" https://example.test/clip ","maxHeight":"1080p"}`, "Save as WebM", `{"container":"webm","max_height":1080,"url":"https://example.test/clip"}`},
-		{"download_video", `{}`, "Save 1920x1080 from https://example.test/a_(b)", `{"container":"mp4","height":1080,"url":"https://example.test/a_(b)"}`},
+		{"download_video", `{}`, "Save 1920x1080 from https://example.test/a_(b)", `{"height":1080,"url":"https://example.test/a_(b)"}`},
+		{"download_video", `{}`, "Exactly 720p MP4 from https://example.test/v", `{"container":"mp4","exact_height":true,"height":720,"url":"https://example.test/v"}`},
+		{"download_video", `{"height":1080,"exact_height":true,"max_height":720}`, "Exactly 1080p, maximum 720 pixels from https://example.test/v", `{"exact_height":true,"height":1080,"max_height":720,"url":"https://example.test/v"}`},
+		{"download_section", `{"media_type":"video","max_height":720}`, "Clip in 1080p, maximum 720 pixels from https://example.test/v", `{"container":"mp4","height":1080,"max_height":720,"media_type":"video","url":"https://example.test/v"}`},
 		{"download_video", `{}`, "Save 137+140-0 from https://example.test/clip", `{"container":"mp4","format_code":"137+140-0","url":"https://example.test/clip"}`},
 		{"extract_audio_from_file", `{"file":" ","filepath":"  Camera: clip.mp4 "}`, "Extract audio for my car stereo", `{"file":"Camera: clip.mp4","format":"mp3"}`},
 		{"download_with_hardsub", `{"lang":"","subLanguage":"  en "}`, "Burn captions at the top in H.265 from https://example.test/clip", `{"codec":"hevc","lang":"en","position":"top","url":"https://example.test/clip"}`},

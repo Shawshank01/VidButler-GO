@@ -75,6 +75,51 @@ func TestClassicReencodeCoverFormats(t *testing.T) {
 	}
 }
 
+func TestResolutionMerge(t *testing.T) {
+	for _, tool := range []string{"ffmpeg", "ffprobe", "yt-dlp"} {
+		if _, e := exec.LookPath(tool); e != nil {
+			t.Skip("requires " + tool)
+		}
+	}
+	folder := t.TempDir()
+	for _, args := range [][]string{
+		{"color=size=320x240:duration=1", "-c:v", "libvpx-vp9", "video.webm"},
+		{"sine=duration=1", "-c:a", "pcm_mulaw", "audio.wav"},
+	} {
+		cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", args[0], args[1], args[2], filepath.Join(folder, args[3]))
+		if data, e := cmd.CombinedOutput(); e != nil {
+			t.Fatal(string(data), e)
+		}
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(folder)))
+	defer srv.Close()
+	info := `{"id":"fixture","title":"sample","extractor":"generic","extractor_key":"Generic","webpage_url":"` + srv.URL + `","formats":[{"url":"` + srv.URL + `/video.webm","format_id":"v","vcodec":"vp9","acodec":"none","height":240,"ext":"webm"},{"url":"` + srv.URL + `/audio.wav","format_id":"a","vcodec":"none","acodec":"pcm_mulaw","ext":"wav"}]}`
+	file := filepath.Join(folder, "info.json")
+	if err := os.WriteFile(file, []byte(info), 0600); err != nil {
+		t.Fatal(err)
+	}
+	o := DownloadOptions{URL: srv.URL, Height: 360}
+	args, err := o.flags("download_video", Context{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args = append(args[:len(args)-2], "--load-info-json", file)
+	files, err := new(Runner).stageYTDLP(t.Context(), Context{Folder: t.TempDir()}, args, nil)
+	if err != nil || len(files) != 1 || !strings.HasSuffix(files[0], "[240p].mkv") {
+		t.Fatalf("files=%v err=%v", files, err)
+	}
+	for _, strict := range []DownloadOptions{{URL: srv.URL, Height: 360, ExactHeight: true}, {URL: srv.URL, Height: 144}, {URL: srv.URL, Height: 360, Container: "mp4"}} {
+		args, err := strict.flags("download_video", Context{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		args = append(args[:len(args)-2], "--load-info-json", file)
+		if files, err := new(Runner).stageYTDLP(t.Context(), Context{Folder: t.TempDir()}, args, nil); err == nil || len(files) != 0 {
+			t.Fatalf("unexpected output for %+v: %v", strict, files)
+		}
+	}
+}
+
 func TestProbeReencodeAndClip(t *testing.T) {
 	for _, tool := range []string{"ffmpeg", "ffprobe", "yt-dlp"} {
 		if _, e := exec.LookPath(tool); e != nil {

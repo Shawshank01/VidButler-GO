@@ -13,9 +13,26 @@ import (
 func TestDownloadValidation(t *testing.T) {
 	c := Context{}
 	u := "https://example.test/video"
-	for _, o := range []DownloadOptions{{URL: "file:///etc/hosts"}, {URL: u, FormatCode: "--exec"}, {URL: u, Container: "../file"}, {URL: u, MaxHeight: -1}, {URL: u, Compatible: true, Container: "mkv"}} {
+	for _, o := range []DownloadOptions{{URL: "file:///etc/hosts"}, {URL: u, FormatCode: "--exec"}, {URL: u, Container: "../file"}, {URL: u, MaxHeight: -1}, {URL: u, ExactHeight: true}, {URL: u, ExactHeight: true, Height: 720, MaxHeight: 480}, {URL: u, Compatible: true, Container: "mkv"}} {
 		if _, e := o.flags("download_video", c); e == nil {
 			t.Fatal(o)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte("#!/bin/sh\necho 'ERROR: Requested format is not available' >&2\nexit 1\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		r := Runner{ToolsDir: bin}
+		for _, exact := range []bool{false, true} {
+			_, err := r.fetch(t.Context(), Context{Folder: t.TempDir()}, "download_video", DownloadOptions{URL: u, Height: 720, ExactHeight: exact}, nil)
+			want := "No matching format at or below 720p."
+			if exact {
+				want = "No matching format at exactly 720p."
+			}
+			if Diagnostic(err) != want {
+				t.Errorf("got %q, want %q", Diagnostic(err), want)
+			}
 		}
 	}
 	if _, e := (DownloadOptions{URL: u, Lang: "en,all"}).subtitleArgs(c, "manual"); e == nil {
@@ -104,18 +121,19 @@ func TestDownloadOutputFlags(t *testing.T) {
 	}{
 		{"default video", "download_video", DownloadOptions{}, []string{"--format-sort", mp4Sort, "--remux-video"}, []string{"-o"}},
 		{"compatible video", "download_video", DownloadOptions{Compatible: true}, []string{"--format-sort", mp4Sort}, []string{"-o"}},
-		{"exact height", "download_video", DownloadOptions{Height: 720}, []string{"-o", title + " [%(height)sp].%(ext)s", "bv*[height=720]+ba/b[height=720]/bv*+ba/b", mp4Sort}, nil},
-		{"height cap", "download_video", DownloadOptions{MaxHeight: 1080}, []string{"bv*[height<=1080]+ba/b[height<=1080]", mp4Sort}, []string{"-o"}},
-		{"height and cap", "download_video", DownloadOptions{Height: 720, MaxHeight: 1080}, []string{"bv*[height=720][height<=1080]+ba/b[height=720][height<=1080]/bv*[height<=1080]+ba/b[height<=1080]"}, nil},
-		{"compatible fallback", "download_video", DownloadOptions{Height: 720, Compatible: true}, []string{"bv[vcodec^=avc][height=720]+ba[acodec^=mp4a]/b[vcodec^=avc][acodec^=mp4a][height=720]/bv[vcodec^=avc]+ba[acodec^=mp4a]/b[vcodec^=avc][acodec^=mp4a]"}, nil},
+		{"preferred height", "download_video", DownloadOptions{Height: 720}, []string{"-o", title + " [%(height)sp].%(ext)s", "bv*[height=720]+ba/b[height=720]/bv*[height<=720]+ba/b[height<=720]", mp4Sort}, nil},
+		{"strict height", "download_video", DownloadOptions{Height: 720, ExactHeight: true, Container: "mp4"}, []string{"bv*[height=720]+ba/b[height=720]"}, nil},
+		{"height cap", "download_video", DownloadOptions{MaxHeight: 1080}, []string{"bv*[height<=1080]+ba/b[height<=1080]", mp4Sort, "-o"}, nil},
+		{"height and cap", "download_video", DownloadOptions{Height: 720, MaxHeight: 1080}, []string{"bv*[height=720]+ba/b[height=720]/bv*[height<=720]+ba/b[height<=720]"}, nil},
+		{"compatible fallback", "download_video", DownloadOptions{Height: 720, Compatible: true}, []string{"bv[vcodec^=avc][height=720]+ba[acodec^=mp4a]/b[vcodec^=avc][acodec^=mp4a][height=720]/bv[vcodec^=avc][height<=720]+ba[acodec^=mp4a]/b[vcodec^=avc][acodec^=mp4a][height<=720]"}, nil},
 		{"explicit streams", "download_video", DownloadOptions{FormatCode: "137+140"}, []string{"137+140"}, nil},
 		{"MP4 clip fallback", "download_section", DownloadOptions{MediaType: "video", Height: 1080, Start: "1", End: "2"},
-			[]string{"bv*[height=1080]+ba/b[height=1080]/bv*+ba/b", title + " [clip 1-2 video mp4 %(height)sp].%(ext)s"}, nil},
+			[]string{"bv*[height=1080]+ba/b[height=1080]/bv*[height<=1080]+ba/b[height<=1080]", title + " [clip 1-2 video mp4 %(height)sp].%(ext)s"}, nil},
 		{"MP3 cover", "download_audio", DownloadOptions{Format: "mp3"}, []string{"--convert-thumbnails", "jpg", "--embed-thumbnail"}, []string{"-o"}},
 		{"M4A cover", "download_audio", DownloadOptions{Format: "m4a"}, []string{"--convert-thumbnails", "jpg", "--embed-thumbnail"}, []string{"-o"}},
 		{"best audio", "download_audio", DownloadOptions{}, nil, []string{"--embed-thumbnail", "-o"}},
 		{"WebM clip", "download_section", DownloadOptions{MediaType: "video", Container: "webm", MaxHeight: 720, Start: "1", End: "2"},
-			[]string{"--recode-video", "--no-overwrites", title + " [clip 1-2 video webm 720p-max].%(ext)s"}, []string{"--remux-video", "--embed-thumbnail"}},
+			[]string{"--recode-video", "--no-overwrites", title + " [clip 1-2 video webm 720p-max %(height)sp].%(ext)s"}, []string{"--remux-video", "--embed-thumbnail"}},
 		{"MP4 clip", "download_section", DownloadOptions{MediaType: "video", Start: "1", End: "2"},
 			[]string{"--remux-video", mp4Sort, title + " [clip 1-2 video mp4].%(ext)s"}, []string{"--embed-thumbnail"}},
 		{"M4A clip", "download_section", DownloadOptions{MediaType: "audio", Format: "m4a", Start: "1", End: "2"},
@@ -127,7 +145,11 @@ func TestDownloadOutputFlags(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.tool == "download_video" || tc.options.MediaType == "video" && tc.options.Container == "" {
+			if tc.tool == "download_video" && tc.options.Container == "" && !tc.options.Compatible && (tc.options.Height > 0 || tc.options.MaxHeight > 0) {
+				if !slices.Contains(args, "mp4/mkv") || slices.Contains(args, "--remux-video") {
+					t.Errorf("expected flexible merge: %v", args)
+				}
+			} else if tc.tool == "download_video" || tc.options.MediaType == "video" && tc.options.Container == "" {
 				for _, flag := range []string{"--merge-output-format", "--remux-video"} {
 					i := slices.Index(args, flag)
 					if i < 0 || i+1 >= len(args) || args[i+1] != "mp4" {

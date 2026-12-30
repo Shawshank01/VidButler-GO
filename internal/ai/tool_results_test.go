@@ -474,7 +474,9 @@ esac`
 	}
 	calls := []Call{
 		call("a", "video", `"height":720,"playlist_items":[1,2]`),
-		call("b", "video", `"height":720,"container":"mp4","playlist_items":[2,1]`),
+		call("b", "video", `"height":720,"compatible":false,"playlist_items":[2,1]`),
+		call("strict", "video", `"height":720,"container":"mp4","playlist_items":[1,2]`),
+		call("exact", "video", `"height":720,"exact_height":true,"playlist_items":[1,2]`),
 		call("c", "video", `"height":1080,"playlist_items":[1,2]`),
 		call("d", "video", `"height":720,"playlist_items":[2]`),
 		call("e", "audio", `"format":"mp3"`),
@@ -504,7 +506,7 @@ esac`
 		return Message{Text: "done"}, nil
 	})
 	tools := testMediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: folder})
-	if _, err := (&Agent{}).Turn(ctx, provider, tools, "Download variants from "+link, "never", nil, nil); err != nil || pickers != 5 {
+	if _, err := (&Agent{}).Turn(ctx, provider, tools, "Download variants from "+link, "never", nil, nil); err != nil || pickers != 7 {
 		t.Fatalf("pickers=%d err=%v", pickers, err)
 	}
 }

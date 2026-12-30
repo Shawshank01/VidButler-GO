@@ -14,7 +14,7 @@ import (
 )
 
 var webURLs = regexp.MustCompile("(?i)https?://[^\\s<>\"'`]+")
-var exactHeight = regexp.MustCompile(`(?i)\b(?:(up to|at most|no higher than|no more than|max(?:imum)?|under)\s+)?(\d{3,5}\s*[x×]\s*\d{3,4}p?|[0-9]{3,4}p|[248]k|qhd|uhd)\b(\s+or (?:lower|less|below)\b)?`)
+var exactHeight = regexp.MustCompile(`(?i)\b(?:(exact(?:ly)?|up to|at most|no higher than|no more than|max(?:imum)?|under)\s+)?(\d{3,5}\s*[x×]\s*\d{3,4}p?|[0-9]{3,4}p|[248]k|qhd|uhd)\b(\s+or (?:lower|less|below)\b)?`)
 var heightValue = regexp.MustCompile(`(?i)^(?:\d{3,5}\s*[x×]\s*)?(\d{3,4})p?$`)
 var namedFormat = regexp.MustCompile(`(?i)\bformats?\s+(?:(?:codes?|ids?)\s+)?([0-9a-z_-]+(?:\+[0-9a-z_-]+)?)`)
 var pairedFormat = regexp.MustCompile(`(?i)\b(\d{2,4}(?:-[a-z0-9]+)?\+\d{2,4}(?:-[a-z0-9]+)?)\b`)
@@ -248,7 +248,9 @@ func normalizeArgs(tool Tool, raw json.RawMessage, history []Message) (json.RawM
 			}
 		}
 		if missingArg(args["container"]) {
-			args["container"] = "mp4"
+			if tool.Name == "download_section" || missingArg(args["height"]) && missingArg(args["max_height"]) {
+				args["container"] = "mp4"
+			}
 			for _, container := range []string{"mkv", "webm", "mp4"} {
 				if mentions(request, container) || acceptance.MatchString(strings.TrimSpace(request)) && mentions(assistantText, container) {
 					args["container"] = container
@@ -527,9 +529,13 @@ func applyRequestedHeight(args map[string]any, text string) bool {
 	if height == 0 {
 		return false
 	}
-	delete(args, "height")
-	delete(args, "max_height")
-	if m[1] != "" || m[3] != "" {
+	// Keep an independently supplied ceiling for both preferred and exact requests.
+	if strings.HasPrefix(strings.ToLower(m[1]), "exact") {
+		args["height"] = height
+		args["exact_height"] = true
+	} else if m[1] != "" || m[3] != "" {
+		delete(args, "height")
+		delete(args, "exact_height")
 		args["max_height"] = height
 	} else {
 		args["height"] = height

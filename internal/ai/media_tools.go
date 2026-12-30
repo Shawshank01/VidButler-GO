@@ -42,11 +42,12 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		"url":            stringProperty("The HTTP(S) URL of the video or page, exactly as given by the user."),
 		"file":           stringProperty("The local filename from list_downloads or a recent download result."),
 		"format":         stringProperty("Audio output format. Best preserves the original audio stream. Use MP3 for legacy playback compatibility.", "best", "m4a", "mp3", "opus", "flac", "wav"),
-		"container":      stringProperty("Output video container. Defaults to MP4 at every resolution.", "mp4", "mkv", "webm"),
+		"container":      stringProperty("Explicit output container. Omit unless requested: resolution-based video merges prefer MP4 with MKV fallback. Clips default to MP4.", "mp4", "mkv", "webm"),
 		"lang":           stringProperty("Subtitle language code from list_subtitles, such as en or zh-Hans."),
 		"codec":          stringProperty("Video codec for burned-in subtitles. Defaults to H.264.", "h264", "hevc"),
 		"position":       stringProperty("Placement of burned-in subtitles. Defaults to bottom.", "bottom", "top"),
-		"height":         integerProperty("Preferred vertical resolution in pixels. If unavailable, automatically download the best available resolution within any max_height cap.", 144, 4320),
+		"height":         integerProperty("Preferred height; fallback is lower only.", 144, 4320),
+		"exact_height":   fields{"type": "boolean", "description": "Require the specified video height without fallback."},
 		"max_height":     integerProperty("Maximum vertical resolution in pixels. Use only for an explicit cap.", 144, 4320),
 		"compatible":     fields{"type": "boolean", "description": "Choose an H.264/AAC MP4 download for playback compatibility."},
 		"playlist_items": fields{"type": "array", "items": integerProperty("One-based video index", 1, media.PlaylistInspectionLimit), "description": "Distinct entry numbers from a playlist preview. Omit playlist when selecting entries."},
@@ -96,9 +97,9 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		}))
 	}
 	for _, s := range []struct{ name, desc, fields, required string }{
-		{"download_video", "Download video. Use height for a preferred resolution with automatic best-quality fallback and max_height for a ceiling.", "url container height max_height format_code compatible playlist playlist_items", "url"},
+		{"download_video", "Download video. Use height for a preferred resolution with downward fallback and max_height for a ceiling.", "url container height exact_height max_height format_code compatible playlist playlist_items", "url"},
 		{"download_audio", "Download audio in best (default), m4a, mp3, opus, flac or wav format.", "url format playlist playlist_items", "url"},
-		{"download_section", "Download a time range. Set media_type to video or audio and give start and end timestamps.", "url media_type start_time end_time format height max_height container", "url media_type start_time end_time"},
+		{"download_section", "Download a time range. Set media_type to video or audio and give start and end timestamps.", "url media_type start_time end_time format height exact_height max_height container", "url media_type start_time end_time"},
 		{"download_thumbnail", "Save the thumbnail.", "url", "url"},
 		{"download_subtitles", "Save a caption track as WebVTT.", "url lang", "url lang"},
 	} {

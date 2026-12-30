@@ -18,6 +18,7 @@ type DownloadOptions struct {
 	Format        string `json:"format"`
 	Container     string `json:"container"`
 	Height        int    `json:"height"`
+	ExactHeight   bool   `json:"exact_height"`
 	MaxHeight     int    `json:"max_height"`
 	FormatCode    string `json:"format_code"`
 	Compatible    bool   `json:"compatible"`
@@ -71,6 +72,18 @@ func (o DownloadOptions) sourceArgs(c Context) ([]string, error) {
 	return append(a, "--playlist-items", "1"), nil
 }
 
+func (o DownloadOptions) heightLimit() int {
+	if o.Height > 0 && (o.MaxHeight == 0 || o.Height < o.MaxHeight) {
+		return o.Height
+	}
+	return o.MaxHeight
+}
+
+// AllowMKVFallback applies to resolution-based full video merges without a required container.
+func (o DownloadOptions) AllowMKVFallback() bool {
+	return o.Container == "" && !o.Compatible && (o.Height > 0 || o.MaxHeight > 0)
+}
+
 func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 	a, err := o.sourceArgs(c)
 	if err != nil {
@@ -78,6 +91,9 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 	}
 	const titleTemplate = "%(title).140B [%(id).40B]"
 	clip := kind == "download_section"
+	if o.ExactHeight && (o.Height == 0 || o.MaxHeight > 0 && o.MaxHeight < o.Height || kind == "download_audio" || clip && o.MediaType != "video") {
+		return nil, ValidationError("Exact resolution requires a video height within the maximum.")
+	}
 	var template, span, variant string
 	if clip {
 		if o.Playlist {
@@ -151,15 +167,24 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 				}
 				return "bv*" + filter + "+ba/b" + filter
 			}
-			limit := ""
+			limit := o.heightLimit()
 			if o.MaxHeight > 0 {
-				limit = fmt.Sprintf("[height<=%d]", o.MaxHeight)
 				variant += fmt.Sprintf(" %dp-max", o.MaxHeight)
 			}
-			selector = selectVideo(limit)
-			if o.Height > 0 {
-				// Let yt-dlp choose the fallback independently for each playlist item.
-				selector = selectVideo(fmt.Sprintf("[height=%d]", o.Height)+limit) + "/" + selector
+			filter := ""
+			if limit > 0 {
+				filter = fmt.Sprintf("[height<=%d]", limit)
+			}
+			selector = selectVideo(filter)
+			if o.Height > 0 && o.Height == limit {
+				exact := selectVideo(fmt.Sprintf("[height=%d]", o.Height))
+				if o.ExactHeight {
+					selector = exact
+				} else {
+					selector = exact + "/" + selector
+				}
+			}
+			if limit > 0 {
 				variant += " %(height)sp"
 				template = titleTemplate + " [%(height)sp]"
 			}
@@ -171,7 +196,11 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 		if clip && container == "webm" {
 			postprocess = "--recode-video"
 		}
-		a = append(a, "--merge-output-format", container, postprocess, container)
+		if !clip && o.AllowMKVFallback() {
+			a = append(a, "--merge-output-format", "mp4/mkv")
+		} else {
+			a = append(a, "--merge-output-format", container, postprocess, container)
+		}
 		if container == "mp4" {
 			a = append(a, "--format-sort", "res,vcodec:h264,ext:mp4:m4a")
 		}
@@ -276,10 +305,20 @@ func (r *Runner) fetch(ctx context.Context, c Context, kind string, o DownloadOp
 	if e != nil {
 		return nil, e
 	}
+	var files []string
+	var err error
 	if kind == "download_section" {
-		return r.clip(ctx, c, o, a, reused)
+		files, err = r.clip(ctx, c, o, a, reused)
+	} else {
+		files, err = r.stageYTDLP(ctx, c, a, reused)
 	}
-	files, err := r.stageYTDLP(ctx, c, a, reused)
+	if limit := o.heightLimit(); limit > 0 && (kind == "download_video" || kind == "download_section" && o.MediaType == "video") && Diagnostic(err) == "requested format is not available" {
+		constraint := "at or below"
+		if o.ExactHeight {
+			constraint = "at exactly"
+		}
+		return nil, ValidationError(fmt.Sprintf("No matching format %s %dp.", constraint, limit))
+	}
 	if kind == "download_thumbnail" && errors.Is(err, errNoOutput) {
 		return nil, &diagnosticError{tool: "yt-dlp", detail: "yt-dlp reported no saved thumbnail file.", cause: err}
 	}

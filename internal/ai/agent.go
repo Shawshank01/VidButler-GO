@@ -44,9 +44,9 @@ type playlistDownload struct {
 }
 
 func sameVariant(a, b media.DownloadOptions) bool {
-	return first(a.Container, "mp4") == first(b.Container, "mp4") &&
+	return a.AllowMKVFallback() == b.AllowMKVFallback() && first(a.Container, "mp4") == first(b.Container, "mp4") &&
 		first(a.Format, "best") == first(b.Format, "best") &&
-		a.Height == b.Height && a.MaxHeight == b.MaxHeight &&
+		a.Height == b.Height && a.ExactHeight == b.ExactHeight && a.MaxHeight == b.MaxHeight &&
 		a.FormatCode == b.FormatCode && a.Compatible == b.Compatible
 }
 
