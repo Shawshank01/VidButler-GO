@@ -153,6 +153,7 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 		return result, e
 	}
 
+	requestedCode := code
 	var f Format
 	if code != "" {
 		if exactFormat.MatchString(code) {
@@ -180,18 +181,7 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 		a = append(a, "--format="+code)
 	}
 	selection := playlistArgs(slices.Clone(a), items)
-	audio := ""
-	if f.Extension == "webm" && f.Video == "none" {
-		audio = classicAudioCodec(f.Audio)
-	}
-	if audio != "" {
-		a = append(a, "-x", "--audio-format", audio)
-	}
-	if saveThumbnail {
-		a = append(a, "--write-thumbnail", "--convert-thumbnails", "jpg")
-	} else if f.Extension != "mhtml" {
-		a = append(a, "--embed-thumbnail")
-	}
+
 	// Resolve filenames once with yt-dlp. Reuse its extracted metadata for the actual
 	// transfer so existing files can be skipped without exposing the folder to a child.
 	root, e := openFolder(c.Folder)
@@ -208,6 +198,7 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 		return result, e
 	}
 	defer os.RemoveAll(plan)
+	multiFormat := len(entries) > 1 && exactFormat.MatchString(requestedCode)
 	if !confirmed && confirmPlaylist != nil && len(entries) > 1 {
 		prompt := PlaylistPrompt{Action: action, Count: len(entries), KnownTotal: true}
 		for i, entry := range entries[:min(len(entries), PlaylistInspectionLimit)] {
@@ -238,6 +229,26 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 			return result, e
 		}
 		name, info := entry.name, entry.info
+		format := f
+		if multiFormat {
+			format, e = entry.selectedFormat(requestedCode)
+			if e != nil {
+				return result, e
+			}
+		}
+		args := slices.Clone(a)
+		audio := ""
+		if format.Extension == "webm" && format.Video == "none" {
+			audio = classicAudioCodec(format.Audio)
+		}
+		if audio != "" {
+			args = append(args, "-x", "--audio-format", audio)
+		}
+		if saveThumbnail {
+			args = append(args, "--write-thumbnail", "--convert-thumbnails", "jpg")
+		} else if format.Extension != "mhtml" {
+			args = append(args, "--embed-thumbnail")
+		}
 		final := name
 		if audio != "" {
 			final = strings.TrimSuffix(name, filepath.Ext(name)) + "." + audioExtension(audio)
@@ -250,7 +261,7 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 				st, err := root.Lstat(jpg)
 				switch {
 				case errors.Is(err, os.ErrNotExist):
-					thumbs, ex, e := r.classicTransfer(ctx, c, root, a, info, name, true)
+					thumbs, ex, e := r.classicTransfer(ctx, c, root, args, info, name, true)
 					if e != nil {
 						return result, e
 					}
@@ -272,7 +283,7 @@ func (r *Runner) ClassicDownloadConfirm(ctx context.Context, c Context, link, co
 		}
 		// Classic reloads one metadata file per process, so yt-dlp loses the selection order.
 		transferCtx := context.WithValue(ctx, transferPositionKey{}, transferPosition{Current: i + 1, Total: len(entries)})
-		files, ex, e := r.classicTransfer(transferCtx, c, root, a, info, name, false)
+		files, ex, e := r.classicTransfer(transferCtx, c, root, args, info, name, false)
 		if e != nil {
 			return result, e
 		}
@@ -296,6 +307,32 @@ func audioExtension(codec string) string {
 type classicPlanEntry struct {
 	name string
 	info string
+}
+
+// Use the local plan rather than applying the first video's codecs to every entry.
+func (entry classicPlanEntry) selectedFormat(code string) (Format, error) {
+	file, err := os.Open(entry.info)
+	if err != nil {
+		return Format{}, err
+	}
+	defer file.Close()
+	var info struct {
+		Format
+		Formats []Format `json:"formats"`
+	}
+	if err := json.NewDecoder(file).Decode(&info); err != nil {
+		return Format{}, err
+	}
+	if info.Code == code && info.Video != "" && info.Audio != "" {
+		return info.Format, nil
+	}
+	for _, f := range info.Formats {
+		if f.Code == code {
+			return f, nil
+		}
+	}
+	// Selectors such as bestaudio don't request conversion of the resolved stream.
+	return Format{}, nil
 }
 
 func (r *Runner) planClassicEntries(ctx context.Context, selection []string, link string) (string, []classicPlanEntry, error) {

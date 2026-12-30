@@ -770,6 +770,47 @@ esac
 	}
 }
 
+func TestClassicMixedPlaylistCodecs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell fixture")
+	}
+	bin := t.TempDir()
+	const script = `#!/bin/sh
+case " $* " in
+ *' --flat-playlist '*) echo '{"_type":"playlist","entries":[{},{},{}]}' ;;
+ *' --dump-json '*) echo '{"formats":[{"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus"}]}' ;;
+ *' --write-info-json '*)
+ echo '{"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus"}' > 1.info.json
+ echo '{"formats":[{"format_id":"251","ext":"webm","vcodec":"none","acodec":"vorbis.0"}]}' > 2.info.json
+ echo '{"format_id":"251","ext":"webm","vcodec":"vp9","acodec":"opus"}' > 3.info.json
+ printf '1\t"a.webm"\n2\t"b.webm"\n3\t"c.webm"\n' ;;
+ *' --audio-format opus '*'1.info.json '*) echo opus > a.opus ;;
+ *' --audio-format vorbis '*'2.info.json '*) echo vorbis > b.ogg ;;
+ *' --audio-format '*) exit 2 ;;
+ *' --format=bestaudio '*'1.info.json '*) echo opus > a.webm ;;
+ *' --format=bestaudio '*'2.info.json '*) echo vorbis > b.webm ;;
+ *'3.info.json '*) echo video > c.webm ;;
+ *) exit 1 ;;
+esac`
+	if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	r := Runner{ToolsDir: bin}
+	c := Context{Folder: t.TempDir()}
+	want := []string{"a.opus", "b.ogg", "c.webm"}
+	for pass := 0; pass < 2; pass++ {
+		result, err := r.ClassicDownloadConfirm(t.Context(), c, "https://youtube.com/@creator", "251", false, func(PlaylistPrompt) (PlaylistChoice, error) { return PlaylistAll, nil })
+		if err != nil || !slices.Equal(result.Files, want) || pass == 1 && !slices.Equal(result.Existing, want) {
+			t.Fatal(pass, result, err)
+		}
+	}
+	c.Folder = t.TempDir()
+	result, err := r.ClassicDownloadConfirm(t.Context(), c, "https://youtube.com/@creator", "bestaudio", false, func(PlaylistPrompt) (PlaylistChoice, error) { return PlaylistAll, nil })
+	if err != nil || !slices.Equal(result.Files, []string{"a.webm", "b.webm", "c.webm"}) {
+		t.Fatal("bestaudio must preserve containers", result, err)
+	}
+}
+
 func TestClassicDownloadWebMAudioCodecPrefixes(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses an executable shell fixture")
@@ -1109,6 +1150,45 @@ printf 'encoded' > "$out"`,
 			t.Fatalf("in-place mp4 reencode prompted unexpectedly: called=%v out=%q err=%v", mp4Called, out, err)
 		}
 	})
+}
+
+func TestChannelInspection(t *testing.T) {
+	for _, path := range []string{"/@creator", "/@creator/streams", "/channel/UCabc", "/user/creator/", "/c/creator"} {
+		if !isYouTubePlaylistPreflightURL("https://www.youtube.com" + path) {
+			t.Errorf("missing inspection for %s", path)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("uses an executable shell fixture")
+	}
+	tools := t.TempDir()
+	const script = `#!/bin/sh
+case " $* " in
+ *' --flat-playlist '*'/@nested '*) echo '{"_type":"playlist","entries":[{"_type":"playlist","entries":[]}]}' ;;
+ *' --flat-playlist '*'/@tabs '*) echo '{"_type":"playlist","entries":[{"_type":"url","ie_key":"YoutubeTab","url":"https://www.youtube.com/@tabs/videos"}]}' ;;
+ *' --flat-playlist '*) echo '{"_type":"playlist","entries":[{"title":"First"},{"title":"Second"}]}' ;;
+ *) exit 1 ;;
+esac`
+	if err := os.WriteFile(filepath.Join(tools, "yt-dlp"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	r := Runner{ToolsDir: tools}
+	c := Context{Folder: t.TempDir()}
+	for _, name := range []string{"nested", "tabs"} {
+		if p, _, err := r.InspectSource(t.Context(), c, "https://www.youtube.com/@"+name, "download"); p != nil || !strings.Contains(Diagnostic(err), "nested") {
+			t.Errorf("%s: %v %v", name, p, err)
+		}
+	}
+	o := DownloadOptions{URL: "https://www.youtube.com/@creator", PlaylistItems: []int{2}}
+	_, err := r.DownloadConfirm(t.Context(), c, "download_video", o, func(p PlaylistPrompt) (PlaylistChoice, error) {
+		if !slices.Equal(p.Selected, []int{2}) || len(p.Entries) != 2 {
+			t.Fatal(p)
+		}
+		return PlaylistCancel, nil
+	})
+	if !errors.Is(err, ErrPlaylistCancelled) {
+		t.Fatal(err)
+	}
 }
 
 func TestClassicPlaylistHandling(t *testing.T) {

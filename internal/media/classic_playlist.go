@@ -120,9 +120,20 @@ func isYouTubePlaylistPreflightURL(rawURL string) bool {
 		return q.Get("v") == "" && q.Get("list") != ""
 	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) == 1 && strings.HasPrefix(parts[0], "@") && len(parts[0]) > 1 {
+		return true
+	}
+	if len(parts) == 2 && parts[1] != "" {
+		switch parts[0] {
+		case "channel", "user", "c":
+			return true
+		case "shorts", "live", "embed", "v":
+			return false
+		}
+	}
 	if len(parts) >= 2 {
 		switch parts[len(parts)-1] {
-		case "videos", "shorts", "streams", "podcasts", "releases":
+		case "videos", "shorts", "streams", "podcasts", "releases", "playlists":
 			return true
 		}
 	}
@@ -159,14 +170,16 @@ func (r *Runner) InspectSource(ctx context.Context, c Context, link, action stri
 		metadata
 		PlaylistCount *int `json:"playlist_count"`
 		Entries       []struct {
-			ID          string  `json:"id"`
-			URL         string  `json:"url"`
-			WebpageURL  string  `json:"webpage_url"`
-			OriginalURL string  `json:"original_url"`
-			Index       int     `json:"playlist_index"`
-			Title       string  `json:"title"`
-			Duration    float64 `json:"duration"`
-			LiveStatus  string  `json:"live_status"`
+			Type        string            `json:"_type"`
+			Entries     []json.RawMessage `json:"entries"`
+			ID          string            `json:"id"`
+			URL         string            `json:"url"`
+			WebpageURL  string            `json:"webpage_url"`
+			OriginalURL string            `json:"original_url"`
+			Index       int               `json:"playlist_index"`
+			Title       string            `json:"title"`
+			Duration    float64           `json:"duration"`
+			LiveStatus  string            `json:"live_status"`
 		} `json:"entries"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(data), &flat); err != nil {
@@ -175,6 +188,12 @@ func (r *Runner) InspectSource(ctx context.Context, c Context, link, action stri
 	if flat.Type != "playlist" && flat.Type != "multi_video" && flat.Entries == nil {
 		flat.OK = true
 		return nil, flat.videoInfo(), nil
+	}
+	// A channel root may yield tabs rather than videos. Never apply a video selection to tabs.
+	for _, item := range flat.Entries {
+		if item.Type == "playlist" || item.Type == "multi_video" || item.Entries != nil || isYouTubePlaylistPreflightURL(item.URL) || isYouTubePlaylistPreflightURL(item.WebpageURL) {
+			return nil, Info{}, ValidationError("This collection contains nested playlists. Open a specific playlist or channel tab (Videos, Shorts, or Streams) instead.")
+		}
 	}
 	count := len(flat.Entries)
 	known := count <= PlaylistInspectionLimit
