@@ -78,6 +78,21 @@ esac
 	}
 }
 
+func TestPlaylistVariantNames(t *testing.T) {
+	seen := map[string]bool{}
+	for _, o := range []DownloadOptions{{Height: 720}, {Height: 1080}, {MaxHeight: 720}, {Compatible: true}, {FormatCode: "137+140"}, {FormatCode: "136+140"}} {
+		o.URL = "https://example.com/playlist"
+		o.Playlist = true
+		args, err := o.flags("download_video", Context{})
+		i := slices.Index(args, "-o")
+		if err != nil || i < 0 || seen[args[i+1]] {
+			t.Errorf("missing or ambiguous variant name: %v %v", args, err)
+			continue
+		}
+		seen[args[i+1]] = true
+	}
+}
+
 func TestDownloadOutputFlags(t *testing.T) {
 	const title = "%(title).140B [%(id).40B]"
 	const mp4Sort = "res,vcodec:h264,ext:mp4:m4a"

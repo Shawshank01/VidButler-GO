@@ -454,6 +454,61 @@ esac`
 	}
 }
 
+func TestPlaylistVariants(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses executable shell fixture")
+	}
+	const link = "https://www.youtube.com/playlist?list=PLtracks"
+	bin := t.TempDir()
+	folder := t.TempDir()
+	const script = `#!/bin/sh
+case " $* " in
+ *' --flat-playlist '*) echo '{"_type":"playlist","entries":[{"id":"one"},{"id":"two"},{"id":"three"},{"id":"four"},{"id":"five"}]}' ;;
+ *) echo saved > track.mp4 ;;
+esac`
+	if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	call := func(id, kind, options string) Call {
+		return Call{id, "download_" + kind, json.RawMessage(`{"url":"` + link + `",` + options + `}`)}
+	}
+	calls := []Call{
+		call("a", "video", `"height":720,"playlist_items":[1,2]`),
+		call("b", "video", `"height":720,"container":"mp4","playlist_items":[2,1]`),
+		call("c", "video", `"height":1080,"playlist_items":[1,2]`),
+		call("d", "video", `"height":720,"playlist_items":[2]`),
+		call("e", "audio", `"format":"mp3"`),
+		call("f", "audio", `"format":"flac"`),
+		{"excluded", "download_video", json.RawMessage(`{"url":"https://youtu.be/two","height":480}`)},
+	}
+	pickers := 0
+	ctx := WithPlaylistConfirm(t.Context(), func(p media.PlaylistPrompt) (media.PlaylistChoice, error) {
+		pickers++
+		return "[1]", nil
+	})
+	provider := chatFunc(func(_ context.Context, h []Message) (Message, error) {
+		if h[len(h)-1].Role != "tool" {
+			return Message{Calls: calls}, nil
+		}
+		for _, m := range h[len(h)-len(calls):] {
+			if m.ID == "excluded" {
+				if !strings.Contains(m.Text, "permission denied") {
+					t.Errorf("excluded entry bypassed approval: %+v", m)
+				}
+				continue
+			}
+			if strings.Contains(m.Text, `"skipped":true`) != (m.ID == "b") || strings.Contains(m.Text, `"error"`) {
+				t.Errorf("unexpected result: %+v", m)
+			}
+		}
+		return Message{Text: "done"}, nil
+	})
+	tools := testMediaTools(&media.Runner{ToolsDir: bin}, media.Context{Folder: folder})
+	if _, err := (&Agent{}).Turn(ctx, provider, tools, "Download variants from "+link, "never", nil, nil); err != nil || pickers != 5 {
+		t.Fatalf("pickers=%d err=%v", pickers, err)
+	}
+}
+
 func TestChangedPlaylistSelectionIsFinal(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses executable shell fixture")
@@ -509,6 +564,9 @@ esac`
 			}}, nil
 		case 4:
 			for _, reply := range h[len(h)-5 : len(h)-2] {
+				if reply.ID == "deselected" && (!strings.Contains(reply.Text, `"deselected":true`) || strings.Contains(reply.Text, "already downloaded")) {
+					t.Fatalf("incorrect deselection: %s", reply.Text)
+				}
 				if reply.Role != "tool" || !strings.Contains(reply.Text, `"skipped":true`) {
 					t.Fatalf("unhandled duplicate: %+v", reply)
 				}

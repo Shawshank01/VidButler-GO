@@ -111,6 +111,7 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 				return r.DownloadConfirm(ctx, c, s.name, v, confirm)
 			}}
 			if s.name == "download_video" || s.name == "download_audio" {
+				action.download = &v
 				action.hasPicker = func(ctx context.Context) (bool, error) {
 					confirm, _ := ctx.Value(playlistConfirmKey{}).(media.PlaylistConfirmFunc)
 					if confirm == nil {

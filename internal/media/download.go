@@ -185,6 +185,18 @@ func (o DownloadOptions) flags(kind string, c Context) ([]string, error) {
 	}
 	if clip {
 		template = titleTemplate + " [clip " + span + " " + variant + "]"
+	} else if o.Playlist || o.PlaylistItems != nil {
+		// Distinguish requested variants even when yt-dlp picks the same fallback height.
+		if o.Height > 0 {
+			variant += fmt.Sprintf(" target-%dp", o.Height)
+		}
+		if o.Compatible {
+			variant += " compatible"
+		}
+		if o.FormatCode != "" {
+			variant += " " + strings.ReplaceAll(o.FormatCode, "/", "~")
+		}
+		template = "%(title).110B [%(id).40B] [" + variant + "]"
 	}
 	if template != "" {
 		a = append(a, "-o", template+".%(ext)s")

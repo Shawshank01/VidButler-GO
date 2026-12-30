@@ -1404,6 +1404,13 @@ func TestTransferProgressMetadata(t *testing.T) {
 	}
 }
 
+func TestPlaylistSourceWithVideoID(t *testing.T) {
+	p := ConfirmedPlaylist{source: "https://www.youtube.com/watch?v=two&list=PLtracks", Items: []int{1}, entries: []PlaylistEntry{{Index: 2, videoID: "two"}}}
+	if index, known := p.Match(p.source); !known || index != 2 {
+		t.Fatalf("expected excluded video 2, got index=%d known=%t", index, known)
+	}
+}
+
 func TestConfirmedPlaylistCovers(t *testing.T) {
 	p := ConfirmedPlaylist{source: "https://www.youtube.com/playlist?list=PLtracks", Items: []int{1}, entries: []PlaylistEntry{{Index: 1, videoID: "one"}, {Index: 2, videoID: "two"}}}
 	for link, want := range map[string]bool{

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -45,29 +46,26 @@ type ConfirmedPlaylist struct {
 	entries []PlaylistEntry
 }
 
-func (p *ConfirmedPlaylist) Covers(link string) bool {
+// Match distinguishes the playlist itself (index zero) from a known preview entry.
+func (p *ConfirmedPlaylist) Match(link string) (index int, known bool) {
 	link = strings.TrimSpace(link)
 	if link == "" {
-		return false
+		return 0, false
 	}
-	if link == p.source {
-		return true
+	// A mixed watch URL can refer to an excluded video even when it is the source.
+	if link == p.source && (!isYouTubeURL(link) || isYouTubePlaylistPreflightURL(link)) {
+		return 0, true
 	}
 	for _, entry := range p.entries {
-		for _, candidate := range entry.links {
-			if candidate == link {
-				return true
-			}
+		if slices.Contains(entry.links[:], link) {
+			return entry.Index, true
 		}
 	}
 	if !isYouTubeURL(p.source) || !isYouTubeURL(link) {
-		return false
+		return 0, false
 	}
 	source, _ := url.Parse(p.source)
-	u, _ := url.Parse(strings.TrimSpace(link))
-	if list := source.Query().Get("list"); list != "" && list == u.Query().Get("list") {
-		return true
-	}
+	u, _ := url.Parse(link)
 	id := u.Query().Get("v")
 	path := strings.Trim(u.Path, "/")
 	if strings.EqualFold(u.Hostname(), "youtu.be") {
@@ -75,12 +73,21 @@ func (p *ConfirmedPlaylist) Covers(link string) bool {
 	} else if kind, value, ok := strings.Cut(path, "/"); ok && (kind == "shorts" || kind == "live" || kind == "embed") {
 		id = value
 	}
-	for _, entry := range p.entries {
-		if id != "" && id == entry.videoID {
-			return true
+	if id != "" {
+		for _, entry := range p.entries {
+			if id == entry.videoID {
+				return entry.Index, true
+			}
 		}
+		return 0, false
 	}
-	return false
+	list := source.Query().Get("list")
+	return 0, link == p.source || list != "" && list == u.Query().Get("list")
+}
+
+func (p *ConfirmedPlaylist) Covers(link string) bool {
+	_, known := p.Match(link)
+	return known
 }
 
 type PlaylistConfirmFunc func(PlaylistPrompt) (PlaylistChoice, error)

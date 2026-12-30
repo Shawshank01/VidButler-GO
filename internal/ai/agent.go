@@ -37,7 +37,39 @@ type Declaration struct {
 type Provider interface {
 	Chat(context.Context, []Message, []Declaration, func(string)) (Message, error)
 }
+type playlistDownload struct {
+	kind    string
+	choice  *media.ConfirmedPlaylist
+	request media.DownloadOptions
+}
+
+func sameVariant(a, b media.DownloadOptions) bool {
+	return first(a.Container, "mp4") == first(b.Container, "mp4") &&
+		first(a.Format, "best") == first(b.Format, "best") &&
+		a.Height == b.Height && a.MaxHeight == b.MaxHeight &&
+		a.FormatCode == b.FormatCode && a.Compatible == b.Compatible
+}
+
+// A retry of either the original proposal or the final choice must respect the picker.
+func (d playlistDownload) retry(o *media.DownloadOptions, index int) fields {
+	if index != 0 {
+		if !d.choice.All && !slices.Contains(d.choice.Items, index) {
+			return fields{"skipped": true, "deselected": true, "confirmed_playlist": d.choice, "message": "The user excluded this entry. Do not retry or report it as downloaded."}
+		}
+	} else {
+		items := slices.Clone(o.PlaylistItems)
+		slices.Sort(items)
+		original := slices.Equal(items, d.request.PlaylistItems) && o.Playlist == d.request.Playlist
+		confirmed := d.choice.All && len(items) == 0 || len(items) > 0 && slices.Equal(items, d.choice.Items)
+		if !original && !confirmed {
+			return nil
+		}
+	}
+	return fields{"skipped": true, "confirmed_playlist": d.choice, "message": "The confirmed playlist selection was already downloaded. Report the previous result. Do not retry."}
+}
+
 type Action struct {
+	download  *media.DownloadOptions
 	hasPicker func(context.Context) (bool, error)
 	URL       string
 	Risky     bool
@@ -120,7 +152,7 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 		declarations = append(declarations, t.Declaration)
 	}
 	// A picker decision applies only to this turn, including later tool batches.
-	completedPlaylists := make(map[string][]*media.ConfirmedPlaylist)
+	var completedPlaylists []playlistDownload
 	var playlistReceipts []string
 	var retriedEmpty bool
 	var retryHistory []Message
@@ -183,15 +215,23 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 				args, inferredDelete := normalizeArgs(t, call.Args, history)
 				history[assistantIndex].Calls[i].Args = args
 				action, e := t.Prepare(args)
-				if e == nil {
-					for _, completed := range completedPlaylists[call.Name] {
-						if completed.Covers(action.URL) {
+				reconfirm := false
+				if e == nil && action.download != nil {
+					for _, completed := range slices.Backward(completedPlaylists) {
+						index, known := completed.choice.Match(action.URL)
+						if !known {
+							continue
+						}
+						if completed.kind != call.Name || !sameVariant(completed.request, *action.download) {
+							if index != 0 && !completed.choice.All && !slices.Contains(completed.choice.Items, index) {
+								reconfirm = true
+							}
+							continue
+						}
+						if skipped := completed.retry(action.download, index); skipped != nil {
 							duplicates++
 							preserveReceipt = true
-							action.Immediate = fields{
-								"skipped": true, "confirmed_playlist": completed,
-								"message": "The confirmed playlist selection was already downloaded. Report the previous result. Do not retry.",
-							}
+							action.Immediate = skipped
 							break
 						}
 					}
@@ -207,7 +247,7 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 				} else {
 					foreignURL := foreign(history, action.URL)
 					cleanup := call.Name == "delete_files" && deletesConversionFiles(history, args)
-					needsApproval := inferredDelete || cleanup || mode == "always" || (mode == "risky" && foreignURL)
+					needsApproval := reconfirm || inferredDelete || cleanup || mode == "always" || (mode == "risky" && foreignURL)
 					if !needsApproval && mode == "risky" && action.Risky {
 						// Only inspect user-provided playlists before approval. A failed
 						// inspection follows the usual tool error path without downloading.
@@ -245,7 +285,12 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 						var payload fields
 						if e == nil {
 							if download, ok := result.(media.DownloadResult); ok && download.ConfirmedPlaylist != nil {
-								completedPlaylists[call.Name] = append(completedPlaylists[call.Name], download.ConfirmedPlaylist)
+								if action.download != nil && (len(download.Files) > 0 || len(download.Existing) > 0) {
+									request := *action.download
+									request.PlaylistItems = slices.Clone(request.PlaylistItems)
+									slices.Sort(request.PlaylistItems)
+									completedPlaylists = append(completedPlaylists, playlistDownload{kind: call.Name, choice: download.ConfirmedPlaylist, request: request})
+								}
 								if len(download.Files) > 0 {
 									playlistReceipts = append(playlistReceipts, playlistReceipt(download))
 									preserveReceipt = true
