@@ -21,7 +21,7 @@ func TestToolBoundary(t *testing.T) {
 			}
 		}
 	}
-	if len(names) != 15 {
+	if len(names) != 17 || !names["translate_subtitles"] || !names["download_with_translated_hardsub"] {
 		t.Fatal(names)
 	}
 }

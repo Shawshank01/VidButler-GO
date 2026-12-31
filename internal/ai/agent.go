@@ -69,12 +69,13 @@ func (d playlistDownload) retry(o *media.DownloadOptions, index int) fields {
 }
 
 type Action struct {
-	download  *media.DownloadOptions
-	hasPicker func(context.Context) (bool, error)
-	URL       string
-	Risky     bool
-	Run       func(context.Context) (any, error)
-	Immediate any
+	translationPreview func(context.Context) (fields, error)
+	download           *media.DownloadOptions
+	hasPicker          func(context.Context) (bool, error)
+	URL                string
+	Risky              bool
+	Run                func(context.Context) (any, error)
+	Immediate          any
 }
 type Tool struct {
 	Declaration
@@ -257,17 +258,32 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 						}
 						needsApproval = !picker && e == nil
 					}
-					allowed := true
-					if needsApproval {
-						allowed = false
-						if confirm != nil {
-							wait, cancel := context.WithTimeout(ctx, 5*time.Minute)
-							select {
-							case approved := <-confirm(wait, Approval{call.Name, action.URL, args, foreignURL, action.Risky}):
-								allowed = approved && wait.Err() == nil
-							case <-wait.Done():
+					ask := func(details json.RawMessage) bool {
+						if confirm == nil {
+							return false
+						}
+						wait, cancel := context.WithTimeout(ctx, 5*time.Minute)
+						defer cancel()
+						select {
+						case approved := <-confirm(wait, Approval{call.Name, action.URL, details, foreignURL, action.Risky}):
+							return approved && wait.Err() == nil
+						case <-wait.Done():
+							return false
+						}
+					}
+					allowed := !needsApproval || ask(args)
+					if allowed && action.translationPreview != nil {
+						var preview fields
+						preview, e = action.translationPreview(ctx)
+						if e == nil {
+							if client, ok := p.(*Client); ok {
+								preview["provider"] = client.id + " / " + client.model
 							}
-							cancel()
+							var details json.RawMessage
+							details, e = json.Marshal(preview)
+							if e == nil {
+								allowed = ask(details)
+							}
 						}
 					}
 					if e := ctx.Err(); e != nil {
@@ -305,6 +321,9 @@ func (a *Agent) Turn(ctx context.Context, p Provider, tools []Tool, prompt, mode
 							if ctx.Err() == nil {
 								if errors.As(e, &providerHTTP) {
 									detail = "Could not summarize the complete caption track."
+									if action.translationPreview != nil {
+										detail = "Could not translate the complete caption track."
+									}
 									providerFailure = e
 								} else if summary, guidance := macCookieGuidance(e); guidance != "" {
 									detail, cookieGuidance = summary, guidance

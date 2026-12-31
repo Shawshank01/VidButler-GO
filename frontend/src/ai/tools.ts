@@ -43,6 +43,21 @@ export function describeTool(name: string, args: Record<string, unknown> = {}) {
         case 'download_subtitles': return t('toolDownloadSubtitles', { url, lang });
         case 'download_section': return t('toolClip', { media: t(args.media_type === 'audio' ? 'toolAudioLabel' : 'toolVideoLabel'), start: String(args.start_time), end: String(args.end_time), url });
         case 'get_local_media_info': return t('toolLocalInfo', { file });
+        case 'translate_subtitles':
+        case 'download_with_translated_hardsub': {
+            const outputs = [];
+            if (name === 'download_with_translated_hardsub') {
+                const position = t(args.position === 'top' ? 'toolPositionTop' : 'toolPositionBottom');
+                outputs.push(`MP4 (${args.codec || 'h264'}, ${position})`);
+            }
+            if (!outputs.length || args.keep_subtitles) outputs.push(String(args.subtitle_format || 'srt').toUpperCase());
+            if (args.keep_original_subtitles) outputs.push(`${args.source_lang || ''} VTT`);
+            if (args.keep_original_video) outputs.push(t('toolVideoLabel'));
+            if (args.end_time) outputs.unshift(`${args.start_time || '0'} – ${args.end_time}`);
+            const details = args.cue_count ? [args.duration, t('translationCues', { count: Number(args.cue_count) }), args.provider] : [];
+            return [`${t('translateCaptions')} (${args.source_lang || t('transcriptBatchAuto')} → ${args.target_lang})`,
+                outputs.join(' + '), ...details, url].filter(Boolean).join(' · ');
+        }
         case 'download_with_hardsub': return t('toolHardsub', { url, lang, codec: String(args.codec || 'h264'), position: t(args.position === 'top' ? 'toolPositionTop' : 'toolPositionBottom') });
         case 'reencode_mp4': return /\.mp4$/i.test(file) ? t('toolReencode', { file }) : `${t('reencode')} "${file}" → MP4 (H.264/AAC)`;
         case 'extract_audio_from_file': return t('toolExtractAudio', { file: String(args.file || t('toolVideoLabel')), format });

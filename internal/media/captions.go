@@ -107,6 +107,10 @@ func (r *Runner) caption(ctx context.Context, c Context, link, lang, dir string)
 	if err != nil {
 		return Track{}, err
 	}
+	return r.fetchCaption(ctx, subCtx, link, lang, dir, m, false)
+}
+
+func (r *Runner) fetchCaption(ctx context.Context, subCtx Context, link, lang, dir string, m metadata, translating bool) (Track, error) {
 	manual := captionTracks(m.Subtitles, "manual")
 	auto := originalTracks(m)
 	var track Track
@@ -116,6 +120,12 @@ func (r *Runner) caption(ctx context.Context, c Context, link, lang, dir string)
 			original = strings.TrimSuffix(auto[0].Code, "-orig")
 		}
 		track, _ = findSubtitleTrack(manual, original)
+		if translating && track.Code == "" && len(auto) > 0 {
+			track = auto[0]
+		}
+		if translating && track.Code == "" && len(manual) > 1 {
+			return Track{}, ValidationError("Multiple caption languages are available. Ask the user which source language to translate.")
+		}
 		if track.Code == "" && len(manual) > 0 {
 			track = manual[0]
 		}
@@ -143,7 +153,7 @@ func (r *Runner) caption(ctx context.Context, c Context, link, lang, dir string)
 		_, runErr := r.run(ctx, "yt-dlp", dir, append(args, "--skip-download", "--sub-format", "vtt/best", "-o", "caption.%(ext)s", "--", link))
 		return runErr
 	}
-	err = runCaption(subCtx)
+	err := runCaption(subCtx)
 	if (err != nil || !captionSaved(dir, track.Code)) && ctx.Err() == nil && isYouTubeURL(link) && subCtx.Browser != "" {
 		noCookies := subCtx
 		noCookies.Browser = ""
@@ -180,6 +190,7 @@ type CaptionPage struct {
 
 type captionCue struct {
 	textEnd        int
+	text           string
 	start, through string
 	endSeconds     float64
 }
@@ -345,7 +356,7 @@ func parseCaptionTranscript(data string, rolling bool) CaptionTranscript {
 		}
 		previousText, previousLine, previousEnd = fullText, words[len(words)-1], end
 		if text != "" {
-			cue := captionCue{start: times[1], through: times[2], endSeconds: end}
+			cue := captionCue{text: text, start: times[1], through: times[2], endSeconds: end}
 			prefix := cue.prefix()
 			out.WriteString(prefix)
 			out.WriteString(text)
@@ -374,19 +385,24 @@ func (r *Runner) TimedTranscript(ctx context.Context, c Context, link, lang stri
 	if e != nil {
 		return CaptionTranscript{}, e
 	}
+	transcript, _, e := readCaptions(dir, track)
+	return transcript, e
+}
+
+func readCaptions(dir string, track Track) (CaptionTranscript, []byte, error) {
 	f, e := openInput(dir, "caption."+track.Code+".vtt")
 	if e != nil {
-		return CaptionTranscript{}, e
+		return CaptionTranscript{}, nil, e
 	}
 	defer f.Close()
 	b, e := io.ReadAll(io.LimitReader(f, (4<<20)+1))
 	if e != nil || len(b) > 4<<20 {
-		return CaptionTranscript{}, ValidationError("The caption file is too large or unreadable.")
+		return CaptionTranscript{}, nil, ValidationError("The caption file is too large or unreadable.")
 	}
 	transcript := parseCaptionTranscript(string(b), track.Type == "auto-original")
 	if len(transcript.Text) == 0 {
-		return CaptionTranscript{}, ValidationError("The caption file did not contain any readable transcript text.")
+		return CaptionTranscript{}, nil, ValidationError("The caption file did not contain any readable transcript text.")
 	}
 	transcript.Track = track
-	return transcript, nil
+	return transcript, b, nil
 }

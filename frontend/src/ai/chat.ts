@@ -229,7 +229,12 @@ export function bindChat(
                 if (renderTransfer(transfer, event.text)) {
                     if (transfer.parentElement !== els.progress) els.progress.replaceChildren(transfer);
                 } else {
-                    els.progress.textContent = event.text;
+                    const batches = /^Translating subtitles (\(\d+\/\d+\))…$/.exec(event.text);
+                    els.progress.textContent = batches ? `${t('translateCaptions')} ${batches[1]}…`
+                        : event.text === 'Reading subtitles…' ? t('fetchingSubtitles')
+                        : event.text === 'Downloading video…' ? t('downloading')
+                        : event.text === 'Rendering translated subtitles…' ? t('renderCaptions')
+                        : event.text;
                 }
                 break;
             case 'retrying':

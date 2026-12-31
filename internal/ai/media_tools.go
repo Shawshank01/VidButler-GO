@@ -39,26 +39,32 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 		return fields{"type": "integer", "description": description, "minimum": min, "maximum": max}
 	}
 	schema := fields{
-		"url":            stringProperty("The HTTP(S) URL of the video or page, exactly as given by the user."),
-		"file":           stringProperty("The local filename from list_downloads or a recent download result."),
-		"format":         stringProperty("Audio output format. Best preserves the original audio stream. Use MP3 for legacy playback compatibility.", "best", "m4a", "mp3", "opus", "flac", "wav"),
-		"container":      stringProperty("Explicit output container. Omit unless requested: resolution-based video merges prefer MP4 with MKV fallback. Clips default to MP4.", "mp4", "mkv", "webm"),
-		"lang":           stringProperty("Subtitle language code from list_subtitles, such as en or zh-Hans."),
-		"codec":          stringProperty("Video codec for burned-in subtitles. Defaults to H.264.", "h264", "hevc"),
-		"position":       stringProperty("Placement of burned-in subtitles. Defaults to bottom.", "bottom", "top"),
-		"height":         integerProperty("Preferred height; fallback is lower only.", 144, 4320),
-		"exact_height":   fields{"type": "boolean", "description": "Require the specified video height without fallback."},
-		"max_height":     integerProperty("Maximum vertical resolution in pixels. Use only for an explicit cap.", 144, 4320),
-		"compatible":     fields{"type": "boolean", "description": "Choose an H.264/AAC MP4 download for playback compatibility."},
-		"playlist_items": fields{"type": "array", "items": integerProperty("One-based video index", 1, media.PlaylistInspectionLimit), "description": "Distinct entry numbers from a playlist preview. Omit playlist when selecting entries."},
-		"playlist":       fields{"type": "boolean", "description": "Set true only when the user explicitly requests a whole playlist."},
-		"format_code":    stringProperty("Exact yt-dlp stream ID or ID combination from list_formats, such as 137+140-0."),
-		"media_type":     stringProperty("Whether the clip should contain video or audio only.", "video", "audio"),
-		"start_time":     stringProperty("Clip start in seconds, M:SS or H:MM:SS, optionally with up to three decimals."),
-		"end_time":       stringProperty("Clip end in seconds, M:SS or H:MM:SS, optionally with up to three decimals."),
-		"mode":           stringProperty("Summarize the full transcript or read one page. Defaults to summary.", "summary", "page"),
-		"page":           integerProperty("One-based page number. Defaults to 1.", 1, 9007199254740991),
-		"files":          fields{"type": "array", "items": fields{"type": "string"}, "description": "Up to 20 exact file names from list_downloads or another tool result."},
+		"source_lang":             stringProperty("Source caption code. Omit for original language."),
+		"target_lang":             stringProperty("Target language code such as ja or zh-Hans."),
+		"subtitle_format":         stringProperty("Separate subtitle format, default srt.", "srt", "vtt"),
+		"keep_subtitles":          fields{"type": "boolean", "description": "Also save translated subtitles separately."},
+		"keep_original_subtitles": fields{"type": "boolean", "description": "Also keep the original VTT."},
+		"keep_original_video":     fields{"type": "boolean", "description": "Also save the clean video."},
+		"url":                     stringProperty("The HTTP(S) URL of the video or page, exactly as given by the user."),
+		"file":                    stringProperty("The local filename from list_downloads or a recent download result."),
+		"format":                  stringProperty("Audio output format. Best preserves the original audio stream. Use MP3 for legacy playback compatibility.", "best", "m4a", "mp3", "opus", "flac", "wav"),
+		"container":               stringProperty("Explicit output container. Omit unless requested: resolution-based video merges prefer MP4 with MKV fallback. Clips default to MP4.", "mp4", "mkv", "webm"),
+		"lang":                    stringProperty("Subtitle language code from list_subtitles, such as en or zh-Hans."),
+		"codec":                   stringProperty("Video codec for burned-in subtitles. Defaults to H.264.", "h264", "hevc"),
+		"position":                stringProperty("Placement of burned-in subtitles. Defaults to bottom.", "bottom", "top"),
+		"height":                  integerProperty("Preferred height; fallback is lower only.", 144, 4320),
+		"exact_height":            fields{"type": "boolean", "description": "Require the specified video height without fallback."},
+		"max_height":              integerProperty("Maximum vertical resolution in pixels. Use only for an explicit cap.", 144, 4320),
+		"compatible":              fields{"type": "boolean", "description": "Choose an H.264/AAC MP4 download for playback compatibility."},
+		"playlist_items":          fields{"type": "array", "items": integerProperty("One-based video index", 1, media.PlaylistInspectionLimit), "description": "Distinct entry numbers from a playlist preview. Omit playlist when selecting entries."},
+		"playlist":                fields{"type": "boolean", "description": "Set true only when the user explicitly requests a whole playlist."},
+		"format_code":             stringProperty("Exact yt-dlp stream ID or ID combination from list_formats, such as 137+140-0."),
+		"media_type":              stringProperty("Whether the clip should contain video or audio only.", "video", "audio"),
+		"start_time":              stringProperty("Clip start in seconds, M:SS or H:MM:SS, optionally with up to three decimals."),
+		"end_time":                stringProperty("Clip end in seconds, M:SS or H:MM:SS, optionally with up to three decimals."),
+		"mode":                    stringProperty("Summarize the full transcript or read one page. Defaults to summary.", "summary", "page"),
+		"page":                    integerProperty("One-based page number. Defaults to 1.", 1, 9007199254740991),
+		"files":                   fields{"type": "array", "items": fields{"type": "string"}, "description": "Up to 20 exact file names from list_downloads or another tool result."},
 	}
 	props := func(names string) fields {
 		p := fields{}
@@ -267,6 +273,57 @@ func mediaTools(r *media.Runner, c media.Context, writeNote captionNoteWriter, d
 			}
 		}}, nil
 	}))
+	for _, spec := range []struct {
+		name, desc, extra string
+		burn              bool
+	}{
+		{"translate_subtitles", "Translate captions with AI for a full video or time range and save a separate subtitle file.", "", false},
+		{"download_with_translated_hardsub", "Translate captions with AI and burn them into a full MP4 or a clip. For clips pass start_time and end_time.", " position codec keep_subtitles keep_original_video", true},
+	} {
+		tools = append(tools, define(spec.name, spec.desc, props("url source_lang target_lang subtitle_format keep_original_subtitles start_time end_time"+spec.extra), []string{"url", "target_lang"}, func(o media.TranslationOptions) (Action, error) {
+			if err := media.ValidateLang(o.Target); err != nil {
+				return Action{}, err
+			}
+			if o.Source != "" {
+				if err := media.ValidateLang(o.Source); err != nil {
+					return Action{}, err
+				}
+			}
+			if o.End != "" && o.Start == "" {
+				o.Start = "0"
+			}
+			var source media.TranslationSource
+			return Action{URL: o.URL, translationPreview: func(ctx context.Context) (fields, error) {
+				event(ctx, fields{"type": "progress", "text": "Reading subtitles…"})
+				var err error
+				source, err = r.TranslationSource(ctx, c, o, spec.burn)
+				if err != nil {
+					return nil, err
+				}
+				return fields{
+					"url": o.URL, "source_lang": source.Track.Code, "target_lang": o.Target,
+					"duration": source.Duration, "cue_count": len(source.Lines),
+					"start_time": o.Start, "end_time": o.End,
+					"position": o.Position, "codec": o.Codec, "subtitle_format": o.Format,
+					"keep_subtitles": o.KeepSubtitles, "keep_original_video": o.KeepVideo,
+					"keep_original_subtitles": o.KeepOriginal,
+				}, nil
+			}, Run: func(ctx context.Context) (any, error) {
+				if discover != nil {
+					transcriptBudget = discover(ctx)
+					discover = nil
+				}
+				lines, err := translateLines(ctx, writeNote, source.Lines, source.Track.Code, o.Target, transcriptBudget)
+				if err != nil {
+					return nil, err
+				}
+				if spec.burn {
+					event(ctx, fields{"type": "progress", "text": "Downloading video…"})
+				}
+				return r.SaveTranslation(ctx, c, o, source, lines, spec.burn)
+			}}, nil
+		}))
+	}
 	return tools
 }
 

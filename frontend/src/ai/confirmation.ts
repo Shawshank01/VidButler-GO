@@ -15,6 +15,9 @@ export function bindConfirmation(els: AiControls, api: AiAPI) {
             (request.risk === 'high'
                 ? t('highRisk')
                 : '');
+        if (request.args?.cue_count && ['translate_subtitles', 'download_with_translated_hardsub'].includes(request.name)) {
+            els.confirmRisk.textContent = [request.foreign && t('foreignUrl'), t('translationHint')].filter(Boolean).join(' ');
+        }
         els.confirmModal.style.display = 'flex';
         // Default focus is the safe choice so a stray Enter key does not approve anything.
         els.confirmDeny.focus();

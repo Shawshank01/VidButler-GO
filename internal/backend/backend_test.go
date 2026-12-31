@@ -165,7 +165,7 @@ func TestConfiguredTurn(t *testing.T) {
 			Messages []struct{ Role, Content string }
 			Tools    []any
 		}
-		if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Tools) != 15 {
+		if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Tools) != 17 {
 			t.Error("wrong request")
 		}
 		last := req.Messages[len(req.Messages)-1]

@@ -88,6 +88,35 @@ it in a graphical session after building the frontend, with the media tools on
 VIDBUTLER_NATIVE_SMOKE=1 go test -count=1 -v .
 ```
 
+### Linux checks with Docker on macOS
+
+Prefer OrbStack for Docker on macOS. If it is unavailable, use another
+available Docker runtime. Do not install or switch runtimes without user
+approval. The test script respects the active Docker context. Check
+`docker context show` before running it and use a local daemon.
+
+Keep running native macOS tests for macOS-specific behavior. Use the
+[Linux test runner](build/linux/test.sh) to check Linux compatibility,
+native dependencies, or platform-specific changes against Ubuntu 24.04.
+From the repository root, choose the host architecture for faster feedback
+or request x64 to match the Code checks runner.
+
+```sh
+build/linux/test.sh
+build/linux/test.sh linux/amd64
+```
+
+The script uses local Go and Node.js to read the host architecture and
+project version pins. It copies current sources, including uncommitted
+edits, into a disposable container. It builds the frontend, runs Go vet
+and Staticcheck, prepares the pinned media tools, and runs Go tests with
+race detection under Xvfb. The first run downloads dependencies and
+compiles FFmpeg. Reuse Docker's image layers and the per-architecture
+`vidbutler-checks-amd64` or `vidbutler-checks-arm64` volume between runs.
+The container leaves the host's frontend dependencies and build outputs
+untouched. Keep [the Dockerfile](build/linux/test.Dockerfile) and
+[container checks](build/linux/checks.sh) aligned with the Code checks workflow.
+
 ## Local packaging
 
 Run the task for your host platform. The first release build downloads and

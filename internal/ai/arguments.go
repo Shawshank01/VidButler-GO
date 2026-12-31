@@ -149,7 +149,7 @@ func normalizeArgs(tool Tool, raw json.RawMessage, history []Message) (json.RawM
 	for key, value := range args {
 		if str, ok := value.(string); ok {
 			str = strings.TrimSpace(str)
-			if key == "format" || key == "container" {
+			if key == "format" || key == "container" || key == "subtitle_format" {
 				str = strings.ToLower(str)
 			}
 			args[key] = str
@@ -274,7 +274,7 @@ func normalizeArgs(tool Tool, raw json.RawMessage, history []Message) (json.RawM
 			}
 		}
 	}
-	if tool.Name == "download_with_hardsub" {
+	if tool.Name == "download_with_hardsub" || tool.Name == "download_with_translated_hardsub" {
 		set("position", "subtitle_position", "subtitlePosition", "placement", "align", "alignment")
 		set("codec", "video_codec", "videoCodec", "vcodec")
 		if position := str(args["position"]); position != "" {

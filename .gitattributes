@@ -1,1 +1,2 @@
 build/release/*.sh text eol=lf
+build/linux/*.sh text eol=lf
