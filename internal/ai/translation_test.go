@@ -16,7 +16,7 @@ import (
 
 func TestTranslateLines(t *testing.T) {
 	for _, bad := range []string{"", "[]", `[{"id":1,"text":"a"},{"id":1,"text":"b"}]`, `[{"id":1,"text":" "},{"id":2,"text":"b"}]`, `[{"id":1,"text":"a"},{"id":3,"text":"b"}]`} {
-		if acceptTranslations(bad, make([]string, 2), 0) {
+		if _, ok := parseTranslations(bad, 2, 0); ok {
 			t.Fatal(bad)
 		}
 	}
@@ -32,13 +32,13 @@ func TestTranslateLines(t *testing.T) {
 		}
 		slices.Reverse(req.Cues)
 		for i := range req.Cues {
-			req.Cues[i].Text += "!"
+			req.Cues[i].Text += "訳"
 		}
 		data, _ := json.Marshal(req.Cues)
 		return Message{Text: string(data)}, nil
 	}
 	got, err := translateLines(t.Context(), write, []string{"日本語", "中文", "한국어", "Français"}, "en", "ja", 3000)
-	if err != nil || calls != 4 || !slices.Equal(got, []string{"日本語!", "中文!", "한국어!", "Français!"}) {
+	if err != nil || calls != 4 || !slices.Equal(got, []string{"日本語訳", "中文訳", "한국어訳", "Français訳"}) {
 		t.Fatal(got, err, calls)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -217,5 +217,79 @@ END
 				t.Fatal(name, string(data), err)
 			}
 		}
+	}
+}
+
+func TestSubtitleStyle(t *testing.T) {
+	lines := []string{"やっちまった", "アイドルの小笠原ちゃん", "女優の相田瑛美ちゃん"}
+	write := func(_ context.Context, system, _ string) (Message, error) {
+		if !strings.Contains(system, "酱") || !strings.Contains(system, "punctuation") {
+			t.Fatal(system)
+		}
+		return Message{Text: `[{"id":1,"text":"我搞砸了。"},{"id":2,"text":"偶像小笠原酱。"},{"id":3,"text":"女演员相田瑛美ちゃん"}]`}, nil
+	}
+	got, err := translateLines(t.Context(), write, lines, "ja-orig", "zh-Hans", 3000)
+	if err != nil || !slices.Equal(got, []string{"我搞砸了", "偶像小笠原酱", "女演员相田瑛美酱"}) {
+		t.Fatal(got, err)
+	}
+
+	for _, tc := range []struct{ source, target, original, translated, want string }{
+		{"ja", "zh-TW", "小笠原ちゃん！", "小笠原酱！", "小笠原醬！"},
+		{"ja", "zh", "相田ちゃん", "相田ちゃん。", "相田酱"},
+		{"ja", "zh", "ちゃんと", "ちゃんと", "ちゃんと"},
+		{"ja", "en", "小笠原ちゃん", "Ogasawara-chan.", "Ogasawara-chan"},
+		{"ja", "zh", "やっちまった。", "我搞砸了。", "我搞砸了。"},
+		{"fr", "en", "Ça va ?", "Are you OK?", "Are you OK?"},
+		{"en", "fr", "Go now", "Pars maintenant !", "Pars maintenant"},
+		{"en", "ja", "♪ I see ♪", "♪ 分かった。 ♪", "♪ 分かった ♪"},
+		{"ja", "en", "「本当？」", "“Really?”", "“Really?”"},
+		{"fr", "en", "aux États-Unis", "in the U.S.", "in the U.S."},
+		{"en", "zh", "Wait…", "等一下……", "等一下……"},
+		{"en", "zh", "What", "？", "？"},
+	} {
+		if got := cleanSubtitle(tc.original, tc.translated, chanTranslation(tc.source, tc.target)); got != tc.want {
+			t.Errorf("%s -> %q, want %q", tc.original, got, tc.want)
+		}
+	}
+}
+
+func TestSubtitleGlossaryAcrossBatches(t *testing.T) {
+	lines := make([]string, 61)
+	for i := range lines {
+		lines[i] = "Bonjour"
+	}
+	lines[0] = "Bonjour Lumière"
+	lines[60] = "Au revoir Lumière"
+	calls := 0
+	write := func(_ context.Context, _, data string) (Message, error) {
+		calls++
+		var req struct {
+			Cues     []translationCue
+			Glossary []subtitleTerm
+		}
+		if err := json.Unmarshal([]byte(data), &req); err != nil {
+			t.Fatal(err)
+		}
+		if calls == 2 && !slices.Equal(req.Glossary, []subtitleTerm{{"Lumière", "光"}}) {
+			t.Fatal(req.Glossary)
+		}
+		var reply []translatedCue
+		for _, cue := range req.Cues {
+			item := translatedCue{translationCue: translationCue{ID: cue.ID, Text: "你好"}}
+			if cue.ID == 1 {
+				item.Text = "你好光。"
+				item.Terms = []subtitleTerm{{"Lumière", "光"}, {"Lumière", "虚构"}, {"Absent", "你好"}, {"Bonjour", "你好"}}
+			}
+			if cue.ID == 61 {
+				item.Text = "再见光"
+			}
+			reply = append(reply, item)
+		}
+		b, _ := json.Marshal(reply)
+		return Message{Text: string(b)}, nil
+	}
+	got, err := translateLines(t.Context(), write, lines, "fr", "zh", 12000)
+	if err != nil || calls != 2 || got[0] != "你好光" || got[60] != "再见光" {
+		t.Fatal(got, calls, err)
 	}
 }
