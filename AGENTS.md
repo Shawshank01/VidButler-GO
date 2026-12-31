@@ -61,8 +61,12 @@ workflow also supports manual dispatch. Documentation-only changes skip all thre
 - [Workflow lint](.github/workflows/workflow-lint.yml) runs actionlint for
   changes to workflows and local actions.
 
-A local `wails3 dev` build only
-compiles files for the host platform.
+`wails3 dev` compiles Go for the host platform. Its background frontend
+server type-checks and bundles scripts in memory. Keep the script order
+in `frontend/src/index.html` aligned with `frontend/bundles.mjs`. Run
+`pnpm --dir frontend run build` to refresh the embedded production assets
+before testing. Restart the dev session after changing the dev server,
+dependencies, or watcher rules.
 
 [Dependency security checks](.github/workflows/security.yml) runs every Monday
 at 06:37 UTC and can also be started manually. It runs `pnpm audit` and

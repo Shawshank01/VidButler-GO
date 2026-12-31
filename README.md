@@ -78,7 +78,7 @@ From the repository root, install the matching Wails CLI, make sure Go’s
 binary directory is on your `PATH`, and start the dev app.
 
 ```sh
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 wails3 dev
 ```
 

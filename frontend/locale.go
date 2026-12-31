@@ -9,6 +9,8 @@ import (
 //go:embed src/i18n/catalog.cts
 var catalog string
 
+var dialogCatalog = func() string { return catalog }
+
 var languageCodes = strings.Fields("en de fr es it pl nl pt zh-Hans zh-Hant ja ru uk")
 
 func ResolveLanguage(preferences ...string) string {
@@ -33,7 +35,7 @@ func ResolveLanguage(preferences ...string) string {
 }
 
 func Translate(language, key string) string {
-	for line := range strings.SplitSeq(catalog, "\n") {
+	for line := range strings.SplitSeq(dialogCatalog(), "\n") {
 		if values, ok := strings.CutPrefix(line, key+"|"); ok {
 			columns := strings.Split(values, "|")
 			for i, code := range languageCodes {

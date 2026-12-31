@@ -8,13 +8,13 @@ tasks:
     # two `go mod tidy` processes racing on go.mod can corrupt it (#4637).
     run: once
     cmds:
-      - go mod tidy
+      - '{{if not .FRONTEND_DEVSERVER_URL}}go mod tidy{{end}}'
 
   install:frontend:deps:
     dir: frontend
     run: once
     cmds:
-      - pnpm install --frozen-lockfile
+      - '{{if not .FRONTEND_DEVSERVER_URL}}pnpm install --frozen-lockfile{{end}}'
 
   build:frontend:
     dir: frontend
@@ -26,12 +26,14 @@ tasks:
           BUILD_FLAGS:
             ref: .BUILD_FLAGS
     cmds:
-      - pnpm run build
+      # Wails proxies assets to the dev server, which builds in memory.
+      - '{{if not .FRONTEND_DEVSERVER_URL}}pnpm run build{{end}}'
 
   dev:frontend:
     dir: frontend
     cmds:
-      - pnpm run dev --port {{.VITE_PORT}} --strictPort
+      - pnpm install --frozen-lockfile
+      - pnpm run dev --port {{.VITE_PORT}}
 
   generate:bindings:
     summary: Generates bindings for the frontend
